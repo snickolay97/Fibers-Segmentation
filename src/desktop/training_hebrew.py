@@ -11,7 +11,10 @@ HEBREW = {
     'Loading SAM1 checkpoint': 'טעינת משקולות SAM1',
     'Computing SAM1 image embedding': 'חישוב ייצוג תמונה של SAM1',
     'Predicting SAM1 mask': 'חיזוי מסכת SAM1',
-    'Select a tensor-only SAM1 ViT-B checkpoint.': 'בחרו קובץ משקולות SAM1 ViT-B המכיל טנזורים בלבד.',
+    'Computing SAM1 automatic proposals': 'חישוב הצעות אוטומטיות של SAM1',
+    'The selected μSAM checkpoint has no compatible instance decoder.': 'למשקולות μSAM שנבחרו אין מפענח מופעים תואם.',
+    'AIS smoothing must be between 0 and 64 pixels.': 'רוחב ההחלקה של AIS חייב להיות בין 0 ל־64 פיקסלים.',
+    'Select a tensor-only checkpoint matching the SAM1 profile.': 'בחרו קובץ משקולות שמכיל טנזורים בלבד ותואם לפרופיל SAM1.',
     'Split and merge must preserve the exact original pixels.':
         'בפיצול ובאיחוד יש לשמור בדיוק על פיקסלי המסכה המקורית.',
     'Select a manually drawn object.': 'בחרו עצם שסומן ידנית.',

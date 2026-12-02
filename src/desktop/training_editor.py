@@ -1753,13 +1753,12 @@ class TrainingEditor(QtWidgets.QDialog):
     def _download_weights(self,checked=False,*,decoder=False):
         try:
             from .sam_backend import download_official
-            backend,profile=self.sam_profile.currentData()
+            _,profile=self.sam_profile.currentData()
             folder=QtWidgets.QFileDialog.getExistingDirectory(self,tr('Choose model storage folder'),self.project.workspace)
             if not folder: return
             self._invalidate(); token=self._token
             self._download_cancelled = False
-            python_path=self.sam_python.text() or None
-            task=_RegionTask(token,lambda:download_official(profile,folder,python=python_path,
+            task=_RegionTask(token,lambda:download_official(profile,folder,
                                                            decoder=decoder,cancelled=lambda:token != self._token or self._download_cancelled))
             self._tasks[token]=task
             task.signals.done.connect(self._weights_ready)

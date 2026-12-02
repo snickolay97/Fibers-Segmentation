@@ -28,8 +28,10 @@ EFFICIENT_SAM_POINT_LIMIT = 6
 # Keep profile identifiers, display names and architecture selection shared by
 # the editor, worker and command-line tools. Importing this registry is cheap.
 SAM_PROFILES = {
-    'vit_b': dict(backend='micro_sam', label='μSAM · vit_b'),
-    'vit_b_lm': dict(backend='micro_sam', label='μSAM · vit_b_lm'),
+    'vit_b': dict(backend='micro_sam', label='μSAM · vit_b', sam1_architecture='vit_b'),
+    'vit_b_lm': dict(backend='micro_sam', label='μSAM · vit_b_lm', sam1_architecture='vit_b'),
+    'vit_l': dict(backend='micro_sam', label='SAM1 · ViT-L', sam1_architecture='vit_l'),
+    'vit_h': dict(backend='micro_sam', label='SAM1 · ViT-H', sam1_architecture='vit_h'),
     'sam2.1_hiera_small': dict(backend='sam2', label='SAM 2.1 · Hiera Small',
                              config='configs/sam2.1/sam2.1_hiera_s.yaml'),
     'sam2.1_hiera_large': dict(backend='sam2', label='SAM 2.1 · Hiera Large',
@@ -329,8 +331,19 @@ OFFICIAL_WEIGHTS = {
         license='Apache-2.0', registry=f'https://github.com/yformer/EfficientSAM/tree/{EFFICIENT_SAM_REVISION}'),
     'vit_b': dict(filename='sam_vit_b_01ec64.pth',
                   url='https://dl.fbaipublicfiles.com/segment_anything/sam_vit_b_01ec64.pth',
-                  checksum='xxh128:6923c33df3637b6a922d7682bfc9a86b', license='Apache-2.0',
-                  registry='https://github.com/computational-cell-analytics/micro-sam/blob/v1.8.14/micro_sam/util.py'),
+                  size_bytes=375042383,
+                  checksum='sha256:ec2df62732614e57411cdcf32a23ffdf28910380d03139ee0f4fcbe91eb8c912',
+                  license='Apache-2.0', registry='https://github.com/facebookresearch/segment-anything#model-checkpoints'),
+    'vit_l': dict(filename='sam_vit_l_0b3195.pth',
+                  url='https://dl.fbaipublicfiles.com/segment_anything/sam_vit_l_0b3195.pth',
+                  size_bytes=1249524607,
+                  checksum='sha256:3adcc4315b642a4d2101128f611684e8734c41232a17c648ed1693702a49a622',
+                  license='Apache-2.0', registry='https://github.com/facebookresearch/segment-anything#model-checkpoints'),
+    'vit_h': dict(filename='sam_vit_h_4b8939.pth',
+                  url='https://dl.fbaipublicfiles.com/segment_anything/sam_vit_h_4b8939.pth',
+                  size_bytes=2564550879,
+                  checksum='sha256:a7bf3b02f3ebf1267aba913ff637d9a2d5c33d3173bb679e46d9f338c26f262e',
+                  license='Apache-2.0', registry='https://github.com/facebookresearch/segment-anything#model-checkpoints'),
     'vit_b_lm': dict(filename='vit_b_lm.pt',
                      url='https://uk1s3.embassy.ebi.ac.uk/public-datasets/bioimage.io/diplomatic-bug/1.2/files/vit_b.pt',
                      checksum='sha256:ffe862fa5b58d78375506041faf0eb3927ced5b5391e8be383e6d7ac07aed924',
@@ -354,12 +367,8 @@ OFFICIAL_WEIGHTS = {
 }
 
 
-def download_official(profile, destination, *, python=None, decoder=False, progress=None, cancelled=None):
-    """Explicit inbound download; never called by app startup or model loading.
-
-    The μSAM registry publishes xxh128, so checksum verification uses the
-    optional environment's tiny xxhash package if absent in the app runtime.
-    """
+def download_official(profile, destination, *, decoder=False, progress=None, cancelled=None):
+    """Download explicitly and verify SHA-256 with the application's standard library."""
     if profile == 'sam3':
         raise SamError('Download SAM 3 with tools/sam3_weights.py after obtaining access to facebook/sam3.',
                        'download')
@@ -389,25 +398,13 @@ def download_official(profile, destination, *, python=None, decoder=False, progr
                 done += len(chunk)
                 if progress:
                     progress(done, total)
-        algorithm, expected = asset['checksum'].split(':')
-        if algorithm == 'sha256':
-            actual = file_hash(temporary)
-        else:
-            try:
-                import xxhash
-                with temporary.open('rb') as reader:
-                    actual = xxhash.xxh128(reader.read()).hexdigest()
-            except ImportError:
-                if not python or not Path(python).is_file():
-                    raise SamError('Install the optional SAM environment before verifying μSAM weights.', 'environment')
-                script = "import sys,xxhash;h=xxhash.xxh128();f=open(sys.argv[1],'rb');\nfor b in iter(lambda:f.read(1048576),b''):h.update(b)\nprint(h.hexdigest())"
-                actual = subprocess.check_output([python, '-c', script, str(temporary)],
-                                                  creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
-                                                  text=True).strip()
-        if actual != expected:
+        if done != asset.get('size_bytes', done):
+            raise SamError('Official SAM checkpoint checksum does not match. Download it again.', 'checksum')
+        actual = file_hash(temporary)
+        if 'sha256:' + actual != asset['checksum']:
             raise SamError('Official SAM checkpoint checksum does not match. Download it again.', 'checksum')
         os.replace(temporary, target)
-        metadata = dict(asset, path=str(target), sha256=file_hash(target), official_checksum_verified=True)
+        metadata = dict(asset, path=str(target), sha256=actual, official_checksum_verified=True)
         target.with_suffix(target.suffix + '.json').write_text(json.dumps(metadata, indent=2), encoding='utf-8')
         return metadata
     finally:

@@ -1,6 +1,6 @@
 param(
     [string]$Python = '',
-    [ValidateSet('all', 'micro_sam', 'sam2', 'efficient_sam')][string]$Backend = 'all',
+    [ValidateSet('all', 'sam1', 'micro_sam', 'sam2', 'efficient_sam')][string[]]$Backend = @('all'),
     [ValidateSet('cpu', 'cuda')][string]$Device = 'cpu',
     [string]$EnvironmentPath = ''
 )
@@ -19,12 +19,12 @@ if (Test-Path -LiteralPath (Join-Path $EnvironmentPath 'python.exe')) {
 }
 if (-not (Test-Path -LiteralPath $samPython)) {
     if (-not $Python) { throw 'Supply -Python with a Python 3.11 interpreter. The application interpreter remains unchanged.' }
-    & $Python -c 'import sys;assert sys.version_info[:2] == (3,11), "The tested SAM environment needs Python 3.11"'
+    & $Python -c "import sys; assert sys.version_info[:2] == (3,11), 'The tested SAM environment needs Python 3.11'"
     if ($LASTEXITCODE -ne 0) { throw 'Python 3.11 is required by this reproducible installer.' }
     & $Python -m venv $EnvironmentPath
     if ($LASTEXITCODE -ne 0) { throw 'Failed to create the optional SAM environment.' }
 }
-& $samPython -c 'import sys;assert sys.version_info[:2] == (3,11), "The tested SAM environment needs Python 3.11"'
+& $samPython -c "import sys; assert sys.version_info[:2] == (3,11), 'The tested SAM environment needs Python 3.11'"
 if ($LASTEXITCODE -ne 0) { throw 'The tested optional environment requires Python 3.11.' }
 if ($Device -eq 'cuda') {
     $torchIndex = 'https://download.pytorch.org/whl/cu128'
@@ -42,11 +42,17 @@ else {
 if ($LASTEXITCODE -ne 0) { throw 'PyTorch installation failed.' }
 & $samPython -m pip install -r $requirements -c $constraints
 if ($LASTEXITCODE -ne 0) { throw 'SAM common dependency installation failed.' }
-if ($Backend -in @('all', 'micro_sam')) {
+if ('all' -in $Backend -or 'sam1' -in $Backend -or 'micro_sam' -in $Backend) {
+    & $samPython -m pip install 'segment-anything-py==1.0.1' -c $constraints
+    if ($LASTEXITCODE -ne 0) { throw 'SAM1 installation failed.' }
+    & $samPython -c "from segment_anything import SamPredictor, sam_model_registry; assert {'vit_b', 'vit_l', 'vit_h'} <= sam_model_registry.keys()"
+    if ($LASTEXITCODE -ne 0) { throw 'SAM1 import check failed.' }
+}
+if ('all' -in $Backend -or 'micro_sam' -in $Backend) {
     & $samPython -m pip install 'micro_sam==1.8.14' -c $constraints
     if ($LASTEXITCODE -ne 0) { throw 'micro_sam installation failed.' }
 }
-if ($Backend -in @('all', 'sam2')) {
+if ('all' -in $Backend -or 'sam2' -in $Backend) {
     # The optional connected-components extension needs a CUDA compiler. The
     # official image predictor works without it when hole/sprinkle filling is off.
     $priorCudaBuild = $env:SAM2_BUILD_CUDA

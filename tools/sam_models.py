@@ -19,7 +19,7 @@ def main():
     if args.profile == 'sam3':
         from tools.sam3_weights import main as install_sam3_weights
         return install_sam3_weights([str(args.destination / OFFICIAL_WEIGHTS['sam3']['filename'])])
-    result = download_official(args.profile, args.destination, python=sys.executable, decoder=args.decoder,
+    result = download_official(args.profile, args.destination, decoder=args.decoder,
                                progress=lambda done, total: print(f'{done}/{total} bytes', flush=True))
     print(json.dumps(result, indent=2))
 

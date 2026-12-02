@@ -106,86 +106,100 @@ def _sam1_interactive(model, request, rgb):
     masks, scores, _ = predictor.predict(point_coords=points, point_labels=labels, box=box,
                                          multimask_output=False, return_logits=False)
     execution = _execution_provenance(predictor.model, model.device, predictor.get_image_embedding())
+    return list(masks), [float(score) for score in scores], dict(
+        _sam1_library(), mode='interactive',
+        model_input_normalization='SAM official predictor RGB normalization',
+        internal_resize='SAM ResizeLongestSide 1024, padded model canvas',
+        parameters=dict(multimask_output=False, return_logits=False), execution=execution)
+
+
+def _sam1_library():
     library = 'segment-anything-py'
     try:
         version = importlib.metadata.version(library)
     except importlib.metadata.PackageNotFoundError:
         library = 'segment-anything'
         version = importlib.metadata.version(library)
-    return list(masks), [float(score) for score in scores], dict(
-        library=library, library_version=version, mode='interactive',
-        model_input_normalization='SAM official predictor RGB normalization',
-        internal_resize='SAM ResizeLongestSide 1024, padded model canvas',
-        parameters=dict(multimask_output=False, return_logits=False), execution=execution)
+    return dict(library=library, library_version=version)
 
 
-def _micro_sam(model, request, rgb):
-    from micro_sam import util
-    progress('Loading μSAM checkpoint')
-    predictor, state = util.get_sam_model(model_type=model.profile, checkpoint_path=model.checkpoint,
-                                         decoder_path=model.decoder, device=model.device, return_state=True)
-    if predictor.model_type != 'vit_b':
-        raise SamError('The selected checkpoint does not have the required vit_b architecture.', 'checkpoint')
-    execution = _execution_provenance(predictor.model, model.device)
+def _automatic_rgb(rgb):
+    """Retain the μSAM automatic modes' model-only min–max input."""
+    image = rgb.astype(np.float32)
+    image -= image.min(axis=(0, 1), keepdims=True)
+    image /= image.max(axis=(0, 1), keepdims=True) + 1.e-7
+    return (image * 255).astype(np.uint8)
+
+
+def _automatic_limit(maximum, image_size):
+    return min(maximum, max(1, (128 * 1024**2) // image_size))
+
+
+def _sam1_amg(model, request, rgb):
+    from .sam1_automatic import generate_automatic_masks
+    from .segmentation_trainer import load_predictor
+
     parameters = dict(request.parameters)
-    from micro_sam.automatic_segmentation import get_predictor_and_segmenter
-    initialize = {}
-    generate = {}
-    if request.mode == 'amg':
-        initialize = dict(points_per_side=int(parameters.pop('points_per_side', 32)),
-                          points_per_batch=int(parameters.pop('points_per_batch', 16)), crop_n_layers=0)
-        if not (1 <= initialize['points_per_side'] <= 64 and 1 <= initialize['points_per_batch'] <= 64):
-            raise SamError('AMG grid and batch size must be between 1 and 64.')
-        generate = dict(pred_iou_thresh=float(parameters.pop('pred_iou_thresh', .88)),
-                        stability_score_thresh=float(parameters.pop('stability_score_thresh', .95)),
-                        min_mask_region_area=0)
-    elif request.mode == 'ais':
-        if 'decoder_state' not in state:
-            raise SamError('The selected μSAM checkpoint has no instance decoder.', 'decoder')
-        for key, default in (('center_distance_threshold', .5), ('boundary_distance_threshold', .5),
-                             ('foreground_threshold', .5), ('foreground_smoothing', 1.),
-                             ('distance_smoothing', 1.6), ('min_size', 0)):
-            generate[key] = parameters.pop(key, default)
-    else:
-        raise SamError('Unsupported μSAM automatic mode.')
+    initialize = dict(points_per_side=int(parameters.pop('points_per_side', 32)),
+                      points_per_batch=int(parameters.pop('points_per_batch', 16)))
+    if not all(1 <= value <= 64 for value in initialize.values()):
+        raise SamError('AMG grid and batch size must be between 1 and 64.')
+    generate = dict(pred_iou_thresh=float(parameters.pop('pred_iou_thresh', .88)),
+                    stability_score_thresh=float(parameters.pop('stability_score_thresh', .95)))
     maximum = int(parameters.pop('max_proposals', 256))
-    if not (1 <= maximum <= 1000) or parameters:
+    if not 1 <= maximum <= 1000 or parameters:
         raise SamError('Unsupported or excessive automatic segmentation parameters.')
-    _, segmenter = get_predictor_and_segmenter(model_type=model.profile, device=model.device,
-                                              predictor=predictor, state=state,
-                                              segmentation_mode=request.mode, **initialize)
-    progress('Computing μSAM 2D image embedding')
-    # HWC RGB has three array axes but only two spatial dimensions. Leaving
-    # ndim implicit makes micro_sam treat rows as a Z stack and is both wrong
-    # and extremely expensive. Use its public explicit 2D embedding API.
-    embeddings = util.precompute_image_embeddings(predictor, rgb, ndim=2, verbose=False)
-    progress('Computing μSAM automatic proposals')
-    counts = dict(current=0, total=1)
+    limit = _automatic_limit(maximum, request.image.size)
 
-    def initialize_bar(total, description):
-        counts.update(current=0, total=int(total))
-        progress('Computing μSAM automatic proposals', **counts)
+    progress('Loading SAM1 checkpoint')
+    predictor = load_predictor(model.checkpoint, model.profile, model.device, train_decoder=False)
+    execution = _execution_provenance(predictor.model, model.device)
+    progress('Computing SAM1 automatic proposals')
+    masks, scores, total = generate_automatic_masks(
+        predictor.model, _automatic_rgb(rgb), **initialize, **generate, limit=limit,
+        progress=lambda current, count: progress('Computing SAM1 automatic proposals', current=current, total=count),
+    )
+    return masks, scores, dict(
+        _sam1_library(), mode='amg', model_input_normalization='per-channel minmax on model-only uint8 RGB',
+        internal_resize='SAM ResizeLongestSide 1024, padded model canvas', spatial_ndim=2,
+        parameters=dict(initialize=dict(initialize, crop_n_layers=0),
+                        generate=dict(generate, min_mask_region_area=0),
+                        box_nms=dict(iou_threshold=.7, implementation='numpy'),
+                        max_proposals=maximum, transfer_limit=limit),
+        total_proposals=total, omitted_proposals=max(0, total - len(masks)), execution=execution)
 
-    def update_bar(steps):
-        counts['current'] += int(steps)
-        progress('Computing μSAM automatic proposals', **counts)
 
-    segmenter.initialize(rgb, image_embeddings=embeddings, verbose=False,
-                         pbar_init=initialize_bar, pbar_update=update_bar)
-    proposals = segmenter.generate(output_mode='binary_mask', **generate)
-    proposals = sorted(proposals, key=lambda item: float(item.get('predicted_iou', 0)), reverse=True)
-    # Keep transfer and UI memory bounded independently of object count. The
-    # training format itself supports uint32 instance IDs without this UI cap.
-    limit = min(maximum, max(1, (128 * 1024**2) // request.image.size))
-    selected = proposals[:limit]
-    return [item['segmentation'] for item in selected], [float(item.get('predicted_iou', 0)) for item in selected], dict(
-        library='micro_sam', library_version=importlib.metadata.version('micro_sam'), mode=request.mode,
-        model_input_normalization='micro_sam per-channel minmax on model-only uint8 RGB',
+def _sam1_ais(model, request, rgb):
+    from .sam1_ais import generate_instance_masks
+    from .segmentation_trainer import load_predictor
+
+    if not model.decoder:
+        raise SamError('The selected μSAM checkpoint has no instance decoder.', 'decoder')
+    parameters = dict(request.parameters)
+    generate = {key: parameters.pop(key, default) for key, default in (
+        ('center_distance_threshold', .5), ('boundary_distance_threshold', .5),
+        ('foreground_threshold', .5), ('foreground_smoothing', 1.),
+        ('distance_smoothing', 1.6), ('min_size', 0))}
+    maximum = int(parameters.pop('max_proposals', 256))
+    if not 1 <= maximum <= 1000 or parameters:
+        raise SamError('Unsupported or excessive automatic segmentation parameters.')
+    limit = _automatic_limit(maximum, request.image.size)
+
+    progress('Loading SAM1 checkpoint')
+    predictor = load_predictor(model.checkpoint, model.profile, model.device, train_decoder=False)
+    progress('Computing SAM1 image embedding')
+    predictor.set_image(_automatic_rgb(rgb))
+    execution = _execution_provenance(predictor.model, model.device, predictor.get_image_embedding())
+    progress('Computing SAM1 automatic proposals')
+    masks, total = generate_instance_masks(predictor, model.decoder, limit=limit, **generate)
+    return masks, [0.] * len(masks), dict(
+        _sam1_library(), mode='ais', model_input_normalization='per-channel minmax on model-only uint8 RGB',
         internal_resize='SAM ResizeLongestSide 1024, padded model canvas',
         spatial_ndim=2,
-        parameters=dict(initialize=initialize, generate=generate, max_proposals=maximum, transfer_limit=limit),
-        total_proposals=len(proposals), omitted_proposals=max(0, len(proposals) - limit),
-        instance_decoder=model.decoder, execution=execution)
+        parameters=dict(initialize={}, generate=generate, max_proposals=maximum, transfer_limit=limit),
+        total_proposals=total, omitted_proposals=max(0, total - len(masks)),
+        instance_decoder=model.decoder, instance_decoder_architecture='μSAM 2D SAM UNETR',
+        instance_postprocessing='SoLoData NumPy 2D marker watershed', execution=execution)
 
 
 def _sam2(model, request, rgb, *, cache=None, model_identity=None, torch=None):
@@ -477,7 +491,7 @@ def _run_request(directory, *, cache=None):
             if model.backend == 'micro_sam':
                 if cache is not None:
                     cache.clear()
-                predict = _sam1_interactive if request.mode == 'interactive' else _micro_sam
+                predict = {'interactive': _sam1_interactive, 'amg': _sam1_amg, 'ais': _sam1_ais}[request.mode]
                 masks, scores, provenance = predict(model, request, rgb)
             elif model.backend == 'sam2':
                 masks, scores, provenance = _sam2(model, request, rgb, cache=cache,

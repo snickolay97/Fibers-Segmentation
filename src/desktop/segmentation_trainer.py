@@ -15,7 +15,7 @@ import time
 
 import numpy as np
 
-from .sam_backend import SamError, file_hash, prepare_image
+from .sam_backend import SAM_PROFILES, SamError, file_hash, prepare_image
 from .segmentation_lock import OperationLock
 
 
@@ -24,15 +24,16 @@ _FORMAT = 1
 
 
 def load_predictor(checkpoint, profile, device, *, train_decoder=True):
-    """Load local tensor weights only into the shared SAM1 ViT-B architecture."""
+    """Load tensor-only checkpoints into the selected SAM1 architecture."""
     import torch
     from segment_anything import SamPredictor, sam_model_registry
 
-    if profile not in PROFILES or device not in ('cpu', 'cuda'):
-        raise ValueError('Unsupported interactive training profile or device.')
+    architecture = SAM_PROFILES.get(profile, {}).get('sam1_architecture')
+    if not architecture or (train_decoder and profile not in PROFILES) or device not in ('cpu', 'cuda'):
+        raise ValueError('Unsupported SAM1 profile or device.')
     if device == 'cuda' and not torch.cuda.is_available():
         raise RuntimeError('CUDA is unavailable in the segmentation training environment.')
-    invalid_checkpoint = 'Select a tensor-only SAM1 ViT-B checkpoint.'
+    invalid_checkpoint = 'Select a tensor-only checkpoint matching the SAM1 profile.'
     try:
         with Path(checkpoint).open('rb') as stream:
             weights = torch.load(stream, map_location='cpu', weights_only=True)
@@ -46,7 +47,7 @@ def load_predictor(checkpoint, profile, device, *, train_decoder=True):
         weights = {key.removeprefix('sam.'): value for key, value in weights.items()}
     if not isinstance(weights, Mapping):
         raise SamError(invalid_checkpoint, 'checkpoint')
-    network = sam_model_registry['vit_b']()
+    network = sam_model_registry[architecture]()
     try:
         network.load_state_dict(weights, strict=True)
     except (RuntimeError, TypeError) as error:
