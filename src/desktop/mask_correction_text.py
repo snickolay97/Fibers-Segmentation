@@ -2,6 +2,11 @@
 from .i18n import register_translations
 
 TEXT = {
+ 'Refine new object mask': ('Правка маски нового объекта','תיקון מסכת עצם חדש'),
+ 'Save object and label': ('Сохранить объект и разметить','שמירת עצם ומעבר לתיוג'),
+ 'Draft mask: Cancel leaves measurements unchanged. Saving opens the new object for labeling.': (
+     'Черновик маски: отмена оставляет измерения прежними. После сохранения откроется разметка нового объекта.',
+     'טיוטת מסכה: ביטול משאיר את המדידות ללא שינוי. השמירה פותחת את העצם החדש לתיוג.'),
  'Pan': ('Панорама','הזזה'),
  'Tool': ('Инструмент','כלי'),
  'Cancel': ('Отмена','ביטול'),

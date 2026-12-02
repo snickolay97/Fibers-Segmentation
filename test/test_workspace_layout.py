@@ -3,11 +3,17 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from src.desktop.qt import QtCore, QtWidgets
+from src.desktop.qt import BINDING, QtCore, QtGui, QtWidgets
 from src.desktop.workspace import DockWorkspace
+
+if BINDING == 'PySide6':
+    from PySide6.QtTest import QTest
+else:
+    from PyQt6.QtTest import QTest
 
 
 class WorkspaceTests(unittest.TestCase):
@@ -41,13 +47,233 @@ class WorkspaceTests(unittest.TestCase):
     def test_detached_panel_hides_with_stage_and_returns_when_activated(self):
         dock = self.workspace.panels['right']
         dock.setFloating(True)
-        self.app.processEvents()
+        QTest.qWait(50)
         self.assertTrue(dock.isVisible())
+        self.assertFalse(dock.windowFlags() & QtCore.Qt.WindowType.FramelessWindowHint)
+        self.assertTrue(dock.windowFlags() & QtCore.Qt.WindowType.WindowMaximizeButtonHint)
+        self.assertGreaterEqual(dock.width(), min(1050,dock.screen().availableGeometry().width()-40))
         self.workspace.deactivate()
         self.assertTrue(dock.isHidden())
         self.workspace.activate()
         self.assertTrue(dock.isFloating())
         self.assertTrue(dock.isVisible())
+
+    def test_detaching_loaded_image_keeps_native_window_and_view_visible(self):
+        from src.desktop.widgets import ImageViewer
+
+        class VisibilityEvents(QtCore.QObject):
+            def __init__(self):
+                super().__init__()
+                self.hidden = 0
+
+            def eventFilter(self, watched, event):
+                if event.type() == QtCore.QEvent.Type.Hide:
+                    self.hidden += 1
+                return False
+
+        dock = self.workspace.panels['right']
+        viewer = ImageViewer()
+        frame = QtGui.QImage(1500, 1500, QtGui.QImage.Format.Format_RGB32)
+        frame.fill(QtGui.QColor('#345678'))
+        viewer.set_image_frame(frame, 'Source-sized image')
+        dock.setWidget(viewer)
+        self.app.processEvents()
+        viewer.zoom(2)
+        zoom = viewer.view.transform().m11()
+        for _ in range(3):
+            dock.titleBarWidget().dock_button.click()
+            window_id = int(dock.winId())
+            events = VisibilityEvents()
+            viewer.installEventFilter(events)
+            QTest.qWait(50)
+            self.assertEqual(int(dock.winId()), window_id, 'Detachment recreated an already visible native window')
+            self.assertEqual(events.hidden, 0, 'Frame configuration hid the loaded image after detachment')
+            self.assertTrue(viewer.isVisible())
+            self.assertIs(viewer.view.scene(), viewer.scene)
+            self.assertAlmostEqual(viewer.view.transform().m11(), zoom)
+            viewer.removeEventFilter(events)
+            dock.titleBarWidget().dock_button.click()
+            QTest.qWait(50)
+            self.assertFalse(dock.isFloating())
+            self.assertTrue(viewer.isVisible())
+
+    @unittest.skipUnless(BINDING == 'PyQt6', 'Native base-event wrapping is specific to PyQt6')
+    def test_native_frame_mouse_events_wrapped_as_qevent_do_not_raise(self):
+        from PyQt6 import sip
+
+        dock = self.workspace.panels['right']
+        dock.setFloating(True)
+        QTest.qWait(50)
+        point = QtCore.QPointF(dock.frameGeometry().topLeft())
+        for kind in (QtCore.QEvent.Type.NonClientAreaMouseButtonPress,
+                     QtCore.QEvent.Type.NonClientAreaMouseButtonDblClick):
+            mouse = QtGui.QMouseEvent(kind, QtCore.QPointF(20, 10), point,
+                                     QtCore.Qt.MouseButton.LeftButton,
+                                     QtCore.Qt.MouseButton.LeftButton,
+                                     QtCore.Qt.KeyboardModifier.NoModifier)
+            # The native C++ event is a QMouseEvent, but PyQt6 wraps these
+            # Windows non-client events as the QEvent base type.
+            event = sip.cast(mouse, QtCore.QEvent)
+            self.assertNotIsInstance(event, QtGui.QMouseEvent)
+            self.assertTrue(event.isPointerEvent())
+            dock.event(event)
+            self.assertTrue(dock.isFloating())
+            if kind == QtCore.QEvent.Type.NonClientAreaMouseButtonPress:
+                self.assertEqual(dock._drag_start, point.toPoint())
+            else:
+                QTest.qWait(40)
+                self.assertTrue(dock.isMaximized())
+                dock.event(event)
+                QTest.qWait(40)
+                self.assertFalse(dock.isMaximized())
+
+    def test_bare_nonclient_event_without_mouse_payload_is_ignored(self):
+        dock = self.workspace.panels['right']
+        dock.setFloating(True)
+        QTest.qWait(50)
+        for kind in (QtCore.QEvent.Type.NonClientAreaMouseButtonPress,
+                     QtCore.QEvent.Type.NonClientAreaMouseButtonDblClick):
+            event = QtCore.QEvent(kind)
+            self.assertFalse(event.isPointerEvent())
+            self.assertFalse(dock.event(event))
+            self.assertTrue(dock.isFloating())
+            self.assertFalse(dock.isMaximized())
+
+    @unittest.skipUnless(BINDING == 'PyQt6', 'Native base-event wrapping is specific to PyQt6')
+    def test_caption_restore_survives_windows_followup_maximize_message(self):
+        from PyQt6 import sip
+
+        dock = self.workspace.panels['right']
+        dock.setFloating(True)
+        QTest.qWait(60)
+        dock.resize(700, 450)
+        QTest.qWait(30)
+        normal_size = dock.size()
+        mouse = QtGui.QMouseEvent(QtCore.QEvent.Type.NonClientAreaMouseButtonDblClick,
+                                 QtCore.QPointF(20, -10), QtCore.QPointF(20, 20),
+                                 QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.MouseButton.LeftButton,
+                                 QtCore.Qt.KeyboardModifier.NoModifier)
+        event = sip.cast(mouse, QtCore.QEvent)
+        for _ in range(3):
+            dock.event(event)
+            dock.showMaximized()
+            QTest.qWait(40)
+            self.assertTrue(dock.isMaximized())
+            dock.event(event)
+            # Windows can deliver its caption action after the Qt mouse event.
+            # The user's restore request must be the final state of the gesture.
+            dock.showMaximized()
+            QTest.qWait(40)
+            self.assertFalse(dock.isMaximized())
+            self.assertTrue(dock.isFloating())
+            self.assertEqual(dock.size(), normal_size)
+
+    def test_pending_caption_action_does_not_reopen_a_closed_panel(self):
+        dock = self.workspace.panels['right']
+        dock.setFloating(True)
+        QTest.qWait(50)
+        event = QtGui.QMouseEvent(QtCore.QEvent.Type.NonClientAreaMouseButtonDblClick,
+                                 QtCore.QPointF(20, -10), QtCore.QPointF(20, 20),
+                                 QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.MouseButton.LeftButton,
+                                 QtCore.Qt.KeyboardModifier.NoModifier)
+        dock.event(event)
+        dock.close()
+        QTest.qWait(50)
+        self.assertTrue(dock.isHidden())
+        self.assertFalse(dock.isMaximized())
+        dock.toggleViewAction().trigger()
+        QTest.qWait(40)
+        self.assertTrue(dock.isVisible())
+
+    def test_caption_double_click_uses_state_before_native_restore(self):
+        dock = self.workspace.panels['right']
+        dock.setFloating(True)
+        QTest.qWait(50)
+        dock.resize(700, 450)
+        dock.showMaximized()
+        QTest.qWait(30)
+        point = QtCore.QPointF(50, 10)
+
+        def mouse(kind):
+            return QtGui.QMouseEvent(kind, QtCore.QPointF(50, -10), point,
+                                    QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.MouseButton.LeftButton,
+                                    QtCore.Qt.KeyboardModifier.NoModifier)
+
+        dock.event(mouse(QtCore.QEvent.Type.NonClientAreaMouseButtonPress))
+        # Actual Windows input restores this tool window between the first
+        # press and the double-click notification. That is already a restore,
+        # not a request to maximize it for a second time.
+        dock.showNormal()
+        dock.event(mouse(QtCore.QEvent.Type.NonClientAreaMouseButtonPress))
+        dock.event(mouse(QtCore.QEvent.Type.NonClientAreaMouseButtonDblClick))
+        QTest.qWait(40)
+        self.assertFalse(dock.isMaximized())
+        self.assertTrue(dock.isFloating())
+        self.assertEqual(dock.size(), QtCore.QSize(700, 450))
+
+    @unittest.skipUnless(BINDING == 'PyQt6', 'Native base-event wrapping is specific to PyQt6')
+    def test_native_caption_press_keeps_maximized_state_and_native_frame(self):
+        from PyQt6 import sip
+
+        dock = self.workspace.panels['right']
+        dock.setFloating(True)
+        QTest.qWait(50)
+        dock.showMaximized()
+        QTest.qWait(30)
+        frame, client = dock.frameGeometry(), dock.geometry()
+        if client.top() - frame.top() < 6:
+            self.skipTest('This platform does not expose a native caption')
+        point = QtCore.QPointF(client.left() + 40, client.top() - 10)
+        mouse = QtGui.QMouseEvent(QtCore.QEvent.Type.NonClientAreaMouseButtonPress,
+                                 QtCore.QPointF(40, -10), point,
+                                 QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.MouseButton.LeftButton,
+                                 QtCore.Qt.KeyboardModifier.NoModifier)
+        flags = dock.windowFlags()
+        dock.event(sip.cast(mouse, QtCore.QEvent))
+        self.assertTrue(dock.isMaximized(), 'Pressing the caption must not start Qt\'s unplug operation')
+        self.assertEqual(dock.windowFlags(), flags)
+
+    def test_close_or_stage_switch_cancels_an_unfinished_caption_drag(self):
+        dock = self.workspace.panels['right']
+        for hide in (dock.close, self.workspace.deactivate):
+            self.workspace.activate()
+            dock.show()
+            dock.setFloating(True)
+            QTest.qWait(50)
+            event = QtGui.QMouseEvent(QtCore.QEvent.Type.NonClientAreaMouseButtonPress,
+                                     QtCore.QPointF(50, -10), QtCore.QPointF(50, 10),
+                                     QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.MouseButton.LeftButton,
+                                     QtCore.Qt.KeyboardModifier.NoModifier)
+            dock.event(event)
+            dock._drag_moved = True
+            hide()
+            with patch.object(self.workspace, 'dock_from_drop') as finish_drag:
+                dock._track_drag()
+            finish_drag.assert_not_called()
+            self.assertFalse(dock._drag_timer.isActive())
+            self.assertTrue(dock.isHidden())
+
+    def test_tile_arrows_fit_styled_buttons_and_navigate(self):
+        from src.desktop.segmentation_review import SegmentationReview
+        review=SegmentationReview()
+        review.setStyleSheet('QToolButton {padding:6px 9px;} QPushButton {padding:8px 12px;}')
+        review.resize(1200,700);review.show()
+        review.tiles.addItems(['One','Two','Three'])
+        self.app.processEvents()
+        try:
+            for name,arrow in [('previousTile',QtCore.Qt.ArrowType.LeftArrow),('nextTile',QtCore.Qt.ArrowType.RightArrow)]:
+                button=review.findChild(QtWidgets.QToolButton,name)
+                self.assertIsNotNone(button)
+                self.assertEqual(button.arrowType(),arrow)
+                option=QtWidgets.QStyleOptionToolButton();option.initFrom(button)
+                needed=button.style().sizeFromContents(QtWidgets.QStyle.ContentsType.CT_ToolButton,option,QtCore.QSize(16,16),button)
+                self.assertGreaterEqual(button.width(),needed.width())
+            review.findChild(QtWidgets.QToolButton,'nextTile').click()
+            self.assertEqual(review.tiles.currentIndex(),1)
+            review.findChild(QtWidgets.QToolButton,'previousTile').click()
+            self.assertEqual(review.tiles.currentIndex(),0)
+        finally:
+            review.close();review.deleteLater();self.app.processEvents()
 
     def test_layout_survives_reopen_even_if_floating_stage_is_inactive(self):
         dock = self.workspace.panels['right']

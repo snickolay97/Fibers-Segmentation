@@ -10,6 +10,11 @@ LABELING = (
     'В «Разметке объектов» просмотрите сохранённые фрагменты и назначьте тип одной из шести кнопок или клавишей 1–6. Откройте тайл объекта для проверки точной подсвеченной маски. Далее находится «Обучение модели». Последняя страница «Результаты» содержит графики, таблицу признаков и экспорт CSV, Excel и набора для ML.',
     'בתיוג אובייקטים בדקו את חיתוכי האובייקטים השמורים ושייכו סוג באחד מששת הכפתורים או במקשים 1–6. פתחו את אריח האובייקט לבדיקת המסכה המדויקת המודגשת. אימון מודל הוא הדף הבא. הדף האחרון, תוצאות, מכיל תרשימים, טבלת תכונות וייצוא CSV, Excel וחבילת ML.'
 )
+LABELING_FILTERS = (
+    'In Object gallery, Classified only shows objects with saved manual classes; Unclassified only shows objects without them. The filters are mutually exclusive; clear both to see all objects. Tile and search filters also apply. For example, Classified only plus the search Fiber shows reviewed fibers. Use the visible arrow icons to move through the filtered objects. Below Unclassified, Save mask for model review adds the selected unclassified object to a persistent pool without assigning a class. Choose that pool in Model training → Review new objects. The adjacent question mark explains selection, version limits and previews.',
+    'В «Галерее объектов» фильтр «Только с классом» показывает объекты с сохранённой ручной разметкой, «Только без класса» — без неё. Фильтры взаимоисключающие; снимите оба, чтобы видеть всё. Фильтры тайла и поиска действуют одновременно. Например, «Только с классом» и поиск «Волокно» покажут размеченные волокна. Кнопки со стрелками переходят по отфильтрованным объектам. Под кнопкой «Без класса» флажок «Сохранить маску на проверку модели» добавляет выбранный объект без класса в постоянную подборку. Выберите её в «Обучение модели → Проверка новых объектов…». Знак вопроса рядом объясняет отбор, ограничения версий и просмотр.',
+    'בגלריית העצמים רק מסווגים מציג עצמים עם מחלקה ידנית שמורה ורק ללא סיווג מציג עצמים בלעדיה. המסננים הדדיים; נקו את שניהם להצגת הכול. מסנני האריח והחיפוש פועלים יחד. לדוגמה, רק מסווגים עם חיפוש סיב מציג סיבים שסווגו. כפתורי החצים עוברים בין העצמים המסוננים. מתחת לללא סיווג שמירת מסכה לבדיקת המודל מוסיפה את העצם לקבוצה קבועה בלי להקצות מחלקה. בחרו בה באימון מודל ← בדיקת עצמים חדשים. סימן השאלה מסביר בחירה, מגבלות גרסה ותצוגות.',
+)
 FINAL = (
     'On the last Results page, choose Charts or Feature table. Charts use all current measured objects of the selected dataset, including unclassified objects. Export visible rows follows this page’s own table filters; Export full table and Excel export all current rows. The ML bundle includes only objects with reviewed manual types.',
     'На последней странице «Результаты» выберите «Графики» или «Таблица признаков». Графики используют все актуальные измеренные объекты выбранного набора, включая объекты без класса. Экспорт видимых строк учитывает фильтры таблицы этой страницы; вся таблица и Excel содержат все актуальные строки. Набор для ML включает только объекты с проверенными ручными типами.',
@@ -47,7 +52,7 @@ def install(topics, register, russian, hebrew):
                         hebrew.get(text,text).replace('תוצאות','תיוג אובייקטים'))
     manual = topics['manual_types']
     manual['title'] = register('Object labeling', 'Разметка объектов', 'תיוג אובייקטים')
-    manual['paragraphs'] = (register(*LABELING),) + tuple(relabel(p) for p in manual['paragraphs'])
+    manual['paragraphs'] = (register(*LABELING), register(*LABELING_FILTERS)) + tuple(relabel(p) for p in manual['paragraphs'])
     segment = topics['segmentation']
     segment['paragraphs'] = (register(*SEGMENT), register(*COMPARE)) + tuple(
         relabel(p) if 'Results gallery' in p else p for p in segment['paragraphs'][1:]) + tuple(register(*p) for p in MERGE)

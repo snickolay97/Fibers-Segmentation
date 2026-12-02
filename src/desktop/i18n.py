@@ -413,3 +413,7 @@ register_translations({
     "Objects used: {used} / {total}": "עצמים ששימשו: {used} מתוך {total}",
     "Insufficient finite data": "אין די ערכים סופיים",
 })
+
+
+register_translations({"Export training CSV / Excel": "Экспорт обучения CSV / Excel"},
+                      hebrew={"Export training CSV / Excel": "ייצוא נתוני אימון CSV / Excel"})

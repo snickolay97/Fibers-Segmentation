@@ -63,12 +63,12 @@ class LabelDatabase:
             raise ValueError(tr('The manual-label database is missing. Restore it from a full project backup.'))
         return self.path.exists()
 
-    def connect(self, *, readonly=False, path=None):
+    def connect(self, *, readonly=False, path=None, recover_journal=True):
         target = Path(path or self.path)
         if target.is_symlink():
             raise ValueError(tr('Manual label output must not be a symlink'))
         mode = 'ro' if readonly else 'rw'
-        if readonly and self.marker.exists() and Path(str(target)+'-journal').is_file():
+        if readonly and recover_journal and self.marker.exists() and Path(str(target)+'-journal').is_file():
             # SQLite needs write access to roll back a hot journal after a crash.
             # Restrict recovery to our known header; never recreate the database.
             with target.open('rb') as handle:
@@ -79,11 +79,16 @@ class LabelDatabase:
                 mode = 'rw'
         connection = sqlite3.connect(target.resolve().as_uri() + '?mode='+mode,
                                      uri=True, timeout=2)
-        connection.row_factory = sqlite3.Row
-        connection.execute('PRAGMA foreign_keys=ON')
-        connection.execute('PRAGMA trusted_schema=OFF')
-        if not readonly:
-            connection.execute('PRAGMA synchronous=FULL')
+        try:
+            connection.row_factory = sqlite3.Row
+            connection.execute('PRAGMA foreign_keys=ON')
+            connection.execute('PRAGMA trusted_schema=OFF')
+            if not readonly:
+                connection.execute('PRAGMA synchronous=FULL')
+        except BaseException:
+            # The caller cannot close a connection that was never returned.
+            connection.close()
+            raise
         return connection
 
     def validate(self, connection, identity=None):

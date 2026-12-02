@@ -58,6 +58,40 @@ class ObjectLabelsTests(unittest.TestCase):
     def assign(self, tile='sample_tile_0001', ident=1, key='fiber'):
         return service.assign_object_class(self.project,self.dataset['id'],tile,ident,key)
 
+    def test_training_excel_uses_authoritative_labels_and_round_trips(self):
+        from openpyxl import load_workbook
+        from src.desktop.result_exports import export_training_workbook
+        self.assign(key='fiber')
+        target = self.root / 'training.xlsx'
+        before = Path(self.dataset['last_csv']).read_bytes()
+        report = export_training_workbook(self.dataset, target)
+        self.assertEqual(report['rows'], 1)
+        with target.open('rb') as stream:
+            book = load_workbook(stream)
+            sheet = book['Training']
+            records = list(sheet.values)
+            row = dict(zip(records[0], records[1]))
+            self.assertEqual(row['Manual_Class_ID'], 1)
+            self.assertEqual(row['Manual_Class'], 'fiber')
+            self.assertIs(row['Reviewed'], True)
+            self.assertEqual(row['Area'], 100)
+            self.assertEqual(row['Area_um2'], 16)
+            self.assertEqual(sheet.freeze_panes, 'A2')
+            self.assertTrue(sheet.tables)
+            book.close()
+        self.assertEqual(before, Path(self.dataset['last_csv']).read_bytes())
+
+    def test_training_excel_rejects_stale_data_and_protected_destinations(self):
+        from src.desktop.result_exports import export_training_workbook
+        with self.assertRaises(ValueError):
+            export_training_workbook(self.dataset, self.dataset['last_csv'])
+        self.dataset['results_current'] = False
+        target = self.root / 'training.xlsx'
+        target.write_bytes(b'previous file')
+        with self.assertRaises(ValueError):
+            export_training_workbook(self.dataset, target)
+        self.assertEqual(target.read_bytes(), b'previous file')
+
     def csv_rows(self, path):
         with Path(path).open(newline='',encoding='utf-8') as handle:
             reader=csv.DictReader(handle)

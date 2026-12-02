@@ -73,9 +73,12 @@ class ObjectReviewTests(unittest.TestCase):
         gallery=self.gallery(); rows=self.rows()
         originals=[dict(row) for row in rows]
         gallery.set_rows(rows,dict(results_dir=str(self.root/'results')))
-        self.assertEqual(len(gallery.findChildren(QtWidgets.QLabel,'helpBadge')),3)
-        self.assertTrue(gallery.tile_filter.toolTip())
-        self.assertTrue(gallery.search.toolTip())
+        controls = (gallery.tile_filter, gallery.classified_only, gallery.unclassified_only, gallery.search)
+        tooltips = [control.toolTip() for control in controls]
+        self.assertTrue(all(tooltips))
+        self.assertEqual(len(set(tooltips)), len(controls))
+        badges = gallery.findChildren(QtWidgets.QLabel, 'helpBadge')
+        self.assertCountEqual([badge.toolTip() for badge in badges], tooltips)
         gallery.select_object('sample_tile_0001',1)
         received=[]; gallery.row_selected.connect(received.append)
         gallery.unclassified_only.setChecked(True)

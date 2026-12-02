@@ -1,15 +1,26 @@
 """Editable image measurements. The source polygons and image files stay read-only."""
 
 import math
+import hashlib
+import json
+from pathlib import Path
 from collections import deque
 
 from .i18n import register_translations, tr
-from .image_controls import choose_line_color, choose_line_width, describe, tool_icon
+from .image_controls import choose_line_color, choose_line_width, describe, tool_icon, editor_cursor_preference, measurement_cursor_menu
 from .qt import QtCore, QtGui, QtWidgets, Signal
 
 
 _TEXT = {
     'Contour': ('Контур', 'מתאר'),
+    'Fill enclosed area': ('Подсветить площадь внутри', 'מילוי השטח התחום'),
+    'Save contour…': ('Сохранить контур…', 'שמירת מתאר…'),
+    'Load contour…': ('Загрузить контур…', 'טעינת מתאר…'),
+    'Measurement contour (*.json)': ('Измерительный контур (*.json)', 'מתאר מדידה (*.json)'),
+    'Could not save contour.': ('Не удалось сохранить контур.', 'לא ניתן לשמור את המתאר.'),
+    'The contour file is invalid or belongs to a different image.': (
+        'Файл контура повреждён или относится к другому изображению.',
+        'קובץ המתאר אינו תקין או שייך לתמונה אחרת.'),
     'Draw a path': ('Нарисовать ломаную', 'ציור קו שבור'),
     'Draw a rectangle': ('Нарисовать прямоугольник', 'ציור מלבן'),
     'Draw an ellipse': ('Нарисовать эллипс', 'ציור אליפסה'),
@@ -151,6 +162,7 @@ class ImagePolygon(QtCore.QObject):
         super().__init__(viewer)
         self.viewer = viewer
         self.active = False
+        self.cursor_shape = editor_cursor_preference(viewer)
         self.mode = 'path'
         self.points = []
         self.closed = False
@@ -159,6 +171,7 @@ class ImagePolygon(QtCore.QObject):
         self._vertices = []
         self.color = QtGui.QColor('#ffcf60')
         self.width = 2
+        self.fill_enabled = True
         self.displayed_color = None
         self.displayed_width = 2
         self._history = deque(maxlen=128)
@@ -257,6 +270,11 @@ class ImagePolygon(QtCore.QObject):
         else:
             self._outline.setPath(path)
             self._outline.setPen(self._pen())
+        fill = QtGui.QColor(self.color)
+        fill.setAlpha(45)
+        simple_area = contour_geometry(self._scaled_points(), self.closed)[1] if self.closed else None
+        self._outline.setBrush(QtGui.QBrush(fill) if self.fill_enabled and simple_area is not None
+                               else QtGui.QBrush(QtCore.Qt.BrushStyle.NoBrush))
         while len(self._vertices) > len(self.points):
             self.viewer.scene.removeItem(self._vertices.pop())
         while len(self._vertices) < len(self.points):
@@ -274,6 +292,103 @@ class ImagePolygon(QtCore.QObject):
         pen = QtGui.QPen(self.color, self.width)
         pen.setCosmetic(True)
         return pen
+
+    def set_fill(self, enabled):
+        self.fill_enabled = enabled
+        self._redraw()
+
+    def _image_identity(self):
+        """Tie reusable coordinates to the image, independently of display levels."""
+        filename = self.viewer.filename
+        if filename:
+            path = Path(filename).resolve()
+            stat = path.stat()
+            return {'path': str(path), 'size': stat.st_size, 'mtime_ns': stat.st_mtime_ns}
+        # RGBA rows have no alignment padding whose uninitialized bytes could
+        # otherwise make the same grayscale frame hash differently on reload.
+        image = self.viewer._base_image.convertToFormat(QtGui.QImage.Format.Format_RGBA8888)
+        pixels = image.constBits()
+        if hasattr(pixels, 'setsize'):
+            pixels.setsize(image.sizeInBytes())
+        return {'frame_sha256': hashlib.sha256(bytes(pixels)).hexdigest()}
+
+    def save_to_file(self, filename):
+        """Export an editable measurement overlay; coordinates use full image pixels."""
+        if len(self.points) < 2 or not self.ready():
+            raise ValueError('A contour needs at least two points')
+        rect = self.viewer._pixmap_item.boundingRect()
+        width, height = self.viewer.original_size
+        length, area, diameter = contour_geometry(self._scaled_points(), self.closed)
+        scale = self.viewer.ruler.scale
+        pixel_um = scale[2] if scale is not None else None
+        payload = {
+            'format': 'solodata_measurement_contour', 'version': 1,
+            'image': self._image_identity(), 'image_size': [width, height],
+            'coordinate_space': 'image_pixels',
+            'points': [[p.x() * width / rect.width(), p.y() * height / rect.height()] for p in self.points],
+            'closed': self.closed, 'color': self.color.name(), 'line_width': self.width,
+            'fill': self.fill_enabled, 'source_scale': list(scale) if scale is not None else None,
+            'measurements': {'unit': 'source_px' if scale is not None else 'image_px',
+                             'length': length, 'area': area, 'equivalent_diameter': diameter},
+        }
+        if pixel_um is not None and math.isfinite(pixel_um) and pixel_um > 0:
+            payload['measurements'].update(length_um=length * pixel_um,
+                                           area_um2=area * pixel_um ** 2 if area is not None else None,
+                                           equivalent_diameter_um=diameter * pixel_um if diameter is not None else None)
+        destination = Path(filename)
+        if self.viewer.filename and destination.resolve() == Path(self.viewer.filename).resolve():
+            raise ValueError('Cannot overwrite the image')
+        destination.write_text(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False), encoding='utf-8')
+
+    def load_from_file(self, filename):
+        """Validate a saved overlay completely before replacing the current contour."""
+        payload = json.loads(Path(filename).read_text(encoding='utf-8'))
+        width, height = self.viewer.original_size
+        if (not self.ready() or payload.get('format') != 'solodata_measurement_contour'
+                or payload.get('version') != 1 or payload.get('coordinate_space') != 'image_pixels'
+                or payload.get('image_size') != [width, height] or payload.get('image') != self._image_identity()):
+            raise ValueError('Image identity or contour format mismatch')
+        points, closed = payload['points'], payload['closed']
+        if (not isinstance(points, list) or not 2 <= len(points) <= 10000 or type(closed) is not bool
+                or closed and len(points) < 3):
+            raise ValueError('Invalid vertices')
+        for point in points:
+            if (not isinstance(point, list) or len(point) != 2
+                    or any(type(value) not in (int, float) or not math.isfinite(value) for value in point)
+                    or not 0 <= point[0] <= width or not 0 <= point[1] <= height):
+                raise ValueError('Vertex outside image')
+        color = QtGui.QColor(payload['color'])
+        line_width, fill = payload['line_width'], payload['fill']
+        if not color.isValid() or type(line_width) is not int or not 1 <= line_width <= 12 or type(fill) is not bool:
+            raise ValueError('Invalid contour style')
+        rect = self.viewer._pixmap_item.boundingRect()
+        vertices = [QtCore.QPointF(x * rect.width() / width, y * rect.height() / height) for x, y in points]
+        self.cancel_drag()
+        self.set_active(True)
+        self._history.append(self._snapshot())
+        self.points, self.closed, self.mode = vertices, closed, 'path'
+        self.color, self.width, self.fill_enabled = color, line_width, fill
+        self._redraw()
+
+    def save_dialog(self, parent):
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(parent, tr('Save contour…', language=self.viewer.language),
+                    'contour.json', tr('Measurement contour (*.json)', language=self.viewer.language))
+        if path:
+            try:
+                self.save_to_file(path if Path(path).suffix else path + '.json')
+            except (OSError, ValueError, TypeError):
+                QtWidgets.QMessageBox.warning(parent, tr('Save contour…', language=self.viewer.language),
+                                             tr('Could not save contour.', language=self.viewer.language))
+
+    def load_dialog(self, parent):
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(parent, tr('Load contour…', language=self.viewer.language),
+                    '', tr('Measurement contour (*.json)', language=self.viewer.language))
+        if path:
+            try:
+                self.load_from_file(path)
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                QtWidgets.QMessageBox.warning(parent, tr('Load contour…', language=self.viewer.language),
+                    tr('The contour file is invalid or belongs to a different image.', language=self.viewer.language))
 
     def change_color(self, parent, *, displayed=False):
         old = (self.displayed_color or self.color) if displayed else self.color
@@ -571,6 +686,7 @@ class ImagePolygon(QtCore.QObject):
 
 class _PolygonButton(QtWidgets.QToolButton):
     def __init__(self, polygon, parent):
+        self._icons_ready = False
         super().__init__(parent)
         self.polygon = polygon
         self.setObjectName('imageContour')
@@ -588,6 +704,8 @@ class _PolygonButton(QtWidgets.QToolButton):
             ('Clear contour', polygon.clear),
             ('Line color…', lambda: polygon.change_color(self)),
             ('Line width…', lambda: polygon.change_width(self)),
+            ('Save contour…', lambda: polygon.save_dialog(self)),
+            ('Load contour…', lambda: polygon.load_dialog(self)),
             ('YOLO outline color…', lambda: polygon.change_color(self, displayed=True)),
             ('YOLO outline width…', lambda: polygon.change_width(self, displayed=True)),
             ('Use YOLO class colors', polygon.restore_class_colors),
@@ -596,8 +714,14 @@ class _PolygonButton(QtWidgets.QToolButton):
             action.setIconVisibleInMenu(True)
             self.actions_by_key[key] = action
         self.setMenu(menu)
+        fill_action = menu.addAction(tr('Fill enclosed area', language=polygon.viewer.language))
+        fill_action.setCheckable(True)
+        fill_action.triggered.connect(polygon.set_fill)
+        self.actions_by_key['Fill enclosed area'] = fill_action
+        measurement_cursor_menu(self, polygon)
         self.toggled.connect(polygon.set_active)
         polygon.changed.connect(self._sync)
+        self._icons_ready = True
         self._sync_icons()
         self._sync()
 
@@ -605,12 +729,16 @@ class _PolygonButton(QtWidgets.QToolButton):
         for key, icon in _contour_icons(self.palette().color(QtGui.QPalette.ColorRole.ButtonText)).items():
             self.actions_by_key[key].setIcon(icon)
         for key, icon in (('Line color…', 'edit'), ('Line width…', 'levels'), ('YOLO outline color…', 'edit'),
-                          ('YOLO outline width…', 'levels'), ('Use YOLO class colors', 'undo')):
+                          ('YOLO outline width…', 'levels'), ('Use YOLO class colors', 'undo'),
+                          ('Save contour…', 'save'), ('Load contour…', 'open'), ('Fill enclosed area', 'contour')):
             self.actions_by_key[key].setIcon(tool_icon(self, icon))
 
     def changeEvent(self, event):
         super().changeEvent(event)
-        if event.type() in (QtCore.QEvent.Type.PaletteChange, QtCore.QEvent.Type.StyleChange):
+        # Qt can deliver style events while its constructor or deferred
+        # destruction is running, before the Python action catalog exists.
+        if (getattr(self, '_icons_ready', False)
+                and event.type() in (QtCore.QEvent.Type.PaletteChange, QtCore.QEvent.Type.StyleChange)):
             self._sync_icons()
 
     def event(self, event):
@@ -635,6 +763,8 @@ class _PolygonButton(QtWidgets.QToolButton):
         self.actions_by_key['Close contour'].setEnabled(len(polygon.points) >= 3 and not polygon.closed)
         self.actions_by_key['Undo contour edit'].setEnabled(polygon.can_undo)
         self.actions_by_key['Clear contour'].setEnabled(bool(polygon.points))
+        self.actions_by_key['Save contour…'].setEnabled(len(polygon.points) >= 2)
+        self.actions_by_key['Fill enclosed area'].setChecked(polygon.fill_enabled)
         for key in ('YOLO outline color…', 'YOLO outline width…', 'Use YOLO class colors'):
             self.actions_by_key[key].setEnabled(bool(polygon.viewer._polygons))
 

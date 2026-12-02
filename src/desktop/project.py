@@ -23,6 +23,12 @@ register_translations({
 LAST_PROJECT_KEY = 'projects/last_opened'
 
 
+def is_unfinished_preparation(dataset):
+    """Preparation records name their intended output before the first tile is written."""
+    return (dataset.get('stage') == 'prepare' and not dataset.get('completed_at')
+            and dataset.get('status') in ('running', 'error', 'cancelled', 'interrupted'))
+
+
 def timestamp():
     return datetime.now(timezone.utc).isoformat()
 
@@ -84,31 +90,37 @@ class Project:
         return project
 
     @classmethod
-    def load(cls, path):
+    def load(cls, path, *, recover_labels=True):
         path = Path(path).resolve()
-        value = json.loads(path.read_text(encoding='utf-8'))
+        raw = path.read_bytes()
+        value = json.loads(raw)
         if not isinstance(value, dict) or value.get('schema_version') != 1:
             raise ValueError(tr('Unsupported SoLoData project version.'))
         fields = cls.__dataclass_fields__
         project = cls(**{k: v for k, v in value.items() if k in fields})
         # Preserve unrelated extensions when saving or repairing settings.
         project._extra_fields = {k:v for k,v in value.items() if k not in fields}
-        # Trust the actual opened JSON location for the project root. Stored
-        # data paths are resolved separately by the operations that use them.
+        # Resolve owned active locators before recovery can open an old folder.
         project.path = str(path)
         project.workspace = str(path.parent)
         if any(not isinstance(items, list) or any(not isinstance(item, dict) for item in items)
                for items in (project.sources, project.datasets)):
             raise ValueError(tr('The project source or dataset list is damaged.'))
+        from .project_relocation import apply_relocation
+        apply_relocation(project, value, raw)
+        if recover_labels:
+            project._recover_label_history()
+        return project
+
+    def _recover_label_history(self):
         from .label_database import recover_project_label_history
         try:
-            recover_project_label_history(project)
+            recover_project_label_history(self)
         except (OSError, ValueError, sqlite3.Error) as error:
             # A damaged label authority blocks labeling/export, not opening the
             # project to inspect its other measurements or restore a backup.
-            project._label_history_error = str(error)
+            self._label_history_error = str(error)
             logging.getLogger(__name__).warning('Label history recovery unavailable: %s', error)
-        return project
 
     def save(self):
         """Apply the same settings validation used by the form before publishing."""
@@ -116,7 +128,11 @@ class Project:
         issues = inspect_settings(self.settings)
         if issues:
             raise SettingsValidationError(issues)
-        atomic_json(self.path, self.to_dict())
+        from .project_relocation import prepare_relocation_save, acknowledge_relocation_save
+        document = self.to_dict()
+        relocation = prepare_relocation_save(self, document, timestamp())
+        atomic_json(self.path, document)
+        acknowledge_relocation_save(self, relocation)
         # The JSON commit remains sufficient even if a derived index is locked,
         # corrupt, from a newer release, or cannot fit on the current disk.
         self._catalog_error = None

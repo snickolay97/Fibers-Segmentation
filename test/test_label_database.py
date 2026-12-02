@@ -14,11 +14,14 @@ from unittest.mock import patch
 from src.desktop import service
 from src.desktop.project import Project, atomic_json
 from src.desktop import object_labels
+from src.desktop.i18n import get_language, set_language
 from src.desktop.label_database import LabelDatabase, DATABASE_FILENAME, STORAGE_FILENAME
 
 
 class LabelDatabaseTests(unittest.TestCase):
     def setUp(self):
+        self.addCleanup(set_language, get_language())
+        set_language('en')
         self.fixture = importlib.import_module('test_object_labels').ObjectLabelsTests()
         self.fixture.setUp()
         self.addCleanup(self.fixture.tearDown)

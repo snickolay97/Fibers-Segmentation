@@ -3,6 +3,9 @@
 import math
 import os
 import unittest
+import json
+from pathlib import Path
+import tempfile
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
@@ -11,7 +14,7 @@ import numpy as np
 from src.desktop.i18n import set_language
 from src.desktop.image_polygon import contour_geometry
 from src.desktop.qt import QtCore, QtWidgets
-from src.desktop.widgets import ImageViewer
+from src.desktop.widgets import ImageViewer, image_pool
 
 try:
     from PyQt6.QtTest import QTest
@@ -63,6 +66,67 @@ class ImagePolygonTests(unittest.TestCase):
         self.assertEqual(contour_geometry(crossing, closed=True)[1:], (None, None))
         doubling_back = [(0, 0), (4, 0), (2, 0), (2, 3), (0, 3)]
         self.assertEqual(contour_geometry(doubling_back, closed=True)[1:], (None, None))
+
+    def test_contour_fill_export_roundtrip_and_invalid_import_preserve_geometry(self):
+        contour = self.viewer.polygon
+        self.viewer.polygon_button.actions_by_key['Draw a rectangle'].trigger()
+        self.drag((10, 10), (60, 50))
+        self.assertGreater(contour._outline.brush().color().alpha(), 0)
+        self.assertLess(contour._outline.brush().color().alpha(), 100)
+        self.viewer.polygon_button.actions_by_key['Fill enclosed area'].trigger()
+        self.assertEqual(contour._outline.brush().style(), QtCore.Qt.BrushStyle.NoBrush)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'outline.json'
+            contour.save_to_file(path)
+            saved = json.loads(path.read_text(encoding='utf-8'))
+            self.assertEqual(saved['points'], [[10, 10], [60, 10], [60, 50], [10, 50]])
+            self.assertEqual(saved['measurements']['area'], 4000)
+            self.assertAlmostEqual(saved['measurements']['area_um2'], 640)
+            contour.clear()
+            contour.load_from_file(path)
+            self.assertTrue(contour.closed)
+            self.assertEqual(len(contour.points), 4)
+            self.assertFalse(contour.fill_enabled)
+            before = contour._snapshot()
+            saved['points'][0][0] = -1
+            path.write_text(json.dumps(saved), encoding='utf-8')
+            with self.assertRaises(ValueError):
+                contour.load_from_file(path)
+            self.assertEqual(contour._snapshot(), before)
+            saved['points'][0][0] = 10
+            saved['image'] = {'frame_sha256': 'different'}
+            path.write_text(json.dumps(saved), encoding='utf-8')
+            with self.assertRaises(ValueError):
+                contour.load_from_file(path)
+            self.assertEqual(contour._snapshot(), before)
+        contour.undo()
+        self.assertFalse(contour.points)
+
+    def test_saved_contour_maps_between_preview_sizes_without_changing_image(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as directory:
+            image = Path(directory) / 'image.png'
+            saved = Path(directory) / 'contour.json'
+            Image.new('L', (200, 100), 80).save(image)
+            self.viewer._preview_maximum = 50
+            self.viewer.set_image(image)
+            image_pool().waitForDone(5000)
+            self.app.processEvents()
+            contour = self.viewer.polygon
+            contour.set_active(True)
+            contour.points = [QtCore.QPointF(x, y) for x, y in ((5, 5), (40, 5), (40, 20))]
+            contour.closed = True
+            contour._redraw()
+            contour.save_to_file(saved)
+            expected_area = json.loads(saved.read_text(encoding='utf-8'))['measurements']['area']
+            self.viewer._preview_maximum = None
+            self.viewer.set_image(image)
+            image_pool().waitForDone(5000)
+            self.app.processEvents()
+            contour.load_from_file(saved)
+            self.assertEqual(contour.points[0], QtCore.QPointF(20, 20))
+            self.assertEqual(contour_geometry(contour._scaled_points(), True)[1], expected_area)
+            self.assertGreater(contour._outline.brush().color().alpha(), 0)
 
     def test_manual_path_move_close_and_convert_to_physical_units(self):
         contour = self.viewer.polygon

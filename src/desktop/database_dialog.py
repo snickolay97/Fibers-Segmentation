@@ -5,6 +5,7 @@ import sqlite3
 
 from .i18n import register_translations, tr
 from .qt import QtCore, QtGui, QtWidgets
+from .table_style import configure_table
 from .storage_names import version_path
 
 
@@ -17,6 +18,27 @@ _TEXT = {
     'SQLite catalog: missing': ('Каталог SQLite ещё не создан', 'קטלוג SQLite טרם נוצר'),
     'SQLite catalog: unavailable': ('Каталог SQLite требует проверки', 'קטלוג SQLite דורש בדיקה'),
     'Refresh catalog': ('Обновить каталог', 'עדכון הקטלוג'),
+    'Check project files': ('Проверить файлы проекта', 'בדיקת קובצי הפרויקט'),
+    'Checks recorded paths and reads tile manifests. Image pixels, individual tiles and file hashes are outside this check.': (
+        'Проверены записанные пути и манифесты нарезки. Проверка пикселей, отдельных тайлов и контрольных сумм выполняется отдельно.',
+        'הבדיקה בוחנת נתיבים רשומים וקוראת את קובצי המטא־נתונים של האריחים. בדיקת פיקסלים, אריחים בודדים וערכי גיבוב נעשית בנפרד.'),
+    'Paths and manifests checked: {checked}. Issues: {issues}.': (
+        'Проверено путей и манифестов: {checked}. Замечаний: {issues}.',
+        'נתיבים וקובצי מטא־נתונים שנבדקו: {checked}. בעיות: {issues}.'),
+    'No recorded project files to check.': ('В проекте нет зарегистрированных файлов для проверки.', 'אין בפרויקט קבצים רשומים לבדיקה.'),
+    'For missing files, open a complete project copy. Check any external paths separately.': (
+        'Если файлы отсутствуют, откройте полную копию проекта. Внешние пути проверьте отдельно.',
+        'אם חסרים קבצים, פתחו עותק מלא של הפרויקט. בדקו נתיבים חיצוניים בנפרד.'),
+    'Source TIFF': ('Исходный TIFF', 'קובץ TIFF מקור'),
+    'Prepared tiles': ('Подготовленные тайлы', 'אריחים מוכנים'),
+    'Raw tiles folder': ('Папка исходных тайлов', 'תיקיית האריחים הגולמיים'),
+    'Annotations folder': ('Папка разметки', 'תיקיית התיוגים'),
+    'Measurement folder': ('Папка измерения', 'תיקיית המדידה'),
+    'Measurement CSV': ('CSV измерения', 'קובץ CSV של המדידה'),
+    'Available': ('Доступно', 'זמין'),
+    'Missing or inaccessible': ('Отсутствует или недоступно', 'חסר או אינו נגיש'),
+    'External path (check separately)': ('Внешний путь (проверьте отдельно)', 'נתיב חיצוני (יש לבדוק בנפרד)'),
+    'No absolute path recorded': ('Абсолютный путь не записан', 'לא נרשם נתיב מוחלט'),
     'Rebuild catalog': ('Пересоздать каталог', 'בנייה מחדש של הקטלוג'),
     'Back up project metadata…': ('Копия метаданных проекта…', 'גיבוי מטא־נתוני הפרויקט…'),
     'Sources: {sources} · Datasets: {datasets} · History entries: {history}': (
@@ -76,6 +98,65 @@ register_translations({key: value[0] for key, value in _TEXT.items()},
                       hebrew={key: value[1] for key, value in _TEXT.items()})
 
 
+def _project_file_report(project):
+    """Check active locators without opening scientific images or searching other folders."""
+    from .project import is_unfinished_preparation
+    from .service import dataset_manifest
+
+    root = Path(project.workspace).resolve()
+    checks = {}
+
+    def add(label, value, kind, dataset=None):
+        # A source TIFF is commonly registered both on its own and on each run.
+        key = (kind, str(value or ''))
+        if key in checks:
+            return
+        path = Path(value) if isinstance(value, str) and value.strip() else None
+        display = str(path) if path is not None else '—'
+        error = ''
+        try:
+            if path is None or not path.is_absolute():
+                error = tr('No absolute path recorded')
+            elif not path.is_relative_to(root) or not path.resolve().is_relative_to(root):
+                error = tr('External path (check separately)')
+            elif kind == 'dataset':
+                display = str(path / 'overview' / '*_tiles_coords.json')
+                dataset_manifest(dataset)
+            elif not (path.is_file() if kind == 'file' else path.is_dir()):
+                error = tr('Missing or inaccessible')
+        except (KeyError, TypeError, OSError, ValueError, RuntimeError) as exc:
+            error = str(exc) or tr('Missing or inaccessible')
+        checks[key] = (tr(label), display, error)
+
+    for source in project.sources:
+        add('Source TIFF', source.get('path'), 'file')
+    for dataset in project.datasets:
+        if dataset.get('source_path'):
+            add('Source TIFF', dataset['source_path'], 'file')
+        if is_unfinished_preparation(dataset):
+            continue
+        add('Prepared tiles', dataset.get('path'), 'dataset', dataset)
+        for field, label, kind in (('raw_path', 'Raw tiles folder', 'dir'),
+                                   ('labels_dir', 'Annotations folder', 'dir'),
+                                   ('results_dir', 'Measurement folder', 'dir'),
+                                   ('last_csv', 'Measurement CSV', 'file')):
+            if dataset.get(field):
+                add(label, dataset[field], kind)
+
+    issues = [f'{label} · {error}\n{path}' for label, path, error in checks.values() if error]
+    lines = [tr('Paths and manifests checked: {checked}. Issues: {issues}.',
+                checked=len(checks), issues=len(issues)),
+             tr('Checks recorded paths and reads tile manifests. Image pixels, individual tiles and file hashes are outside this check.')]
+    if issues:
+        lines.extend(['', *issues, '', tr('For missing files, open a complete project copy. Check any external paths separately.')])
+    elif not checks:
+        lines.append(tr('No recorded project files to check.'))
+    available = [f'{label} · {path}' for label, path, error in checks.values() if not error]
+    if available:
+        lines.extend(['', tr('Available'), *available])
+    return '\n'.join(lines)
+
+
 class DatabaseDialog(QtWidgets.QDialog):
     """Modal maintenance under the main window's project lock, without a worker."""
     PAGE_SIZE = 100
@@ -120,9 +201,9 @@ class DatabaseDialog(QtWidgets.QDialog):
         self.kind.currentIndexChanged.connect(self._reset_page)
         layout.addWidget(self.kind)
         self.table = QtWidgets.QTableWidget()
+        configure_table(self.table)
         self.table.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
         self.table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setAlternatingRowColors(True)
         layout.addWidget(self.table, 1)
         pages = QtWidgets.QHBoxLayout()
         self.previous = QtWidgets.QPushButton(tr('Previous page'))
@@ -133,8 +214,15 @@ class DatabaseDialog(QtWidgets.QDialog):
         for widget in (self.previous, self.page_label, self.next):
             pages.addWidget(widget)
         layout.addLayout(pages)
+        self.file_report = QtWidgets.QPlainTextEdit()
+        self.file_report.setReadOnly(True)
+        self.file_report.setAccessibleName(tr('Check project files'))
+        self.file_report.setVisible(False)
+        layout.addWidget(self.file_report, 1)
         buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Close |
                                             QtWidgets.QDialogButtonBox.StandardButton.Help)
+        self.check_files_button = buttons.addButton(tr('Check project files'), QtWidgets.QDialogButtonBox.ButtonRole.ActionRole)
+        self.check_files_button.clicked.connect(self._check_files)
         buttons.rejected.connect(self.reject)
         buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Close).setText(tr('Close'))
         buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Help).setText(tr('Help'))
@@ -143,6 +231,11 @@ class DatabaseDialog(QtWidgets.QDialog):
         self._help_shortcut.activated.connect(self._show_help)
         layout.addWidget(buttons)
         self.refresh()
+
+    def _check_files(self):
+        self.file_report.setPlainText(_project_file_report(self.project))
+        self.file_report.show()
+        self.file_report.setFocus()
 
     def _show_help(self):
         # A child of this modal dialog remains interactive while its owner is blocked.
@@ -154,8 +247,12 @@ class DatabaseDialog(QtWidgets.QDialog):
         self._help_center.raise_()
         self._help_center.activateWindow()
 
-    def refresh(self):
-        self.report = self.catalog.status()
+    def refresh(self, *, check_integrity=True):
+        # Only routine navigation after a successful check may skip a full
+        # scan. Never clear a known integrity failure with a freshness check.
+        if getattr(self, 'report', {}).get('state') != 'current':
+            check_integrity = True
+        self.report = self.catalog.status(check_integrity=check_integrity)
         if self.report['state'] == 'current':
             # Label audit events are durable in their measurement database even
             # before the next project JSON/catalog checkpoint.
@@ -174,11 +271,11 @@ class DatabaseDialog(QtWidgets.QDialog):
 
     def _reset_page(self):
         self.offset = 0
-        self.refresh()
+        self.refresh(check_integrity=False)
 
     def _page(self, direction):
         self.offset = max(0, self.offset + direction * self.PAGE_SIZE)
-        self.refresh()
+        self.refresh(check_integrity=False)
 
     def _load_page(self):
         kind = self.kind.currentData()
@@ -193,6 +290,9 @@ class DatabaseDialog(QtWidgets.QDialog):
                 rows = (self.project.history[self.offset:self.offset+self.PAGE_SIZE] if kind == 'history'
                         else self.catalog.records(kind, offset=self.offset, limit=self.PAGE_SIZE))
             except (OSError, ValueError, sqlite3.Error) as error:
+                self.report.update(state='unavailable', error=str(error))
+                self.backup_button.setEnabled(False)
+                self.rebuild_button.setEnabled(True)
                 self.state.setText(tr('SQLite catalog: unavailable') + '\n' + tr(str(error)))
         self.table.setColumnCount(len(fields))
         self.table.setHorizontalHeaderLabels([tr(title) for title in titles])

@@ -12,6 +12,7 @@ from .image_controls import DrawingCursor, editor_cursor_preference
 from .input_safety import install_parameter_wheel_guard
 from .parameter_reference import parameter_entry
 from .qt import QtCore, QtGui, QtWidgets
+from .table_style import configure_table
 
 
 _TEXT = {
@@ -142,12 +143,12 @@ class SettingsDialog(QtWidgets.QDialog):
 
     def _add_tab(self, kind, title, values, defaults, personal=None):
         table = QtWidgets.QTableWidget(len(defaults), 4 if personal is not None else 3)
+        configure_table(table)
         headers = ['Parameter', 'Value to apply', 'Factory default']
         if personal is not None:
             headers.append('Default for new projects')
         table.setHorizontalHeaderLabels([tr(label) for label in headers])
         table.verticalHeader().hide()
-        table.setAlternatingRowColors(True)
         table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
         table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
         header = table.horizontalHeader()

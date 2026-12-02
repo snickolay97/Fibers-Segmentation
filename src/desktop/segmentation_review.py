@@ -42,6 +42,7 @@ class SegmentationReview(QtWidgets.QWidget):
     correct_requested = Signal(str, object, str, object)
     batch_edit_requested = Signal(str, object, str, object)
     delete_requested = Signal(str, object, str)
+    add_requested = Signal(str, str, object, object)
     undo_requested = Signal(str)
     labeling_requested = Signal()
     PALETTE = ('#41d6b0', '#ef8a62', '#9cbeff', '#d4a5ff', '#e0d951', '#fc86b5', '#7be0ec')
@@ -66,7 +67,14 @@ class SegmentationReview(QtWidgets.QWidget):
         attach_help(self.tiles, 'segmentation_review')
         controls.addWidget(self.tiles, 1)
         for offset, text in [(-1,'‹'), (1,'›')]:
-            button = QtWidgets.QPushButton(text); button.setMaximumWidth(36)
+            button = QtWidgets.QToolButton()
+            button.setObjectName('previousTile' if offset < 0 else 'nextTile')
+            button.setArrowType(QtCore.Qt.ArrowType.LeftArrow if offset < 0 else QtCore.Qt.ArrowType.RightArrow)
+            button.setFixedWidth(44)
+            button.setMinimumHeight(36)
+            button.setStyleSheet('QToolButton { padding: 4px; }')
+            button.setToolTip(tr('Previous tile' if offset < 0 else 'Next tile'))
+            button.setAccessibleName(button.toolTip())
             button.clicked.connect(lambda checked=False, step=offset:self._step(step))
             controls.addWidget(button)
         layout.addLayout(controls)
@@ -99,6 +107,13 @@ class SegmentationReview(QtWidgets.QWidget):
         self.select_all_shortcut.activated.connect(self.select_all_masks)
         self.clear_button = QtWidgets.QPushButton(tr('Clear selection'))
         self.clear_button.clicked.connect(lambda:self.select_ids([])); part_layout.addWidget(self.clear_button)
+        self.draw_button = QtWidgets.QPushButton(tr('Draw missing object'))
+        self.draw_button.clicked.connect(self._draw_missing)
+        attach_help(self.draw_button,'manual_object'); part_layout.addWidget(self.draw_button)
+        self.add_button = QtWidgets.QPushButton(tr('Create object from contour'))
+        self.add_button.clicked.connect(self._add_contour)
+        attach_help(self.add_button,'manual_object'); part_layout.addWidget(self.add_button)
+        self.objects_view.polygon.changed.connect(self._update_actions)
         self.merge_button = QtWidgets.QPushButton(tr('Merge selected parts')); self.merge_button.setProperty('primary', True)
         self.merge_button.clicked.connect(self._merge)
         attach_help(self.merge_button, 'merge_objects'); part_layout.addWidget(self.merge_button)
@@ -117,8 +132,9 @@ class SegmentationReview(QtWidgets.QWidget):
         self.label_button = QtWidgets.QPushButton(tr('Open object labeling'))
         self.label_button.clicked.connect(self.labeling_requested); part_layout.addWidget(self.label_button)
         self._action_buttons = (self.select_all_button, self.clear_button, self.merge_button, self.correct_button,
-                                self.batch_edit_button, self.delete_button, self.undo_button, self.label_button)
-        icons = ('apply', 'close', 'merge', 'edit', 'edit', 'delete', 'undo', 'open')
+                                self.batch_edit_button, self.delete_button, self.undo_button, self.label_button,
+                                self.draw_button, self.add_button)
+        icons = ('apply', 'close', 'merge', 'edit', 'edit', 'delete', 'undo', 'open', 'contour', 'apply')
         for button, icon in zip(self._action_buttons, icons):
             button.setIcon(tool_icon(button, icon))
             # Long translations wrap at spaces instead of clipping the action.
@@ -143,6 +159,7 @@ class SegmentationReview(QtWidgets.QWidget):
         self.tiles.currentIndexChanged.connect(self._tile_changed)
         self.list.itemChanged.connect(self._selection_changed)
         self.objects_view.loaded.connect(self._draw)
+        self.objects_view.loaded.connect(self._update_actions)
         self.objects_view.clicked.connect(self._clicked)
         self.set_context(None, [], [], False)
 
@@ -166,7 +183,8 @@ class SegmentationReview(QtWidgets.QWidget):
         if dataset and current:
             try:
                 run = json.loads((Path(dataset['results_dir'])/'measurement_run.json').read_text(encoding='utf8'))
-                self._can_undo = run.get('operation') in ('merge_objects','correct_objects','delete_objects')
+                self._can_undo = (run.get('operation') in ('merge_objects','correct_objects','delete_objects','add_object','publish_training_annotations')
+                                  and bool(run.get('parent_measurement')))
                 self._measurement_pixel_um = run.get('settings', {}).get('pixel_size_um')
             except (OSError, ValueError): pass
         self.tiles.blockSignals(True); self.tiles.clear()
@@ -280,7 +298,14 @@ class SegmentationReview(QtWidgets.QWidget):
         self._update_actions()
         self._draw()
 
-    def _update_actions(self):
+    def _update_actions(self, *_):
+        if not hasattr(self,'undo_button'):
+            return
+        ready = bool(self._current and self._native and self.record and not self._busy
+                     and self.objects_view._pixmap_item is not None and not self.objects_view._loading)
+        self.draw_button.setEnabled(ready)
+        polygon = self.objects_view.polygon
+        self.add_button.setEnabled(ready and polygon.closed and len(polygon.points) >= 3)
         count = len(self.selected_ids())
         self.count.setText(tr('Selected parts: {count}', count=count))
         self.merge_button.setEnabled(self._current and self._native and count >= 2 and not self._busy)
@@ -290,6 +315,27 @@ class SegmentationReview(QtWidgets.QWidget):
         self.select_all_shortcut.setEnabled(self.select_all_button.isEnabled())
         self.delete_button.setEnabled(self._current and count > 0 and not self._busy)
         self.undo_button.setEnabled(self._current and self._can_undo and not self._busy)
+
+    def _draw_missing(self):
+        self.tabs.setCurrentWidget(self.objects_view)
+        self.objects_view.polygon.start('path')
+
+    def _add_contour(self):
+        if not self.add_button.isEnabled():
+            return
+        viewer = self.objects_view
+        bounds = viewer._pixmap_item.boundingRect()
+        width,height = viewer.original_size
+        points = [[p.x()*width/bounds.width(),p.y()*height/bounds.height()] for p in viewer.polygon.points]
+        from .mask_correction_dialog import MaskCorrectionDialog
+        tile=Path(self.record['filename']).stem
+        dialog=MaskCorrectionDialog(self.dataset,tile,[],self.rows,self,
+                                    contour_points=points,defaults=self.editor_defaults)
+        try:
+            if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted:
+                self.add_requested.emit(tile,self.dataset['measurement_signature'],points,dialog.operations)
+        finally:
+            dialog.deleteLater()
 
     def _coordinates(self):
         if self._native:

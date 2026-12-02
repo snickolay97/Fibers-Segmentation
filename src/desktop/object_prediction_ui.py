@@ -15,9 +15,9 @@ from .widgets import ImageViewer
 
 _TEXT = {
     'Review new objects…': ('Проверка новых объектов…', 'בדיקת עצמים חדשים…'),
-    'Run the selected saved model on measured objects with no manual class. Check the tiles to include.': (
-        'Примените выбранную сохранённую модель к измеренным объектам без ручного класса. Отметьте нужные тайлы.',
-        'הפעילו את המודל השמור שנבחר על עצמים מדודים ללא מחלקה ידנית. סמנו את האריחים שייכללו.'),
+    'Apply a saved model to measured objects without a manual class. Choose tiles or saved masks.': (
+        'Примените сохранённую модель к измеренным объектам без ручного класса. Выберите тайлы или сохранённые маски.',
+        'החילו מודל שמור על עצמים מדודים ללא מחלקה ידנית. בחרו אריחים או מסכות שמורות.'),
     'Saved model': ('Сохранённая модель', 'מודל שמור'),
     'Predict on checked tiles': ('Получить прогнозы на отмеченных тайлах', 'חיזוי באריחים המסומנים'),
     'Saved prediction reviews': ('Сохранённые проверки прогнозов', 'בדיקות תחזית שמורות'),
@@ -72,6 +72,21 @@ _TEXT = {
     'Confirmed among reviewed': ('Подтверждено среди проверенных', 'אושרו מתוך אלו שנבדקו'),
     'No saved image is available for this object.': (
         'Сохранённого изображения этого объекта нет.', 'אין תמונה שמורה לעצם זה.'),
+    'Prediction selection': ('Что проверить', 'בחירה לבדיקה'),
+    'Unclassified objects on checked tiles': ('Объекты без класса на отмеченных тайлах', 'עצמים ללא מחלקה באריחים המסומנים'),
+    'Saved masks for model review': ('Сохранённые маски на проверку модели', 'מסכות שנשמרו לבדיקת המודל'),
+    'Predict on checked masks': ('Получить прогнозы для отмеченных масок', 'חיזוי למסכות המסומנות'),
+    'Select all masks': ('Выбрать все маски', 'בחירת כל המסכות'),
+    'Clear mask selection': ('Снять выделение масок', 'ניקוי בחירת המסכות'),
+    'No saved unclassified masks. Save masks in Object labeling first.': (
+        'Нет сохранённых масок без класса. Сначала отметьте маски в «Разметке объектов».',
+        'אין מסכות שמורות ללא מחלקה. סמנו תחילה מסכות בסיווג עצמים.'),
+    'Resize or maximize this window and drag the divider. Select a row to preview it; checkboxes choose what to predict.': (
+        'Измените размер или разверните окно; перетаскивайте разделитель. Выберите строку для просмотра, отметьте флажками объекты для прогноза.',
+        'שנו את גודל החלון או הגדילו אותו וגררו את המחיצה. בחרו שורה לתצוגה וסמנו בתיבות את הפריטים לחיזוי.'),
+    'Selected: {selected} / {total}': ('Отмечено: {selected} / {total}', 'נבחרו: {selected} / {total}'),
+    'Tile preview · native pixels': ('Просмотр тайла · исходные пиксели', 'תצוגת אריח · פיקסלי מקור'),
+    'Tile preview · model canvas': ('Просмотр тайла · модельное изображение', 'תצוגת אריח · תמונת מודל'),
 }
 register_translations({key: val[0] for key, val in _TEXT.items()},
                       hebrew={key: val[1] for key, val in _TEXT.items()})
@@ -85,6 +100,8 @@ class _ReviewDialog(QtWidgets.QDialog):
     def __init__(self, parent):
         super().__init__(parent)
         self.setWindowTitle(tr('Review new objects…'))
+        self.setWindowFlag(QtCore.Qt.WindowType.WindowMaximizeButtonHint, True)
+        self.setSizeGripEnabled(True)
         self._help = None
         self.layout_root = QtWidgets.QVBoxLayout(self)
         shortcut = QtGui.QShortcut(QtGui.QKeySequence('F1'), self)
@@ -115,16 +132,32 @@ class PredictionSetupDialog(_ReviewDialog):
 
     def __init__(self, project, parent=None, *, preferred_model=None):
         super().__init__(parent)
-        self.resize(700, 570)
+        self.resize(1180, 850)
+        # At large interface scales the controls can exceed a small display.
+        # Keep the footer reachable while the selection content scrolls.
+        self.content_scroll = QtWidgets.QScrollArea()
+        self.content_scroll.setWidgetResizable(True)
+        content = QtWidgets.QWidget()
+        body = QtWidgets.QVBoxLayout(content)
+        body.setContentsMargins(0, 0, 0, 0)
+        self.content_scroll.setWidget(content)
+        self.layout_root.addWidget(self.content_scroll, 1)
         self.project = project
         self.request = self.review_path = None
         hint = QtWidgets.QLabel(tr(
-            'Run the selected saved model on measured objects with no manual class. Check the tiles to include.'))
+            'Apply a saved model to measured objects without a manual class. Choose tiles or saved masks.'))
         hint.setWordWrap(True)
-        self.layout_root.addWidget(hint)
+        body.addWidget(hint)
+        usage = QtWidgets.QLabel(tr('Resize or maximize this window and drag the divider. Select a row to preview it; checkboxes choose what to predict.'))
+        usage.setWordWrap(True)
+        body.addWidget(usage)
         form = QtWidgets.QFormLayout()
+        form.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapLongRows)
+        form.setFieldGrowthPolicy(QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.models, self.datasets = QtWidgets.QComboBox(), QtWidgets.QComboBox()
-        self.models.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        for combo in (self.models, self.datasets):
+            combo.setMinimumContentsLength(12)
+            combo.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         workspace = Path(project.workspace)
         for report in sorted((workspace / 'model_evaluations').glob('Evaluation_*/report.json'), reverse=True):
             for model in ('tree', 'forest'):
@@ -140,22 +173,46 @@ class PredictionSetupDialog(_ReviewDialog):
                     self.datasets.setCurrentIndex(self.datasets.count() - 1)
         form.addRow(tr('Saved model'), self.models)
         form.addRow(tr('Dataset'), self.datasets)
-        self.layout_root.addLayout(form)
+        self.selection_mode = QtWidgets.QComboBox()
+        self.selection_mode.addItem(tr('Unclassified objects on checked tiles'), 'tiles')
+        self.selection_mode.addItem(tr('Saved masks for model review'), 'masks')
+        form.addRow(tr('Prediction selection'), self.selection_mode)
+        body.addLayout(form)
         self.tiles = QtWidgets.QListWidget()
-        self.layout_root.addWidget(self.tiles, 1)
+        self.objects = QtWidgets.QListWidget()
+        self._records, self._pool_rows = {}, {}
+        self.lists = QtWidgets.QStackedWidget()
+        self.lists.addWidget(self.tiles)
+        self.lists.addWidget(self.objects)
+        self.splitter = QtWidgets.QSplitter()
+        self.splitter.addWidget(self.lists)
+        self.preview_tabs = QtWidgets.QTabWidget()
+        self.tile_preview = ImageViewer()
+        self.mask_preview = ImageViewer()
+        self.crop_preview = ImageViewer()
+        self.preview_tabs.addTab(self.tile_preview, tr('Tile'))
+        self.preview_tabs.addTab(self.mask_preview, tr('Exact binary mask'))
+        self.preview_tabs.addTab(self.crop_preview, tr('Saved intensity crop'))
+        self.splitter.addWidget(self.preview_tabs)
+        self.splitter.setSizes([430, 650])
+        body.addWidget(self.splitter, 1)
         choices = QtWidgets.QHBoxLayout()
-        for key, checked in (('Select all tiles', True), ('Clear tile selection', False)):
-            button = QtWidgets.QPushButton(tr(key))
+        self.selection_buttons = []
+        for checked in (True, False):
+            button = QtWidgets.QPushButton()
             button.clicked.connect(lambda _clicked=False, yes=checked: self._check_tiles(yes))
             choices.addWidget(button)
+            self.selection_buttons.append(button)
         choices.addStretch()
-        self.layout_root.addLayout(choices)
+        body.addLayout(choices)
         self.status = QtWidgets.QLabel()
         self.status.setWordWrap(True)
-        self.layout_root.addWidget(self.status)
+        body.addWidget(self.status)
+        self.counts = QtWidgets.QLabel()
+        body.addWidget(self.counts)
         self.predict = QtWidgets.QPushButton(tr('Predict on checked tiles'))
         self.predict.clicked.connect(self._submit)
-        self.layout_root.addWidget(self.predict)
+        body.addWidget(self.predict)
         self.history = QtWidgets.QComboBox()
         for report in sorted((workspace / 'object_predictions').glob('Prediction_*/report.json'), reverse=True):
             self.history.addItem(report.parent.name, str(report))
@@ -166,15 +223,26 @@ class PredictionSetupDialog(_ReviewDialog):
         resume.setEnabled(bool(self.history.count()))
         resume.clicked.connect(self._resume)
         previous.addWidget(resume)
-        self.layout_root.addLayout(previous)
+        body.addLayout(previous)
         self.datasets.currentIndexChanged.connect(self._load_tiles)
         self.tiles.itemChanged.connect(self._update)
+        self.objects.itemChanged.connect(self._update)
+        self.tiles.currentItemChanged.connect(self._preview)
+        self.objects.currentItemChanged.connect(self._preview)
+        self.selection_mode.currentIndexChanged.connect(self._mode_changed)
+        self.finished.connect(self._clear_previews)
         self._load_tiles()
         self._footer()
+        available = self.screen().availableGeometry()
+        self.resize(min(self.width(), max(400, available.width() - 40)),
+                    min(self.height(), max(400, available.height() - 60)))
 
     def _load_tiles(self):
         from .service import tile_records
         self.tiles.clear()
+        self.objects.clear()
+        self._records, self._pool_rows = {}, {}
+        self._pool_error = ''
         self.status.clear()
         ident = self.datasets.currentData()
         if ident is not None:
@@ -184,34 +252,109 @@ class PredictionSetupDialog(_ReviewDialog):
                         continue
                     name = Path(record['filename']).stem
                     item = QtWidgets.QListWidgetItem(name)
+                    item.setToolTip(name)
+                    self._records[name] = record
                     item.setCheckState(_CHECKED)
                     self.tiles.addItem(item)
             except (OSError, ValueError, KeyError, TypeError) as error:
                 self.tiles.clear()
                 self.status.setText(str(error))
+            try:
+                from .object_review_selection import review_selection_rows
+                dataset = self.project.get_dataset(ident)
+                for row in review_selection_rows(dataset):
+                    key = object_key(row['Tile_Name'], row['Object_ID'])
+                    self._pool_rows[key] = row
+                    item = QtWidgets.QListWidgetItem(f"{row['Tile_Name']} · #{row['Object_ID']}")
+                    item.setData(_ROLE, key)
+                    item.setToolTip(item.text())
+                    item.setCheckState(_CHECKED)
+                    self.objects.addItem(item)
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                self._pool_error = str(error)
         if not self.status.text() and not self.models.count():
             self.status.setText(tr('No saved tree or forest is available. Train a model and save an evaluation first.'))
         elif not self.status.text() and not self.tiles.count():
             self.status.setText(tr('No active tiles with saved measurements'))
+        self._tile_status = self.status.text()
+        self._mode_changed()
+
+    def _mode_changed(self, *_):
+        masks = self.selection_mode.currentData() == 'masks'
+        self.lists.setCurrentIndex(1 if masks else 0)
+        self.preview_tabs.setTabEnabled(1, masks)
+        self.preview_tabs.setTabEnabled(2, masks)
+        if not masks:
+            self.preview_tabs.setCurrentIndex(0)
+        for button, key in zip(self.selection_buttons, ('Select all masks', 'Clear mask selection') if masks
+                               else ('Select all tiles', 'Clear tile selection')):
+            button.setText(tr(key))
+        self.predict.setText(tr('Predict on checked masks' if masks else 'Predict on checked tiles'))
+        self.status.setText((self._pool_error or ('' if self.objects.count() else tr(
+            'No saved unclassified masks. Save masks in Object labeling first.'))) if masks else self._tile_status)
+        self.status.setVisible(bool(self.status.text()))
+        widget = self.objects if masks else self.tiles
+        if widget.currentRow() < 0 and widget.count():
+            widget.setCurrentRow(0)
+        self._preview()
         self._update()
+
+    def _clear_previews(self, *_):
+        for viewer in (self.tile_preview, self.mask_preview, self.crop_preview):
+            viewer.clear()
+
+    def _preview(self, *_):
+        self._clear_previews()
+        masks = self.selection_mode.currentData() == 'masks'
+        item = (self.objects if masks else self.tiles).currentItem()
+        if item is None:
+            return
+        dataset = self.project.get_dataset(self.datasets.currentData())
+        row = self._pool_rows.get(item.data(_ROLE)) if masks else None
+        name = row['Tile_Name'] if row else item.text()
+        try:
+            from .result_tile import resolve_tile_image
+            path, space = resolve_tile_image(dataset, self._records[name])
+            caption = tr('Tile preview · native pixels' if space == 'native' else 'Tile preview · model canvas')
+            self.tile_preview.set_image(path, caption=caption + ' · ' + name)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            self.tile_preview.clear(str(error))
+        if row:
+            from .evaluation_crops import EvaluationCrops
+            crops = EvaluationCrops(Path(self.project.workspace).resolve())
+            mask, crop = crops.paths(dataset['results_dir'], row['Tile_Name'], int(row['Object_ID']))
+            for viewer, path in ((self.mask_preview, mask), (self.crop_preview, crop)):
+                if path:
+                    viewer.set_image(path)
+                else:
+                    viewer.clear(tr('No saved image is available for this object.'))
 
     def _selected_tiles(self):
         return [item.text() for i in range(self.tiles.count())
                 if (item := self.tiles.item(i)).checkState() == _CHECKED]
 
     def _check_tiles(self, checked):
-        with QtCore.QSignalBlocker(self.tiles):
-            for index in range(self.tiles.count()):
-                self.tiles.item(index).setCheckState(_CHECKED if checked else QtCore.Qt.CheckState.Unchecked)
+        widget = self.objects if self.selection_mode.currentData() == 'masks' else self.tiles
+        with QtCore.QSignalBlocker(widget):
+            for index in range(widget.count()):
+                widget.item(index).setCheckState(_CHECKED if checked else QtCore.Qt.CheckState.Unchecked)
         self._update()
 
     def _update(self, *_):
-        self.predict.setEnabled(bool(self.models.count() and self.datasets.count() and self._selected_tiles()))
+        widget = self.objects if self.selection_mode.currentData() == 'masks' else self.tiles
+        selected = sum(widget.item(i).checkState() == _CHECKED for i in range(widget.count()))
+        self.counts.setText(tr('Selected: {selected} / {total}', selected=selected, total=widget.count()))
+        self.predict.setEnabled(bool(self.models.count() and self.datasets.count() and selected))
 
     def _submit(self):
         evaluation, model = self.models.currentData()
         self.request = dict(evaluation_path=evaluation, model_key=model,
-                            dataset_id=self.datasets.currentData(), tile_names=self._selected_tiles())
+                            dataset_id=self.datasets.currentData())
+        if self.selection_mode.currentData() == 'masks':
+            self.request['object_keys'] = [self.objects.item(i).data(_ROLE) for i in range(self.objects.count())
+                                           if self.objects.item(i).checkState() == _CHECKED]
+        else:
+            self.request['tile_names'] = self._selected_tiles()
         self.accept()
 
     def _resume(self):

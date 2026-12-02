@@ -12,12 +12,12 @@ from src.object_classes import OBJECT_CLASS_CATALOG
 from . import service
 from .i18n import tr
 from .object_labels import RF_PREDICTORS, validate_export_destination
+from .workbook_style import append_styled_table
 
 
 def export_workbook(dataset, destination):
     """Write the full measured table with a fixed allowlist of numeric columns."""
     from openpyxl import Workbook
-    from openpyxl.cell import WriteOnlyCell
 
     fields, rows = service.read_results(dataset)
     if not fields:
@@ -29,26 +29,67 @@ def export_workbook(dataset, destination):
                'Source_Pixels_Per_Output_Pixel'}
     workbook = Workbook(write_only=True)
     sheet = workbook.create_sheet('Measurements')
-    sheet.freeze_panes = 'A2'
-    sheet.append(fields)
-    for row in rows:
-        cells = []
-        for field in fields:
-            value = row[field]
-            if field in numeric and value:
-                number = float(value)
-                if math.isfinite(number):
-                    cells.append(number)
-                    continue
-            cell = WriteOnlyCell(sheet, value=value)
-            cell.data_type = 's'  # Store values beginning with '=' as literal text.
-            cells.append(cell)
-        sheet.append(cells)
+
+    def typed_rows():
+        for row in rows:
+            values = []
+            for field in fields:
+                value = row[field]
+                if field in numeric and value:
+                    number = float(value)
+                    if math.isfinite(number):
+                        value = number
+                values.append(value)
+            yield values
+
+    append_styled_table(sheet, fields, typed_rows(), integer_fields={
+        'Class_ID', 'Object_ID', 'Euler_Number', 'Endpoints', 'Branch_Points'})
     with tempfile.TemporaryDirectory(prefix='.excel_', dir=target.parent) as directory:
         staged = Path(directory) / 'measurements.xlsx'
         workbook.save(staged)
         os.replace(staged, target)
     return len(rows)
+
+
+def export_training_workbook(dataset, destination):
+    """Export the authoritative reviewed CSV snapshot as a styled Training sheet."""
+    from openpyxl import Workbook
+
+    target = validate_export_destination(dataset, destination)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.training_excel_', dir=target.parent) as directory:
+        staging = Path(directory)
+        report = service.export_training_csv(dataset, staging / 'training.csv', only_labeled=True)
+        with (staging / 'training.csv').open(encoding='utf-8', newline='') as source:
+            reader = csv.DictReader(source)
+            fields = reader.fieldnames
+            if report['rows'] >= 1_048_576:
+                raise ValueError(tr('Too many rows for one Excel sheet. Export CSV instead.'))
+            numeric = {*RF_PREDICTORS, 'Area_um2', 'Class_ID', 'Object_ID',
+                       'Manual_Class_ID', 'Class_Catalog_Version', 'Source_Pixels_Per_Output_Pixel'}
+
+            def typed_rows():
+                for row in reader:
+                    values = []
+                    for field in fields:
+                        value = row[field]
+                        if field == 'Reviewed':
+                            value = value.casefold() in ('true', '1')
+                        elif field in numeric and value:
+                            number = float(value)
+                            if math.isfinite(number):
+                                value = number
+                        values.append(value)
+                    yield values
+
+            workbook = Workbook(write_only=True)
+            append_styled_table(workbook.create_sheet('Training'), fields, typed_rows(),
+                                integer_fields={'Class_ID', 'Object_ID', 'Manual_Class_ID',
+                                                'Class_Catalog_Version', 'Euler_Number',
+                                                'Endpoints', 'Branch_Points'})
+        workbook.save(staging / 'training.xlsx')
+        os.replace(staging / 'training.xlsx', target)
+    return dict(report, path=str(target))
 
 
 def export_ml_bundle(dataset, destination):

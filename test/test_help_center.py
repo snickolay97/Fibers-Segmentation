@@ -271,6 +271,30 @@ class HelpCenterTests(unittest.TestCase):
             self.help.open_topic('recovery')
             self.assertNotIn('Saved settings are checked', self.help.browser.toPlainText())
 
+    def test_excel_appearance_help_is_localized_and_searchable(self):
+        for language, query, terms in (
+            ('en', 'alternating row', ('column filters', 'stored values', 'any dataset',
+                                      'formula bar', 'tooltip', '200', 'CSV')),
+            ('ru', 'чередование', ('фильтры столбцов', 'записанные значения', 'любым наборам',
+                                  'строку формул', 'всплывающей подсказке', '200', 'CSV')),
+            ('he', 'הצללה', ('מסנני עמודות', 'הערכים שנכתבו', 'לכל מערך נתונים',
+                            'בשורת הנוסחאות', 'בחלונית ריחוף', '200', 'CSV')),
+        ):
+            with self.subTest(language=language):
+                self.help.retranslate(language)
+                self.help.search.setText(query)
+                self.assertIn(('topic', 'export'), self.nav_payloads())
+                self.help.open_topic('export')
+                text = self.help.browser.toPlainText()
+                for term in terms:
+                    self.assertIn(term, text)
+                self.help.search.clear()
+
+        table = self.help.parameter_table
+        self.assertTrue(table.alternatingRowColors())
+        self.assertFalse(table.showGrid())
+        self.assertEqual(table.columnCount(), 4)
+
 
 if __name__ == '__main__':
     unittest.main()

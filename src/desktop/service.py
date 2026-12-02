@@ -12,13 +12,17 @@ import uuid
 from src.desktop.project import atomic_json, timestamp
 from src.desktop.i18n import register_translations, tr
 from src.default_settings import FACTORY_DEFAULTS, STRAIGHT_SHIFT_FIELDS
-from .storage_names import readable_name, unused_file, new_version, version_path
+from .storage_names import next_measurement_path, readable_name, unused_file, new_version, version_path
 from .source_options import source_options
 
 register_translations({
     'Tile edits changed during measurement. Recalculate the features.': 'Правки тайлов изменились во время измерения. Пересчитайте признаки.',
+    'Tile file {name} is missing from both {path} and its excluded_tiles folder. Restore the complete dataset folder.':
+        'Файл тайла {name} отсутствует и в {path}, и в подпапке excluded_tiles. Восстановите папку набора целиком.',
 }, hebrew={
     'Tile edits changed during measurement. Recalculate the features.': 'עריכות האריחים השתנו במהלך המדידה. חשבו מחדש את התכונות.',
+    'Tile file {name} is missing from both {path} and its excluded_tiles folder. Restore the complete dataset folder.':
+        'קובץ האריח {name} חסר גם בתיקייה {path} וגם בתיקיית המשנה excluded_tiles. שחזרו את תיקיית המערך בשלמותה.',
 })
 
 
@@ -96,27 +100,33 @@ def add_sources(project, paths, progress=None, cancelled=None):
 
 
 def dataset_manifest(dataset):
-    from src.partition_geometry import read_manifest
-    base = Path(dataset['path'])
-    path = base / 'overview' / (dataset['name'] + '_tiles_coords.json')
-    if not path.is_file():
-        paths = list((base / 'overview').glob('*_tiles_coords.json'))
-        if len(paths) != 1:
-            raise ValueError(tr('Не найден однозначный manifest нарезки.'))
-        path = paths[0]
-    return read_manifest(path)
+    from src.partition_geometry import find_dataset_manifest, read_manifest
+    return read_manifest(find_dataset_manifest(dataset['path']))
 
 
-def tile_records(dataset):
+def tile_records(dataset, *, filename=None, manifest=None):
     """Combine saved tile geometry with the live inclusion state of model files."""
     base = Path(dataset['path'])
     from src.tile_edits import active_tile_edits, effective_tile_record
     edits = active_tile_edits(base)
     from src.black_tiles import exclusion_state
     state = exclusion_state(base)['tiles']
-    return [dict(effective_tile_record(base, r, edits), excluded=not (base / r['filename']).is_file(),
-                 exclusion_reason=state.get(str(r['id']),{}).get('kind'))
-            for r in dataset_manifest(dataset)['tiles']]
+    records = []
+    if manifest is None:
+        manifest = dataset_manifest(dataset)
+    for tile in manifest['tiles']:
+        tile_filename = tile['filename']
+        if filename is not None and tile_filename != filename:
+            continue
+        excluded = not (base / tile_filename).is_file()
+        if excluded and not (base / 'excluded_tiles' / tile_filename).is_file():
+            raise ValueError(tr(
+                'Tile file {name} is missing from both {path} and its excluded_tiles folder. Restore the complete dataset folder.',
+                name=tile_filename, path=base))
+        record = effective_tile_record(base, tile, edits)
+        record.update(excluded=excluded, exclusion_reason=state.get(str(tile['id']), {}).get('kind'))
+        records.append(record)
+    return records
 
 
 def hit_test_tile(dataset, x, y):
@@ -515,7 +525,7 @@ def extract(project, dataset_id, labels_mode='annotations_only', settings=None, 
     # Keep the previous result references until the new extraction and its
     # provenance finish. Error and cancellation paths restore those references.
     prior = {k: dataset.get(k) for k in ('status', 'results_dir', 'last_csv', 'results_current')}
-    out = version_path(Path(project.workspace) / 'measurements' / readable_name(dataset['name']), 'Measurement')
+    out = next_measurement_path(project, dataset)
     dataset.update(status='running', stage='features', results_current=False)
     project.save()
     try:
@@ -528,6 +538,8 @@ def extract(project, dataset_id, labels_mode='annotations_only', settings=None, 
             raise ValueError(tr('Tile edits changed during measurement. Recalculate the features.'))
         provenance = dict(dataset_id=dataset_id, dataset_path=dataset['path'],
             calibration=calibration,
+            object_locations_sha256=hashlib.sha256((out/'verification_masks'/'object_locations.json').read_bytes()).hexdigest(),
+            csv_sha256=hashlib.sha256(Path(summary['csv_path']).read_bytes()).hexdigest(),
             manifest_signature=fingerprint(dataset_manifest(dataset)), settings=options.to_dict(),
             annotation_signature=content_signature(labels), labels_mode=labels_mode,
             tile_edit_signature=edit_signature,
@@ -658,6 +670,17 @@ def pick_tile(project, dataset_id, x, y, progress=None, cancelled=None):
 def execute_action(project, request, progress=None, cancelled=None):
     """Dispatch the worker protocol with an explicit argument list per action."""
     action = request['action']
+    if action == 'publish_training_annotations':
+        from .training_annotations import AnnotationSession
+        from .training_publication import publish_annotations
+        folder = Path(request['session_path']).resolve()
+        managed = (Path(project.workspace) / 'annotations').resolve()
+        if managed not in folder.parents:
+            raise ValueError(tr('Open a saved annotation inside the selected project.'))
+        session = AnnotationSession.load(folder)
+        return publish_annotations(project, request['dataset_id'], request['tile_name'], session,
+                                   expected_signature=request.get('expected_signature'),
+                                   progress=progress, cancelled=cancelled)
     if action == 'model_evaluation':
         from .model_evaluation_data import run_evaluation
         fields = ('dataset_ids', 'groups', 'area', 'seed', 'folds', 'preview', 'planned_signature',
@@ -667,7 +690,8 @@ def execute_action(project, request, progress=None, cancelled=None):
     if action == 'object_prediction':
         from .object_prediction import predict_objects
         return predict_objects(project, request['evaluation_path'], request['model_key'], request['dataset_id'],
-                               request.get('tile_names'), progress=progress, cancelled=cancelled)
+                               request.get('tile_names'), object_keys=request.get('object_keys'),
+                               progress=progress, cancelled=cancelled)
     if action == 'train_pixel_segmentation':
         from .pixel_segmentation import train_pixel_segmentation
         fields = ('dataset_ids', 'class_ids', 'forest_tree_count', 'seed')
@@ -685,9 +709,9 @@ def execute_action(project, request, progress=None, cancelled=None):
     if action in ('merge_objects', 'undo_object_merge'):
         from .object_merging import merge_objects, undo_merge
         functions.update(merge_objects=merge_objects, undo_object_merge=undo_merge)
-    if action in ('correct_objects', 'delete_objects'):
-        from .object_corrections import correct_objects, delete_objects
-        functions.update(correct_objects=correct_objects, delete_objects=delete_objects)
+    if action in ('correct_objects', 'delete_objects', 'add_object'):
+        from .object_corrections import correct_objects, delete_objects, add_object
+        functions.update(correct_objects=correct_objects, delete_objects=delete_objects, add_object=add_object)
     if action not in functions:
         raise ValueError(tr('Неизвестная операция: {action}', action=action))
     allowed = {
@@ -705,6 +729,7 @@ def execute_action(project, request, progress=None, cancelled=None):
         'undo_object_merge': ('dataset_id', 'expected_signature'),
         'correct_objects': ('dataset_id', 'tile_name', 'object_ids', 'expected_signature', 'operations', 'keep_separate'),
         'delete_objects': ('dataset_id', 'tile_name', 'object_ids', 'expected_signature'),
+        'add_object': ('dataset_id', 'tile_name', 'expected_signature', 'points', 'operations'),
     }
     args = {k: request[k] for k in allowed[action] if k in request}
     return functions[action](project, progress=progress, cancelled=cancelled, **args)

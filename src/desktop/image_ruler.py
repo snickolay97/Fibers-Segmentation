@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 
 from .i18n import register_translations, tr
-from .image_controls import choose_line_color, choose_line_width, describe, tool_icon
+from .image_controls import choose_line_color, choose_line_width, describe, tool_icon, editor_cursor_preference, measurement_cursor_menu
 from .qt import QtCore, QtGui, QtWidgets, Signal
 
 
@@ -72,6 +72,7 @@ class ImageRuler(QtCore.QObject):
         super().__init__(viewer)
         self.viewer = viewer
         self.active = False
+        self.cursor_shape = editor_cursor_preference(viewer)
         self.scale = None
         self.start = self.end = self.line = self.drag_view = None
         self.mode = 'straight'
@@ -321,6 +322,7 @@ class _RulerButton(QtWidgets.QToolButton):
         ):
             action = self.menu().addAction(tool_icon(self, icon), label, callback)
             self.actions_by_key[label] = action
+        measurement_cursor_menu(self, ruler)
         self.toggled.connect(ruler.set_active)
         ruler.changed.connect(self._sync)
         self._sync()

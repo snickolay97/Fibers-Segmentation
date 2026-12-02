@@ -1,5 +1,6 @@
 """Measure thresholded object components in the prepared dataset's pixel space."""
 import os
+import hashlib
 import json
 import glob
 import re
@@ -324,24 +325,36 @@ class TopologicalFeatureExtractor:
                 # Measurements use source-scale pixels and assume the native
                 # crop is zero outside its ownership mask, as written by the slicer.
                 measurement_path = tile_artifact_path(base, record, 'native_filename') if record else img_path
-                img = cv2.imread(str(measurement_path), cv2.IMREAD_GRAYSCALE)
+                try:
+                    image_bytes = Path(measurement_path).read_bytes()
+                except OSError as error:
+                    raise ValueError('Unreadable measurement image: '+str(measurement_path)) from error
+                image_sha256 = hashlib.sha256(image_bytes).hexdigest()
+                img = cv2.imdecode(np.frombuffer(image_bytes, np.uint8), cv2.IMREAD_GRAYSCALE)
+                del image_bytes
                 if img is None:
                     raise ValueError('Unreadable measurement image: '+str(measurement_path))
                 img_h, img_w = img.shape
                 valid = None
+                validity_sha256 = None
+                if record and (record.get('valid_mask') or record.get('edit_reference')):
+                    valid_bytes = tile_artifact_path(base, record, 'valid_mask').read_bytes()
+                    validity_sha256 = hashlib.sha256(valid_bytes).hexdigest()
                 if record and record.get('edit_reference'):
-                    mask = cv2.imread(str(tile_artifact_path(base, record, 'valid_mask')), cv2.IMREAD_GRAYSCALE)
+                    mask = cv2.imdecode(np.frombuffer(valid_bytes, np.uint8), cv2.IMREAD_GRAYSCALE)
                     if mask is None or mask.shape != img.shape:
                         raise ValueError('Unreadable edited tile validity mask')
                     valid = mask > 0
                     img[~valid] = 0
                 if label_path.is_file():
+                    mask_origin = 'yolo_assisted_threshold'
                     # YOLO vertices are normalized to the square model canvas.
                     # Scaling by the padded native side undoes model reduction;
                     # the native image bounds then clip padding during masking.
                     side = record['transform']['padded_native_shape'][0] if record else None
                     objects = self._parse_yolo(str(label_path), side or img_w, side or img_h)
                 else:
+                    mask_origin = 'automatic_threshold'
                     # Automatic detection creates coarse envelopes. Local
                     # thresholding still determines the final measured pixels.
                     _, envelope = cv2.threshold(img, self._setting('MIN_CLEAN_THRESHOLD'), 255, cv2.THRESH_BINARY)
@@ -374,6 +387,9 @@ class TopologicalFeatureExtractor:
                         locations['objects'].append(dict(tile_name=img_path.stem, object_id=saved_obj_idx,
                             origin_xy=[max(0, x) - 2 + offset[0], max(0, y) - 2 + offset[1]],
                             tile_shape=[img_h, img_w], mask=location_mask.as_posix(),
+                            mask_origin=mask_origin, input_image_sha256=image_sha256,
+                            input_validity_sha256=validity_sha256,
+                            mask_sha256=hashlib.sha256((staged_masks/location_mask).read_bytes()).hexdigest(),
                             measurement_space='source_pixels' if record else 'tile_pixels'))
                         row = dict(Large_Image=self.large_image_name, Tile_Name=img_path.stem,
                                    Object_ID=saved_obj_idx, Class_ID=class_id, Class_Name=class_name,

@@ -6,6 +6,22 @@ import tempfile
 from pathlib import Path
 import cv2
 import numpy as np
+from src.desktop.i18n import register_translations, tr
+
+
+_MISSING_FOLDER = 'Dataset folder is missing. Restore the complete dataset to {path}.'
+_MISSING_COORDS = 'Tile coordinates are missing. Expected {path}. Restore the complete dataset folder.'
+_MULTIPLE_COORDS = 'Found {count} tile coordinate files in {path} ({names}). Restore the folder from a copy with one matching manifest.'
+
+register_translations({
+    _MISSING_FOLDER: 'Папка набора отсутствует. Восстановите полный набор по адресу {path}.',
+    _MISSING_COORDS: 'Отсутствует файл координат тайлов. Ожидаемый путь: {path}. Восстановите папку набора целиком.',
+    _MULTIPLE_COORDS: 'В {path} найдено несколько файлов координат тайлов ({count}): {names}. Восстановите папку из копии с одним манифестом этого набора.',
+}, hebrew={
+    _MISSING_FOLDER: 'תיקיית המערך חסרה. שחזרו את המערך המלא אל {path}.',
+    _MISSING_COORDS: 'קובץ קואורדינטות האריחים חסר. הנתיב הצפוי הוא {path}. שחזרו את תיקיית המערך בשלמותה.',
+    _MULTIPLE_COORDS: 'נמצאו {count} קובצי קואורדינטות אריחים בתיקייה {path} ({names}). שחזרו את התיקייה מעותק עם קובץ קואורדינטות יחיד המתאים למערך.',
+})
 
 
 def checked_imwrite(path, image):
@@ -162,9 +178,21 @@ def png_shape(path):
 def find_dataset_manifest(base_dir):
     """Select the unique coordinate manifest for a prepared dataset."""
     base = Path(base_dir).resolve()
-    candidates = sorted((base / 'overview').glob('*_tiles_coords.json'))
-    if len(candidates) != 1:
-        raise ValueError('Dataset must have exactly one tiles manifest: {}'.format(base))
+    if not base.is_dir():
+        raise ValueError(tr(_MISSING_FOLDER, path=base))
+    overview = dataset_path(base, 'overview')
+    pattern = '*_tiles_coords.json'
+    try:
+        candidates = sorted(path for path in overview.iterdir() if path.match(pattern) and path.is_file())
+    except (FileNotFoundError, NotADirectoryError):
+        candidates = []
+    if not candidates:
+        raise ValueError(tr(_MISSING_COORDS, path=overview / pattern))
+    if len(candidates) > 1:
+        names = ', '.join(path.name for path in candidates[:3])
+        if len(candidates) > 3:
+            names += ', …'
+        raise ValueError(tr(_MULTIPLE_COORDS, count=len(candidates), path=overview, names=names))
     return dataset_path(base, candidates[0].relative_to(base).as_posix())
 
 
@@ -176,10 +204,10 @@ def validate_dataset(base_dir, manifest=None, require_v3=True, check_pixels=Fals
     """
     from src.tile_scale import scale_metadata, fixed_canvas
     base = Path(base_dir).resolve()
-    if not base.is_dir():
-        raise ValueError('Dataset directory does not exist: {}'.format(base))
     if manifest is None:
         manifest = read_manifest(find_dataset_manifest(base))
+    elif not base.is_dir():
+        raise ValueError(tr(_MISSING_FOLDER, path=base))
     supported = (3,) if require_v3 else (2, 3)
     if not isinstance(manifest, dict) or manifest.get('schema_version') not in supported:
         raise ValueError('Dataset requires a {} manifest'.format('v3' if require_v3 else 'v2/v3'))

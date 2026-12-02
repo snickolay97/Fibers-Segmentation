@@ -43,6 +43,27 @@ class ImageViewToolsTests(unittest.TestCase):
         QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
         self.app.processEvents()
 
+    def test_measurement_cursor_menus_share_expanded_view_and_restore_pointer(self):
+        self.viewer.set_grayscale_pixels(np.full((100, 100), 80, dtype=np.uint8), 'fixture')
+        viewport = self.viewer.view.viewport()
+        viewport.setCursor(QtCore.Qt.CursorShape.OpenHandCursor)
+        ruler = self.viewer.ruler
+        ruler.set_active(True)
+        self.viewer.ruler_button.cursor_actions['Arrow'].trigger()
+        self.assertEqual(viewport.cursor().shape(), QtCore.Qt.CursorShape.ArrowCursor)
+        expanded = self.viewer.open_enlarged()
+        self.assertEqual(expanded.view.viewport().cursor().shape(), QtCore.Qt.CursorShape.ArrowCursor)
+        self.viewer.polygon_button.cursor_actions['Dot'].trigger()
+        self.viewer.polygon.set_active(True)
+        self.assertEqual(viewport.cursor().shape(), QtCore.Qt.CursorShape.BitmapCursor)
+        self.assertEqual(expanded.view.viewport().cursor().shape(), QtCore.Qt.CursorShape.BitmapCursor)
+        ruler.set_active(True)
+        self.assertEqual(viewport.cursor().shape(), QtCore.Qt.CursorShape.ArrowCursor)
+        self.assertTrue(self.viewer.ruler_button.cursor_actions['Arrow'].isChecked())
+        ruler.set_active(False)
+        self.assertEqual(viewport.cursor().shape(), QtCore.Qt.CursorShape.OpenHandCursor)
+        self.viewer.close_fullscreen()
+
     def test_display_window_uses_low_bits_and_resets_to_original(self):
         raw = np.array([[400, 450, 500], [0, 2048, 65535]], dtype=np.uint16)
         self.viewer.set_grayscale_pixels(raw, '16-bit fixture')

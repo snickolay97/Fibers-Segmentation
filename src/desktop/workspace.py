@@ -1,5 +1,5 @@
 """Movable, detachable stage panels with a recoverable saved layout."""
-from .qt import QtCore, QtGui, QtWidgets
+from .qt import BINDING, QtCore, QtGui, QtWidgets
 from .i18n import register_translations, tr
 
 register_translations({
@@ -59,7 +59,8 @@ class _PanelTitle(QtWidgets.QWidget):
         self.close_button.setToolTip(tr('Close'))
         self.close_button.clicked.connect(dock.close)
         for button in (self.dock_button, self.maximize_button, self.close_button):
-            button.setFixedSize(26, 24)
+            button.setFixedSize(32, 30)
+            button.setIconSize(QtCore.QSize(20,20))
             button.setStyleSheet('QToolButton { padding: 0px; }')
             row.addWidget(button)
         self.maximize_button.hide()
@@ -73,6 +74,7 @@ class _PanelTitle(QtWidgets.QWidget):
             self.dock.setFloating(True)
 
     def toggle_maximized(self):
+        self.dock._cancel_native_window_state()
         self.dock._drag_start = None
         self.dock._drag_timer.stop()
         if self.dock.isMaximized():
@@ -86,6 +88,16 @@ class _PanelTitle(QtWidgets.QWidget):
             self.dock._drag_moved = False
         event.ignore()  # Let QDockWidget handle its usual client-title drag.
 
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == QtCore.Qt.MouseButton.LeftButton:
+            if self.dock.isFloating():
+                self.toggle_maximized()
+            else:
+                self.toggle_floating()
+            event.accept()
+        else:
+            super().mouseDoubleClickEvent(event)
+
 
 class _PanelDock(QtWidgets.QDockWidget):
     """Native floating windows with a fallback for docking into nested stages."""
@@ -98,10 +110,19 @@ class _PanelDock(QtWidgets.QDockWidget):
         self._drag_timer = QtCore.QTimer(self)
         self._drag_timer.setInterval(30)
         self._drag_timer.timeout.connect(self._track_drag)
+        self._native_maximized = None
+        self._caption_press_clock = QtCore.QElapsedTimer()
+        self._caption_press_maximized = None
+        self._caption_press_position = QtCore.QPoint()
+        self._native_state_timer = QtCore.QTimer(self)
+        self._native_state_timer.setSingleShot(True)
+        self._native_state_timer.timeout.connect(self._apply_native_window_state)
         self._help_shortcut = QtGui.QShortcut(QtGui.QKeySequence('F1'), self)
         self._help_shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self._help_shortcut.setEnabled(False)
         self._help_shortcut.activated.connect(self._contextual_help)
+        # Qt can also match the owner's F1 shortcut in this floating window.
+        self._help_shortcut.activatedAmbiguously.connect(self._contextual_help)
         self.topLevelChanged.connect(self._floating_changed)
         self.setTitleBarWidget(_PanelTitle(self))
 
@@ -115,6 +136,7 @@ class _PanelDock(QtWidgets.QDockWidget):
         if floating:
             QtCore.QTimer.singleShot(0, self._configure_float_window)
         else:
+            self._cancel_native_window_state()
             self._drag_timer.stop()
             self._drag_start = None
             self.workspace.hide_drop_preview()
@@ -126,15 +148,74 @@ class _PanelDock(QtWidgets.QDockWidget):
         if QtWidgets.QApplication.mouseButtons() & QtCore.Qt.MouseButton.LeftButton:
             QtCore.QTimer.singleShot(50, self._configure_float_window)
             return
-        flags = QtCore.Qt.WindowType.Window | QtCore.Qt.WindowType.FramelessWindowHint
-        if self.windowType() == QtCore.Qt.WindowType.Window and self.windowFlags() & QtCore.Qt.WindowType.FramelessWindowHint:
+        flags = (QtCore.Qt.WindowType.Tool | QtCore.Qt.WindowType.WindowTitleHint
+                 | QtCore.Qt.WindowType.WindowSystemMenuHint | QtCore.Qt.WindowType.WindowMinMaxButtonsHint
+                 | QtCore.Qt.WindowType.WindowCloseButtonHint)
+        if self.windowType() == QtCore.Qt.WindowType.Tool and not self.windowFlags() & QtCore.Qt.WindowType.FramelessWindowHint:
             return
-        geometry, state, visible = self.geometry(), self.windowState(), not self.isHidden()
-        self.setWindowFlags(flags)
-        self.setGeometry(geometry)
-        self.setWindowState(state)
-        if visible and self.workspace._active:
-            self.show()
+        geometry = self.geometry()
+        # QWidget.setWindowFlags reparents and hides an already floating dock.
+        # Keep its native window and image views alive while updating the frame;
+        # a second hide/show can interrupt native input and image-tool callbacks.
+        self.overrideWindowFlags(flags)
+        window = self.windowHandle()
+        if window is not None:
+            window.setFlags(flags)
+        screen = self.screen().availableGeometry()
+        width = min(max(geometry.width(), 1050), screen.width()-40)
+        height = min(max(geometry.height(), 720), screen.height()-60)
+        geometry.setSize(QtCore.QSize(width,height))
+        geometry.moveLeft(max(screen.left(),min(geometry.left(),screen.right()-width)))
+        geometry.moveTop(max(screen.top(),min(geometry.top(),screen.bottom()-height)))
+        if window is not None:
+            window.setGeometry(geometry)
+        else:
+            self.setGeometry(geometry)
+        # Windows can reduce the client area when the native frame appears.
+        self.resize(geometry.size())
+        self.move(geometry.topLeft())
+
+    def _cancel_native_window_state(self):
+        self._native_state_timer.stop()
+        self._native_maximized = None
+        self._caption_press_clock.invalidate()
+        self._caption_press_maximized = None
+
+    def _queue_native_maximize_toggle(self):
+        self._drag_timer.stop()
+        self._drag_start = None
+        self._drag_moved = False
+        current = self.isMaximized()
+        if (self._caption_press_clock.isValid()
+                and self._caption_press_clock.elapsed() <= QtWidgets.QApplication.doubleClickInterval()):
+            # Windows can restore a maximized tool window before delivering the
+            # double-click event. Toggle from the first press of that gesture.
+            current = self._caption_press_maximized
+        if self._native_maximized is not None:
+            current = self._native_maximized
+        self._caption_press_clock.invalidate()
+        self._caption_press_maximized = None
+        self._native_maximized = not current
+        # Windows may apply another caption action after the Qt mouse event.
+        # Apply the requested final state once the native gesture has returned.
+        self._native_state_timer.start(0)
+
+    def _apply_native_window_state(self):
+        maximized, self._native_maximized = self._native_maximized, None
+        if maximized is None or not self.isFloating() or self.isHidden() or not self.workspace._active:
+            return
+        self.showMaximized() if maximized else self.showNormal()
+
+    def hideEvent(self, event):
+        # Closing a panel or switching stages must end the current gesture.
+        # A delayed release must not dock and reopen a now-hidden panel.
+        if getattr(self, '_drag_timer', None) is not None:
+            self._cancel_native_window_state()
+            self._drag_timer.stop()
+            self._drag_start = None
+            self._drag_moved = False
+            self.workspace.hide_drop_preview()
+        super().hideEvent(event)
 
     def event(self, event):
         if event.type() == QtCore.QEvent.Type.WindowStateChange:
@@ -144,16 +225,42 @@ class _PanelDock(QtWidgets.QDockWidget):
                         else QtWidgets.QStyle.StandardPixmap.SP_TitleBarMaxButton)
                 title.maximize_button.setIcon(self.style().standardIcon(icon))
         timer = getattr(self, '_drag_timer', None)
-        if timer is not None and self.isFloating():
+        native_mouse_types = (QtCore.QEvent.Type.NonClientAreaMouseButtonPress,
+                              QtCore.QEvent.Type.NonClientAreaMouseButtonDblClick)
+        if timer is not None and self.isFloating() and event.type() in native_mouse_types:
+            mouse = event
+            if not isinstance(mouse, QtGui.QMouseEvent):
+                # Windows PyQt6 wraps these native QMouseEvents as QEvent.
+                # Verify that a pointer payload exists before restoring its
+                # binding type; an ordinary synthetic QEvent has no such data.
+                # AttributeError escaping this virtual method aborts PyQt6.
+                if not event.isPointerEvent():
+                    return False
+                if BINDING != 'PyQt6':
+                    return super().event(event)
+                from PyQt6 import sip
+                mouse = sip.cast(event, QtGui.QMouseEvent)
             if (event.type() == QtCore.QEvent.Type.NonClientAreaMouseButtonPress
-                    and event.button() == QtCore.Qt.MouseButton.LeftButton):
-                self._drag_start = event.globalPosition().toPoint()
+                    and mouse.button() == QtCore.Qt.MouseButton.LeftButton):
+                point = mouse.globalPosition().toPoint()
+                distance = (point - self._caption_press_position).manhattanLength()
+                if (not self._caption_press_clock.isValid()
+                        or self._caption_press_clock.elapsed() > QtWidgets.QApplication.doubleClickInterval()
+                        or distance > QtGui.QGuiApplication.styleHints().mouseDoubleClickDistance()):
+                    self._caption_press_maximized = self.isMaximized()
+                    self._caption_press_position = point
+                    self._caption_press_clock.start()
+                self._drag_start = point
                 self._drag_moved = False
                 timer.start()
+                # QDockWidget's native press handler starts an unplug operation
+                # even for an already floating panel. That can reset its frame
+                # and maximized state before the second click arrives. Native
+                # movement is tracked by our timer and moveEvent instead.
+                return True
             elif event.type() == QtCore.QEvent.Type.NonClientAreaMouseButtonDblClick:
-                if event.button() == QtCore.Qt.MouseButton.LeftButton:
-                    self.showNormal()
-                    self.setFloating(False)
+                if mouse.button() == QtCore.Qt.MouseButton.LeftButton:
+                    self._queue_native_maximize_toggle()
                     return True
         return super().event(event)
 
@@ -209,7 +316,7 @@ class DockWorkspace(QtWidgets.QMainWindow):
                          dock.DockWidgetFeature.DockWidgetFloatable |
                          dock.DockWidgetFeature.DockWidgetClosable)
         dock.setAllowedAreas(QtCore.Qt.DockWidgetArea.AllDockWidgetAreas)
-        dock.setToolTip(tr('Drag panel headers to rearrange them; double-click a header to detach or dock it.'))
+        dock.setToolTip(tr('Detach or return panel'))
         dock.setWidget(widget)
         self.addDockWidget(area, dock)
         self.panels[key] = dock

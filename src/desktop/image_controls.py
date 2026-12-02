@@ -70,9 +70,37 @@ def tool_icon(widget, name):
         painter.drawRect(3, 4, 13, 12)
         line((19, 8), (21, 8), (21, 20), (8, 20), (8, 19))
         line((5, 13), (9, 9), (13, 13))
-    elif name == 'undo':
+    elif name in ('undo', 'redo'):
+        if name == 'redo':
+            painter.translate(24, 0)
+            painter.scale(-1, 1)
         line((9, 4), (4, 9), (9, 14))
         painter.drawPath(_undo_curve())
+    elif name in ('positive', 'negative'):
+        painter.drawEllipse(3, 3, 18, 18)
+        line((8, 12), (16, 12))
+        if name == 'positive':
+            line((12, 8), (12, 16))
+    elif name == 'box':
+        painter.drawRect(3, 5, 18, 14)
+        for x, y in ((3, 5), (21, 5), (3, 19), (21, 19)):
+            painter.drawRect(x - 1, y - 1, 2, 2)
+    elif name == 'back':
+        line((11, 5), (4, 12), (11, 19))
+        line((5, 12), (21, 12))
+    elif name == 'export':
+        line((4, 13), (4, 20), (20, 20), (20, 13))
+        line((12, 15), (12, 3))
+        line((7, 8), (12, 3), (17, 8))
+    elif name == 'download':
+        line((4, 16), (4, 20), (20, 20), (20, 16))
+        line((12, 3), (12, 15))
+        line((7, 10), (12, 15), (17, 10))
+    elif name == 'erase':
+        line((4, 15), (14, 4), (21, 11), (12, 20), (9, 20), (4, 15))
+        line((8, 11), (15, 18))
+    elif name == 'pointer':
+        line((5, 3), (19, 12), (12, 13), (9, 20), (5, 3))
     elif name == 'edit':
         line((4, 20), (5, 14), (16, 3), (21, 8), (10, 19), (4, 20))
         line((14, 5), (19, 10))
@@ -198,12 +226,15 @@ class DrawingCursor(QtWidgets.QComboBox):
         self.setCurrentIndex(max(0, self.findData(value)))
 
     def drawing_cursor(self):
-        shape = self.currentData()
+        return self.cursor_for_shape(self.currentData())
+
+    @staticmethod
+    def cursor_for_shape(shape):
         if shape == 'Crosshair':
             return QtGui.QCursor(QtCore.Qt.CursorShape.CrossCursor)
         if shape == 'Arrow':
             return QtGui.QCursor(QtCore.Qt.CursorShape.ArrowCursor)
-        return QtGui.QCursor(self.preview_pixmap(shape), 11, 11)
+        return QtGui.QCursor(DrawingCursor.preview_pixmap(shape), 11, 11)
 
     @staticmethod
     def preview_pixmap(shape):
@@ -239,3 +270,40 @@ def editor_cursor_preference(widget):
             return preferences.value('appearance/drawing_cursor', 'Crosshair')
         widget = widget.parentWidget()
     return 'Crosshair'
+
+
+def measurement_cursor_menu(button, tool):
+    """Share a tool's pointer choice between embedded and expanded menus."""
+    menu = _MeasurementCursorMenu(tool, button.menu())
+    button.menu().addMenu(menu)
+    button.cursor_actions = menu.actions_by_shape
+
+
+class _MeasurementCursorMenu(QtWidgets.QMenu):
+    """A QObject receiver disconnects automatically when an expanded view closes."""
+
+    def __init__(self, tool, parent):
+        super().__init__(parent)
+        self.tool = tool
+        self.group = QtGui.QActionGroup(self)
+        self.group.setExclusive(True)
+        self.actions_by_shape = {}
+        for shape in ('Crosshair', 'Dot', 'Arrow', 'Precision target'):
+            action = self.addAction(QtGui.QIcon(DrawingCursor.preview_pixmap(shape)), shape)
+            action.setData(shape)
+            action.setCheckable(True)
+            self.group.addAction(action)
+            self.actions_by_shape[shape] = action
+        self.group.triggered.connect(self._select)
+        tool.changed.connect(self._sync)
+        self._sync()
+
+    def _select(self, action):
+        self.tool.cursor_shape = action.data()
+        self.tool.changed.emit()
+
+    def _sync(self):
+        self.setTitle(tr('Drawing cursor', language=self.tool.viewer.language))
+        for shape, action in self.actions_by_shape.items():
+            action.setText(tr(shape, language=self.tool.viewer.language))
+            action.setChecked(shape == self.tool.cursor_shape)

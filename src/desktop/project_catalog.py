@@ -48,13 +48,18 @@ class ProjectCatalog:
             raise CatalogError('The catalog must not be a symbolic link')
         uri = target.as_uri() + ('?mode=ro' if readonly else '?mode=rwc')
         connection = sqlite3.connect(uri, uri=True, timeout=2.0)
-        connection.row_factory = sqlite3.Row
-        connection.execute('PRAGMA foreign_keys=ON')
-        connection.execute('PRAGMA trusted_schema=OFF')
-        if not readonly:
-            # One application writer already owns the project QLockFile.
-            # DELETE avoids persistent WAL/SHM companions in portable projects.
-            connection.execute('PRAGMA synchronous=FULL')
+        try:
+            connection.row_factory = sqlite3.Row
+            connection.execute('PRAGMA foreign_keys=ON')
+            connection.execute('PRAGMA trusted_schema=OFF')
+            if not readonly:
+                # One application writer already owns the project QLockFile.
+                # DELETE avoids persistent WAL/SHM companions in portable projects.
+                connection.execute('PRAGMA synchronous=FULL')
+        except BaseException:
+            # Initialization can fail before the caller acquires the handle.
+            connection.close()
+            raise
         return connection
 
     @staticmethod
@@ -141,8 +146,12 @@ class ProjectCatalog:
         if row is None or row[0] != _digest(self.project_path.read_bytes()):
             raise CatalogError('Project catalog is out of date; synchronize or rebuild it')
 
-    def status(self):
-        """Read-only integrity and freshness check; never creates a missing file."""
+    def status(self, *, check_integrity=True):
+        """Check freshness, optionally scanning all SQLite pages for integrity.
+
+        Browsing may skip the full scan after a successful explicit check, but
+        always revalidates the schema and saved JSON digest in a transaction.
+        """
         result = dict(path=str(self.path), schema_version=SCHEMA_VERSION,
                       authoritative=False, state='missing')
         if not self.path.exists():
@@ -151,10 +160,11 @@ class ProjectCatalog:
             with closing(self._connect(readonly=True)) as connection, connection:
                 connection.execute('BEGIN')
                 self._validate(connection)
-                integrity = [row[0] for row in connection.execute('PRAGMA integrity_check')]
-                result['integrity'] = integrity
-                if integrity != ['ok']:
-                    raise CatalogError('Catalog integrity check failed')
+                if check_integrity:
+                    integrity = [row[0] for row in connection.execute('PRAGMA integrity_check')]
+                    result['integrity'] = integrity
+                    if integrity != ['ok']:
+                        raise CatalogError('Catalog integrity check failed')
                 self._fresh(connection)
                 result.update(state='current', counts={
                     table: connection.execute('SELECT count(*) FROM ' + table).fetchone()[0]

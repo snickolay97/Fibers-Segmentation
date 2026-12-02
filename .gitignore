@@ -29,3 +29,10 @@ venv/
 !/docs/SOLODATA_RELEASE_2026-11-11_RU.md
 !/docs/DATABASE_RESEARCH_2026-11-11_RU.md
 /test/Fiber Detection.py
+
+# Allow only the reviewed agent configuration files.
+!/docs/agents/
+/docs/agents/*
+!/docs/agents/issue-tracker.md
+!/docs/agents/domain.md
+!/docs/agents/application.md

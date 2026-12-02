@@ -72,18 +72,26 @@ def undo_merge(project, dataset_id, expected_signature, progress=None, cancelled
     if not service.results_are_current(dataset) or dataset.get('measurement_signature') != expected_signature:
         raise ValueError(tr('Measurements changed. Reload the tile before merging.'))
     run = json.loads((Path(dataset['results_dir'])/'measurement_run.json').read_text(encoding='utf8'))
-    if run.get('operation') not in ('merge_objects', 'correct_objects', 'delete_objects'):
+    if run.get('operation') not in ('merge_objects', 'correct_objects', 'delete_objects', 'add_object',
+                                   'publish_training_annotations') or not run.get('parent_measurement'):
         raise ValueError(tr('No previous merge to undo.'))
-    parent = run['parent_measurement']
+    from .project_relocation import resolve_project_path
+    parent = dict(run['parent_measurement'])
+    for key in ('results_dir', 'last_csv'):
+        if parent.get(key):
+            parent[key] = resolve_project_path(project, parent[key])
     parent_path = Path(parent['results_dir']).resolve()
     managed = (Path(project.workspace)/'measurements').resolve()
+    if managed not in parent_path.parents:
+        raise ValueError(tr('Current measurements are required for merging.'))
     candidate = dict(dataset, **parent, results_current=True)
     parent_run = json.loads((parent_path/'measurement_run.json').read_text(encoding='utf8'))
-    if (managed not in parent_path.parents or parent_run.get('dataset_id') != dataset_id
+    if (parent_run.get('dataset_id') != dataset_id
             or service.fingerprint(parent_run) != parent['measurement_signature']
             or not service.results_are_current(candidate)):
         raise ValueError(tr('Current measurements are required for merging.'))
     service._check_cancel(cancelled)
-    dataset.update(parent, results_current=True, status='completed')
-    project.add_history('undo_object_merge', dataset_id=dataset_id, measurement_signature=expected_signature)
-    return dict(status='completed', tile_name=run['merge']['tile_name'])
+    from .segmentation_measurements import commit_measurement
+    commit_measurement(project, dataset, dict(parent, results_current=True, status='completed'),
+                       'undo_object_merge', dict(measurement_signature=expected_signature))
+    return dict(status='completed', tile_name=(run.get('merge') or run.get('summary', {}))['tile_name'])

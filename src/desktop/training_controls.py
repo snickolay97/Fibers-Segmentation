@@ -1,0 +1,183 @@
+"""Action captions, contextual help and layout helpers for the annotation editor."""
+from .help import attach_help
+from . import segmentation_ui_text
+from .i18n import register_translations, tr
+from .image_controls import tool_icon
+from .qt import QtCore, QtWidgets
+
+
+# Caption, icon, Help article and the action-specific hover / What's This text.
+_ACTIONS = [
+    (('Apply region', 'Открыть область', 'פתיחת אזור'), 'fit', 'training_annotations',
+     ('Open the specified X/Y and size in native pixels. Opening the same region keeps your work.',
+      'Открыть область по X/Y, ширине и высоте в исходных пикселях. Повторное открытие той же области сохраняет разметку.',
+      'פתיחת האזור לפי X/Y ומידות בפיקסלי המקור. פתיחה חוזרת של אותו אזור שומרת את העבודה.')),
+    (('Previous region', 'Предыдущая область', 'האזור הקודם'), 'back', 'training_annotations',
+     ('Return to the last region and restore its saved draft.', 'Вернуться к предыдущей области и открыть её сохранённый черновик.', 'חזרה לאזור הקודם וטעינת הטיוטה השמורה שלו.')),
+    (('New object', 'Новый объект', 'עצם חדש'), 'new', 'training_annotations',
+     ('Start a separate object and paint its mask with the brush.', 'Создать отдельный объект и нарисовать его маску кистью.', 'יצירת עצם נפרד וציור המסכה שלו במברשת.')),
+    (('Draw contour', 'Нарисовать контур', 'ציור קו מתאר'), 'contour', 'training_annotations',
+     ('Click along the outline. Press Enter or double-click to close it.', 'Отмечайте вершины контура. Enter или двойной щелчок замыкают его.', 'לחצו לאורך המתאר. לחצו Enter או לחיצה כפולה לסגירה.')),
+    (('Use contour', 'Применить контур', 'החלת המתאר'), 'apply', 'training_annotations',
+     ('Fill the closed contour to create an object mask.', 'Заполнить замкнутый контур и создать маску объекта.', 'מילוי המתאר הסגור ליצירת מסכה לעצם.')),
+    (('Undo', 'Отменить', 'ביטול'), 'undo', 'training_annotations',
+     ('Reverse the last mask or annotation edit (Ctrl+Z).', 'Отменить последнюю правку маски или разметки (Ctrl+Z).', 'ביטול העריכה האחרונה במסכה או בתיוג (Ctrl+Z).')),
+    (('Redo', 'Повторить', 'ביצוע חוזר'), 'redo', 'training_annotations',
+     ('Reapply the edit you just undid (Ctrl+Shift+Z).', 'Вернуть отменённую правку (Ctrl+Shift+Z).', 'ביצוע מחדש של העריכה שבוטלה (Ctrl+Shift+Z).')),
+    (('Rename', 'Переименовать', 'שינוי שם'), 'edit', 'training_annotations',
+     ('Name the selected object. F2 and double-click also open the name field.', 'Изменить имя выбранного объекта. Поле имени также открывается по F2 или двойному щелчку.', 'שינוי שם העצם שנבחר. גם F2 או לחיצה כפולה פותחים את שדה השם.')),
+    (('Delete object', 'Удалить объект', 'מחיקת עצם'), 'delete', 'training_annotations',
+     ('Remove the selected object from this draft. Undo restores it.', 'Удалить выбранный объект из черновика. Кнопка отмены вернёт его.', 'הסרת העצם שנבחר מהטיוטה. ביטול משחזר אותו.')),
+    (('Review object', 'Подтвердить объект', 'אישור עצם'), 'apply', 'training_annotations',
+     ('After checking the outline and class, mark this object as reviewed for training.', 'После проверки границ и класса подтвердить объект для обучения.', 'לאחר בדיקת המתאר והמחלקה, סמנו את העצם כמאושר לאימון.')),
+    (('Save draft', 'Сохранить черновик', 'שמירת טיוטה'), 'save', 'training_annotations',
+     ('Save a new version of this region with objects and pending proposals (Ctrl+S).', 'Сохранить новую версию области с объектами и предложениями модели (Ctrl+S).', 'שמירת גרסה של האזור עם העצמים וההצעות הממתינות (Ctrl+S).')),
+    (('Open saved version…', 'Открыть версию…', 'פתיחת גרסה שמורה…'), 'open', 'training_annotations',
+     ('Choose a saved annotation.json to reopen an earlier version.', 'Выбрать сохранённый annotation.json и открыть прежнюю версию.', 'בחרו קובץ annotation.json שמור כדי לפתוח גרסה קודמת.')),
+    (('Export this region…', 'Экспорт этой области…', 'ייצוא האזור…'), 'export', 'training_annotations',
+     ('Write the reviewed objects of the current region in the native SoLoData format.', 'Выгрузить проверенные объекты текущей области в формате SoLoData.', 'ייצוא העצמים המאושרים באזור הנוכחי בפורמט SoLoData.')),
+    (('Export dataset…', 'Экспорт датасета…', 'ייצוא מערך נתונים…'), 'export', 'training_annotations',
+     ('Export reviewed project regions for U-Net, instance masks, object classification and Mask R-CNN.', 'Выгрузить проверенные области проекта для U-Net, разделения экземпляров, классификации объектов и Mask R-CNN.', 'ייצוא האזורים המאושרים בפרויקט עבור U-Net, הפרדת עצמים, סיווג ו־Mask R-CNN.')),
+    (('Export annotation effort CSV…', 'Экспорт действий разметки в CSV…', 'ייצוא פעולות תיוג ל‑CSV…'),
+     'export', 'training_annotations',
+     ('Export recorded annotation actions from the whole project.',
+      'Выгрузить записанные действия разметки по всему проекту.',
+      'ייצוא פעולות התיוג שנרשמו עבור הפרויקט כולו.')),
+    (('Publish to measurements', 'Передать в измерения', 'העברה למדידות'), 'merge', 'training_annotations',
+     ('Create a measurement version from the reviewed masks on this tile.', 'Создать версию измерений по проверенным маскам этого тайла.', 'יצירת גרסת מדידות מהמסכות המאושרות באריח הזה.')),
+    (('Generate mask', 'Построить маску', 'יצירת מסכה'), 'run', 'local_sam',
+     ('Run the selected model with the current points and box. The result appears in pink.', 'Запустить выбранную модель по текущим точкам и рамке. Предложенная маска появится розовым.', 'הפעלת המודל שנבחר בעזרת הנקודות והמלבן הנוכחיים. המסכה המוצעת תופיע בוורוד.')),
+    (('Cancel SAM', 'Отменить SAM', 'ביטול SAM'), 'close', 'local_sam',
+     ('Stop inference and release the model from memory.', 'Остановить расчёт и освободить память модели.', 'עצירת החישוב ושחרור המודל מהזיכרון.')),
+    (('Clear prompts', 'Очистить подсказки', 'ניקוי הנחיות'), 'delete', 'local_sam',
+     ('Remove all input points and the box before starting another object.', 'Удалить все точки и рамку перед разметкой следующего объекта.', 'הסרת כל הנקודות והמלבן לפני תחילת עצם נוסף.')),
+    (('Accept as object', 'Принять как объект', 'קבלה כעצם'), 'apply', 'local_sam',
+     ('Turn the selected pink proposal into an editable draft object.', 'Создать редактируемый объект из выбранной розовой маски.', 'הפיכת ההצעה הוורודה שנבחרה לטיוטת עצם שניתנת לעריכה.')),
+    (('Reject proposal', 'Отклонить предложение', 'דחיית הצעה'), 'close', 'local_sam',
+     ('Discard the selected proposal and keep existing objects.', 'Убрать выбранную маску модели, сохранив размеченные объекты.', 'מחיקת ההצעה שנבחרה ושמירה על העצמים הקיימים.')),
+    (('Use installed weights', 'Выбрать установленные веса', 'בחירת משקולות מותקנות'), 'open', 'local_sam',
+     ('Find local weights matching the selected model profile.', 'Найти на компьютере веса выбранной модели.', 'איתור משקולות מקומיות שמתאימות למודל שנבחר.')),
+    (('Use GPU environment', 'Использовать GPU-окружение', 'שימוש בסביבת GPU'), 'levels', 'local_sam',
+     ('Select the installed CUDA worker for this model.', 'Выбрать установленное окружение CUDA для этой модели.', 'בחירת סביבת CUDA המותקנת עבור המודל הזה.')),
+    (('Download official weights…', 'Загрузить официальные веса…', 'הורדת משקולות רשמיות…'), 'download', 'local_sam',
+     ('Download and verify the official checkpoint for this profile.', 'Загрузить и проверить официальные веса выбранного профиля.', 'הורדה ואימות של המשקולות הרשמיות לפרופיל שנבחר.')),
+    (('Download official decoder…', 'Загрузить декодер…', 'הורדת מפענח…'), 'download', 'local_sam',
+     ('Download the μSAM instance decoder used by AIS.', 'Загрузить декодер экземпляров μSAM для режима AIS.', 'הורדת מפענח העצמים של μSAM עבור AIS.')),
+]
+
+_UI = [
+    ('Points: {count}/{limit} · Right-click a point to remove it.',
+     'Точки: {count} из {limit}. Правый щелчок удаляет точку.',
+     'נקודות: {count} מתוך {limit}. לחיצה ימנית על נקודה מסירה אותה.'),
+    ('Points: {count} · Right-click a point to remove it.',
+     'Точки: {count}. Правый щелчок удаляет точку.',
+     'נקודות: {count}. לחיצה ימנית על נקודה מסירה אותה.'),
+    ('Too many points for EfficientSAM. Right-click the extra points or switch models.',
+     'Превышен лимит точек EfficientSAM. Удалите лишние правым щелчком или смените модель.',
+     'מספר הנקודות חורג מהמגבלה של EfficientSAM. הסירו נקודות בלחיצה ימנית או החליפו מודל.'),
+    ('Annotate', 'Разметка', 'תיוג'), ('Model', 'Модель', 'מודל'), ('Dataset', 'Датасет', 'מערך נתונים'),
+    ('Tool', 'Инструмент', 'כלי'), ('Objects', 'Объекты', 'עצמים'), ('Object name', 'Имя объекта', 'שם העצם'),
+    ('Region', 'Область', 'אזור'),
+    ('Show pixel source, channel, plane and region coordinates.', 'Показать вариант пикселей, канал, плоскость и координаты области.', 'הצגת מקור הפיקסלים, הערוץ, המישור וקואורדינטות האזור.'),
+    ('For Mask R-CNN, review the whole valid region and export again. See manifest.json for exclusions.',
+     'Для Mask R-CNN проверьте всю допустимую область и повторите экспорт. Подробности указаны в manifest.json.',
+     'עבור Mask R-CNN יש לבדוק את כל האזור התקף ולייצא שוב. פרטי ההשמטות מופיעים ב־manifest.json.'),
+    ('Preview after each prompt', 'Маска после каждой подсказки', 'תצוגת מסכה לאחר כל הנחיה'),
+    ('Update the proposed mask after each point or completed box. Turn this off to use Generate mask manually.',
+     'Обновлять маску после каждой точки или завершённой рамки. Снимите флажок, чтобы запускать расчёт кнопкой «Построить маску».',
+     'עדכון המסכה המוצעת לאחר כל נקודה או השלמת מלבן. הסירו את הסימון להפעלה ידנית בלחצן יצירת המסכה.'),
+    ('Mark the background as known after reviewing every object in the valid region.',
+     'Отметьте фон как проверенный, когда проверите все объекты в допустимой области.',
+     'סמנו את הרקע כידוע לאחר בדיקת כל העצמים באזור התקף.'),
+    ('Add a point inside one object or drag a box around it.', 'Щёлкните внутри одного объекта или обведите его рамкой.', 'לחצו בתוך עצם אחד או גררו מלבן סביבו.'),
+    ('Prompts ready. Choose Generate mask.', 'Подсказки готовы. Нажмите «Построить маску».', 'ההנחיות מוכנות. לחצו על יצירת מסכה.'),
+    ('To compare models, keep the points and box, switch models, then choose Generate mask.',
+     'Чтобы сравнить модели, оставьте те же точки и рамку, смените модель и нажмите «Построить маску».',
+     'להשוואה שמרו את הנקודות והמלבן, החליפו מודל ולחצו על יצירת מסכה.'),
+    ('Prompts are kept. Choose Generate mask to compare the selected model.',
+     'Точки и рамка сохранены. Нажмите «Построить маску», чтобы сравнить выбранную модель.',
+     'הנקודות והמלבן נשמרו. לחצו על יצירת מסכה להשוואת המודל שנבחר.'),
+    ('Updating the mask with the latest prompts…', 'Обновление маски по последним подсказкам…', 'עדכון המסכה לפי ההנחיות האחרונות…'),
+    ('Accept or reject the edited proposal before generating another mask.', 'Примите или отклоните исправленную маску перед новым расчётом.', 'יש לקבל או לדחות את ההצעה שנערכה לפני יצירת מסכה נוספת.'),
+    ('The model returned an empty mask. Try a tighter box or another point inside the object.', 'Модель вернула пустую маску. Обведите объект теснее или поставьте точку в другой части объекта.', 'המודל החזיר מסכה ריקה. נסו מלבן צמוד יותר או נקודה אחרת בתוך העצם.'),
+    ('Exporting training dataset…', 'Экспорт обучающего датасета…', 'מערך נתוני האימון מיוצא…'),
+    ('Dataset saved to {path}. Regions: {regions}, objects: {objects}, COCO images: {coco_images}.',
+     'Датасет сохранён в {path}. Областей: {regions}, объектов: {objects}, изображений COCO: {coco_images}.',
+     'מערך הנתונים נשמר ב־{path}. אזורים: {regions}, עצמים: {objects}, תמונות COCO: {coco_images}.'),
+    ('Finish or cancel the dataset export before closing.', 'Дождитесь экспорта или отмените его перед закрытием окна.', 'לפני סגירת החלון יש להמתין לסיום הייצוא או לבטל אותו.'),
+    ('Stop export', 'Отменить экспорт', 'ביטול הייצוא'),
+    ('Cancel the export and discard its unfinished output.', 'Отменить экспорт и убрать незавершённый результат.', 'ביטול הייצוא ומחיקת הפלט החלקי שלו.'),
+    ('Choose a Python executable for the model worker.', 'Выбрать исполняемый файл Python для расчёта модели.', 'בחירת קובץ ההפעלה של Python עבור המודל.'),
+    ('Choose the local weights for this model.', 'Выбрать локальные веса модели.', 'בחירת המשקולות המקומיות של המודל.'),
+    ('Choose an instance decoder for automatic μSAM segmentation.', 'Выбрать декодер экземпляров для автоматической сегментации μSAM.', 'בחירת מפענח עצמים לפילוח אוטומטי באמצעות μSAM.'),
+]
+
+_rows = _UI + [row for caption, _, _, help_text in _ACTIONS for row in (caption, help_text)]
+register_translations({en: ru for en, ru, he in _rows}, hebrew={en: he for en, ru, he in _rows})
+_specs = {caption[0]: (icon, topic, tip[0]) for caption, icon, topic, tip in _ACTIONS}
+_specs.update({
+    'Confirm shape': ('apply','segmentation_feedback_training','Review this mask for binary training without assigning a class.'),
+    'Confirm separation': ('apply','segmentation_feedback_training','Keep both colored parts and the drawn line as a new revision.'),
+    'Merge marked objects': ('contour','segmentation_feedback_training','Choose another object to combine with the selected mask.'),
+    'Mark as a missed object': ('new','segmentation_feedback_training','Record that a model missed this manually drawn object.'),
+    'Import measurement masks': ('open','segmentation_feedback_training','Copy exact masks from the active measurement for shape review.'),
+    'Train segmentation model…': ('levels','segmentation_feedback_training','Prepare reviewed data, train a candidate and compare versions.'),
+    'Confirm false positive': ('delete','segmentation_feedback_training','Mark the proposed area as a verified false positive.'),
+})
+
+
+def action_help(widget, topic, tip):
+    attach_help(widget, topic)
+    widget.setToolTip(tr(tip))
+    widget.setWhatsThis(tr(tip))
+    widget.setAccessibleDescription(tr(tip))
+
+
+class _ActionButton(QtWidgets.QPushButton):
+    """Wrap translated actions to the space left by the theme, icon and padding."""
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        caption = self.accessibleName()
+        if not caption or not self.text():
+            return
+        option = QtWidgets.QStyleOptionButton()
+        self.initStyleOption(option)
+        contents = self.style().subElementRect(QtWidgets.QStyle.SubElement.SE_PushButtonContents, option, self)
+        width = contents.width() - self.iconSize().width() - 8
+        if width <= 0:
+            return
+        lines, words = [], []
+        for word in caption.split():
+            if words and self.fontMetrics().horizontalAdvance(' '.join([*words, word])) > width:
+                lines.append(' '.join(words))
+                words = []
+            words.append(word)
+        display = '\n'.join([*lines, ' '.join(words)])
+        if self.text() != display:
+            self.setText(display)
+
+
+def action_button(parent, title, callback):
+    icon, topic, tip = _specs[title]
+    button = _ActionButton(tr(title), parent)
+    button.setAutoDefault(False)
+    button.setAccessibleName(tr(title))
+    button.setProperty('primary', title in ('Generate mask', 'Export dataset…'))
+    button.setIcon(tool_icon(button, icon))
+    button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
+    action_help(button, topic, tip)
+    button.clicked.connect(callback)
+    return button
+
+
+def tab_page(tabs, title):
+    scroll = QtWidgets.QScrollArea()
+    scroll.setWidgetResizable(True)
+    scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    panel = QtWidgets.QWidget()
+    layout = QtWidgets.QVBoxLayout(panel)
+    layout.setAlignment(QtCore.Qt.AlignmentFlag.AlignTop)
+    scroll.setWidget(panel)
+    tabs.addTab(scroll, tr(title))
+    return layout

@@ -1,0 +1,479 @@
+"""Verified, portable snapshots of a SoLoData project directory."""
+from contextlib import closing
+import csv
+import hashlib
+import json
+import os
+from pathlib import Path, PureWindowsPath
+import re
+import shutil
+import stat
+from tempfile import TemporaryDirectory
+from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
+
+from src.app_settings import PipelineCancelled
+from src.partition_geometry import dataset_path, png_shape, validate_dataset
+from src.tile_edits import tile_edit_signature
+from .i18n import register_translations, tr
+from .label_database import DATABASE_FILENAME, STORAGE_FILENAME, LabelDatabase
+from .object_labels import load_object_labels
+from .project import Project, is_unfinished_preparation
+from .project_relocation import DATASET_PATHS, PREVIEW_PATHS, resolve_project_path
+from .service import results_are_current
+
+
+INDEX = 'solodata-project-archive.json'
+PAYLOAD = 'project/'
+VERSION = 1
+
+_TEXT = {
+    'Save project to archive…': ('Сохранить проект в архив…', 'שמירת הפרויקט בארכיון…'),
+    'SoLoData project archive (*.zip)': ('Архив проекта SoLoData (*.zip)', 'ארכיון פרויקט SoLoData‏ (*.zip)'),
+    'SoLoData projects and archives (*.json *.zip)': (
+        'Проекты и архивы SoLoData (*.json *.zip)', 'פרויקטים וארכיוני SoLoData‏ (*.json *.zip)'),
+    'Choose where to unpack the project': (
+        'Выберите родительскую папку для распаковки проекта', 'בחרו תיקיית אב לחילוץ הפרויקט'),
+    'Preparing project archive…': ('Подготовка архива проекта…', 'מכינים את ארכיון הפרויקט…'),
+    'Packing project files…': ('Упаковка файлов проекта…', 'אורזים את קובצי הפרויקט…'),
+    'Checking archived files…': ('Проверка файлов архива…', 'בודקים את קובצי הארכיון…'),
+    'Checking project data…': ('Проверка данных проекта…', 'בודקים את נתוני הפרויקט…'),
+    'Project archive verified and saved to {path}': (
+        'Архив проекта проверен и сохранён в {path}', 'ארכיון הפרויקט נבדק ונשמר בנתיב {path}'),
+    'Project archive opened from {path}': ('Проект распакован из архива в {path}', 'הפרויקט חולץ מהארכיון לנתיב {path}'),
+    'Project archive operation cancelled.': ('Операция с архивом отменена.', 'פעולת הארכיון בוטלה.'),
+    'Cancel': ('Отмена', 'ביטול'),
+    'Cancelling…': ('Отмена операции…', 'מבטלים את הפעולה…'),
+    'Choose an archive path outside the current project folder.': (
+        'Выберите путь для архива за пределами папки текущего проекта.', 'בחרו נתיב לארכיון מחוץ לתיקיית הפרויקט הנוכחי.'),
+    'Unpack the archive outside the current project folder.': (
+        'Распакуйте архив за пределами папки текущего проекта.', 'חלצו את הארכיון מחוץ לתיקיית הפרויקט הנוכחי.'),
+    'Choose a new name. This path already exists: {path}': (
+        'Выберите новое имя. Этот путь уже существует: {path}', 'בחרו שם חדש. הנתיב כבר קיים: {path}'),
+    'Unsupported or damaged SoLoData project archive.': (
+        'Неподдерживаемый или повреждённый архив проекта SoLoData.', 'ארכיון פרויקט SoLoData פגום או שאינו נתמך.'),
+    'Unsafe file or folder in the project archive: {path}': (
+        'Недопустимый файл или папка в архиве проекта: {path}', 'קובץ או תיקייה לא בטוחים בארכיון הפרויקט: {path}'),
+    'A project file is missing or outside the project. Restore or import it first: {path}': (
+        'Файл проекта отсутствует или находится за пределами проекта. Сначала восстановите или импортируйте его: {path}',
+        'קובץ הפרויקט חסר או נמצא מחוץ לתיקיית הפרויקט. שחזרו או ייבאו אותו תחילה: {path}'),
+    'Project file verification failed: {path}': (
+        'Файл проекта не прошёл проверку: {path}', 'בדיקת קובץ הפרויקט נכשלה: {path}'),
+    'The project files changed during archiving. Try again when the project is idle.': (
+        'Файлы проекта изменились при архивации. Повторите операцию после завершения обработки.',
+        'קובצי הפרויקט השתנו במהלך יצירת הארכיון. נסו שוב לאחר סיום העיבוד.'),
+    'There is not enough free space to unpack and verify the project.': (
+        'Недостаточно свободного места для распаковки и проверки проекта.', 'אין די מקום פנוי לחילוץ הפרויקט ולבדיקתו.'),
+    'Finish or stop project processing before creating an archive.': (
+        'Завершите или остановите обработку проекта перед архивацией.', 'סיימו או עצרו את עיבוד הפרויקט לפני יצירת ארכיון.'),
+}
+register_translations({key: values[0] for key, values in _TEXT.items()},
+                      hebrew={key: values[1] for key, values in _TEXT.items()})
+
+
+def _notify(progress, message, done=0, total=0):
+    if progress:
+        progress(tr(message), done, total)
+
+
+def _check_cancel(cancelled):
+    if cancelled and cancelled():
+        raise PipelineCancelled(tr('Project archive operation cancelled.'))
+
+
+def _unsafe(path):
+    return ValueError(tr('Unsafe file or folder in the project archive: {path}', path=path))
+
+
+def _invalid():
+    return ValueError(tr('Unsupported or damaged SoLoData project archive.'))
+
+
+def _failed(path):
+    return ValueError(tr('Project file verification failed: {path}', path=path))
+
+
+def _parts(name):
+    if not isinstance(name, str):
+        raise _invalid()
+    parts = name.split('/')
+    if any(not part or part in ('.', '..') or part.endswith(('.', ' '))
+           or PureWindowsPath(part).is_reserved() or re.search(r'[\\:*?"<>|\x00-\x1f]', part)
+           for part in parts):
+        raise _unsafe(name)
+    return parts
+
+
+def _inventory(root, project_name, cancelled):
+    """Capture file identities and empty directories without following links."""
+    files, directories = {}, []
+    pending = [root]
+    while pending:
+        _check_cancel(cancelled)
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                path = Path(entry.path)
+                name = path.relative_to(root).as_posix()
+                if name == project_name + '.lock':
+                    continue
+                _parts(name)
+                info = entry.stat(follow_symlinks=False)
+                if entry.is_symlink() or getattr(info, 'st_file_attributes', 0) & 0x400:
+                    raise _unsafe(name)
+                if stat.S_ISDIR(info.st_mode):
+                    directories.append(name)
+                    pending.append(path)
+                elif stat.S_ISREG(info.st_mode):
+                    files[name] = _revision(info)
+                else:
+                    raise _unsafe(name)
+    return sorted(directories), files
+
+
+def _revision(info):
+    return info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _copy_and_hash(reader, writer, cancelled):
+    digest = hashlib.sha256()
+    while chunk := reader.read(1024 * 1024):
+        _check_cancel(cancelled)
+        digest.update(chunk)
+        writer.write(chunk)
+    return digest.hexdigest()
+
+
+def _validate_locations(project):
+    root = Path(project.workspace)
+
+    def check(value, *, directory=False):
+        if value is None:
+            return
+        path = Path(value) if isinstance(value, str) else None
+        if (path is None or not path.is_absolute() or not path.resolve().is_relative_to(root)
+                or not (path.is_dir() if directory else path.is_file())):
+            raise ValueError(tr(
+                'A project file is missing or outside the project. Restore or import it first: {path}', path=value))
+
+    for source in project.sources:
+        check(source.get('path') or '')
+        preview = source.get('last_preview')
+        if isinstance(preview, dict):
+            for key in PREVIEW_PATHS:
+                check(preview.get(key))
+    for dataset in project.datasets:
+        unfinished = is_unfinished_preparation(dataset)
+        for key in DATASET_PATHS:
+            if unfinished and key in ('path', 'raw_path'):
+                continue
+            check(dataset.get(key, '' if key == 'path' else None),
+                  directory=key in ('path', 'raw_path', 'labels_dir', 'results_dir'))
+
+
+def _validate_project(project, filenames, cancelled):
+    """Check prepared data and current measurements through the normal readers."""
+    from src.image_io import inspect_tiff
+
+    root = Path(project.workspace)
+    _validate_locations(project)
+    # Read each authoritative store before a normal reader can recover a hot journal.
+    for name in filenames:
+        leaf = Path(name).name
+        if Path(name).parts[0] != 'measurements':
+            continue
+        if leaf == STORAGE_FILENAME:
+            LabelDatabase((root / name).parent).present
+        elif leaf == DATABASE_FILENAME:
+            _check_cancel(cancelled)
+            store = LabelDatabase((root / name).parent)
+            with closing(store.connect(readonly=True, recover_journal=False)) as db:
+                if ([row[0] for row in db.execute('PRAGMA integrity_check')] != ['ok']
+                        or db.execute('PRAGMA foreign_key_check').fetchone() is not None):
+                    raise _failed(name)
+                store.validate(db)
+    for source in project.sources:
+        _check_cancel(cancelled)
+        inspect_tiff(source['path'])
+    for dataset in project.datasets:
+        _check_cancel(cancelled)
+        if not is_unfinished_preparation(dataset):
+            for key in ('path', 'raw_path'):
+                if dataset.get(key):
+                    validate_dataset(dataset[key], require_v3=False)
+                    tile_edit_signature(dataset[key])
+        if dataset.get('last_csv') or dataset.get('results_current'):
+            csv_path = dataset.get('last_csv')
+            current = results_are_current(dataset)
+            if not csv_path or dataset.get('results_current') and not current:
+                raise _failed(csv_path or dataset.get('results_dir'))
+            load_object_labels(dataset, current=current)
+            _validate_object_files(dataset, cancelled)
+    verify_segmentation_files(project, cancelled)
+
+
+def verify_segmentation_files(project, cancelled=None):
+    """Check native feedback and managed training artifacts. Never follow external model locators."""
+    from . import segmentation_runs as runs
+    from .segmentation_snapshot import load_snapshot
+    from .training_annotations import AnnotationSession
+
+    root = Path(project.workspace).resolve()
+    report = dict(annotation_versions=0, snapshots=0, runs=0, external_dependencies=[], missing_model_preferences=[])
+
+    def local(locator, origin, field):
+        if not isinstance(locator, str) or not locator:
+            raise _failed(origin)
+        value = resolve_project_path(project, locator)
+        if not (Path(value).is_absolute() or PureWindowsPath(value).is_absolute()):
+            return dataset_path(root, value)
+        if not Path(value).is_relative_to(root):
+            entry = dict(source=origin, field=field, locator=locator)
+            if entry not in report['external_dependencies']:
+                report['external_dependencies'].append(entry)
+            return None
+        return dataset_path(root, Path(value).relative_to(root).as_posix())
+
+    for annotation in (root/'annotations').glob('*/Training/Annotation_*'):
+        _check_cancel(cancelled)
+        if annotation.is_dir():
+            AnnotationSession.load(annotation)
+            report['annotation_versions'] += 1
+    models = runs.model_root(root)
+    snapshots = set()
+    for folder in (models/'Snapshots').glob('Snapshot_*'):
+        _check_cancel(cancelled)
+        if folder.is_dir():
+            load_snapshot(folder)
+            snapshots.add(folder)
+    for folder in (models/'Runs').glob('Run_*'):
+        _check_cancel(cancelled)
+        if not folder.is_dir():
+            continue
+        spec = runs._spec(folder)
+        source = (folder/'run.json').relative_to(root).as_posix()
+        snapshot = local(spec['snapshot'], source, 'snapshot')
+        if snapshot is not None:
+            if runs.file_hash(snapshot/'manifest.json') != spec['snapshot_sha256']:
+                raise _failed(source)
+            if snapshot not in snapshots:
+                load_snapshot(snapshot)
+                snapshots.add(snapshot)
+        base = local(spec['base'], source, 'base')
+        if base is not None and (not base.is_file() or runs.file_hash(base) != spec['base_sha256']):
+            raise _failed(source)
+        if (folder/'candidate.json').is_file() or runs.read_json(folder/'state.json')['state'] == 'completed':
+            runs.verified_candidate(root, folder.name)
+        report['runs'] += 1
+    report['snapshots'] = len(snapshots)
+    settings = root/'models'/'sam_settings.json'
+    if settings.is_file():
+        preferences = runs.read_json(settings)
+        for field in ('checkpoint', 'decoder', 'python'):
+            if preferences.get(field):
+                item = local(preferences[field], settings.relative_to(root).as_posix(), field)
+                if item is not None and not item.exists():
+                    report['missing_model_preferences'].append(dict(field=field, path=item.relative_to(root).as_posix()))
+    for path in runs.selections(root):
+        _check_cancel(cancelled)
+        deployment = runs.read_json(path)
+        for role in ('selected', 'previous'):
+            model = deployment.get(role)
+            if not model:
+                continue
+            if model.get('kind') == 'candidate':
+                candidate = runs.verified_candidate(root, model['run'])
+                if any(model[field] != candidate[name] for field, name in (
+                        ('sha256','checkpoint_sha256'), ('snapshot_sha256','snapshot_sha256'), ('profile','profile'))):
+                    raise _failed(path)
+            elif model.get('kind') == 'previous':
+                locator = model.get('model_files', model.get('settings', {}))
+                owned = {field: local(locator[field], path.relative_to(root).as_posix(), role+'.'+field)
+                         for field in ('checkpoint', 'decoder') if locator.get(field)}
+                if model.get('model_identity') and owned and all(owned.values()):
+                    settings = model['settings']
+                    backend, profile = settings['profile']
+                    identity = runs.SamModel(backend, profile, str(owned['checkpoint']), settings.get('device','cpu'),
+                                             str(owned['decoder']) if 'decoder' in owned else None).validate()
+                    if identity != model['model_identity']:
+                        raise _failed(path)
+            else:
+                raise _failed(path)
+    return report
+
+
+def _validate_object_files(dataset, cancelled):
+    measurement = Path(dataset['results_dir'])
+    verification = measurement / 'verification_masks'
+    index = verification / 'object_locations.json'
+    run_path = measurement / 'measurement_run.json'
+    run = json.loads(run_path.read_bytes()) if run_path.is_file() else {}
+    index_bytes = index.read_bytes() if index.is_file() else None
+    if index_bytes is None:
+        # Tile-edit provenance and exact object locations were introduced together.
+        if ('object_locations_sha256' in run or 'tile_edit_signature' in run
+                or (verification / 'object_locations').exists()):
+            raise _failed(index)
+    elif ('object_locations_sha256' in run
+            and hashlib.sha256(index_bytes).hexdigest() != run['object_locations_sha256']):
+        raise _failed(index)
+    with Path(dataset['last_csv']).open(encoding='utf-8-sig', newline='') as stream:
+        reader = csv.DictReader(stream)
+        if index_bytes is None and 'Measurement_Space' not in (reader.fieldnames or []):
+            return  # Older measurements may also predate the current crop layout.
+        expected = {(row['Tile_Name'], int(row['Object_ID'])): row['Class_Name'] for row in reader}
+    for (tile, ident), class_name in expected.items():
+        _check_cancel(cancelled)
+        png_shape(dataset_path(verification, f'{tile}/obj_{ident:03d}_{class_name}.png'))
+    if index_bytes is None:
+        return  # The first native-space measurements saved crops without exact locations.
+    for entry in json.loads(index_bytes)['objects']:
+        _check_cancel(cancelled)
+        tile, ident = entry['tile_name'], entry['object_id']
+        if expected.pop((tile, ident), None) is None:
+            raise _failed(index)
+        png_shape(dataset_path(verification, entry['mask']))
+        if entry.get('manual_added_mask'):
+            png_shape(dataset_path(verification, entry['manual_added_mask']))
+    if expected:
+        raise _failed(index)
+
+
+def _write_archive(source, project_name, archive_path, directories, files, progress, cancelled):
+    records = {}
+    with ZipFile(archive_path, 'x', ZIP_DEFLATED, compresslevel=1) as archive:
+        for name in directories:
+            _check_cancel(cancelled)
+            archive.writestr(PAYLOAD + name + '/', b'')
+        for index, (name, revision) in enumerate(sorted(files.items())):
+            _check_cancel(cancelled)
+            if index % 128 == 0:
+                _notify(progress, 'Packing project files…', index, len(files))
+            path = source / name
+            size, mtime, _ = revision
+            if _revision(path.stat()) != revision:
+                raise ValueError(tr('The project files changed during archiving. Try again when the project is idle.'))
+            with path.open('rb') as reader, archive.open(PAYLOAD + name, 'w', force_zip64=True) as writer:
+                checksum = _copy_and_hash(reader, writer, cancelled)
+            records[name] = [size, mtime, checksum]
+        archive.writestr(INDEX, json.dumps(dict(version=VERSION, project=project_name,
+                                               directories=directories, files=records), ensure_ascii=False))
+
+
+def _read_archive_index(archive):
+    members = archive.infolist()
+    names = {item.filename: item for item in members}
+    if len(names) != len(members) or INDEX not in names:
+        raise _invalid()
+    index = json.loads(archive.read(INDEX))
+    if not isinstance(index, dict) or type(index.get('version')) is not int or index['version'] != VERSION:
+        raise _invalid()
+    project_name, dirs, files = (index.get(key) for key in ('project', 'directories', 'files'))
+    if (not isinstance(files, dict) or not isinstance(dirs, list)
+            or not isinstance(project_name, str) or not project_name.lower().endswith('.json')
+            or len(_parts(project_name)) != 1 or project_name not in files):
+        raise _invalid()
+
+    paths, expected = set(), {INDEX}
+    for name, is_dir in [(name, True) for name in dirs] + [(name, False) for name in files]:
+        _parts(name)
+        member = PAYLOAD + name + ('/' if is_dir else '')
+        if (name.casefold() in paths or name.casefold() == (project_name + '.lock').casefold()
+                or member not in names):
+            raise _unsafe(name)
+        paths.add(name.casefold())
+        expected.add(member)
+        mode = stat.S_IFMT(names[member].external_attr >> 16)
+        if mode not in (0, stat.S_IFDIR if is_dir else stat.S_IFREG):
+            raise _unsafe(name)
+        if not is_dir:
+            record = files[name]
+            if (not isinstance(record, list) or len(record) != 3 or type(record[0]) is not int
+                    or record[0] != names[member].file_size or type(record[1]) is not int
+                    or not isinstance(record[2], str) or not re.fullmatch('[0-9a-f]{64}', record[2])):
+                raise _failed(name)
+    directory_set = set(dirs)
+    if set(names) != expected or any(
+            '/' in name and name.rsplit('/', 1)[0] not in directory_set for name in (*dirs, *files)):
+        raise _invalid()
+    return project_name, dirs, files
+
+
+def _unpack_verified(archive_path, folder, progress, cancelled):
+    try:
+        with ZipFile(archive_path) as archive:
+            project_name, directories, files = _read_archive_index(archive)
+            if shutil.disk_usage(folder.parent).free < sum(record[0] for record in files.values()):
+                raise OSError(tr('There is not enough free space to unpack and verify the project.'))
+            folder.mkdir()
+            for name in sorted(directories):
+                _check_cancel(cancelled)
+                (folder / name).mkdir()
+            for index, (name, (_, mtime, checksum)) in enumerate(files.items()):
+                _check_cancel(cancelled)
+                if index % 128 == 0:
+                    _notify(progress, 'Checking archived files…', index, len(files))
+                path = folder / name
+                with archive.open(PAYLOAD + name) as reader, path.open('xb') as writer:
+                    if _copy_and_hash(reader, writer, cancelled) != checksum:
+                        raise _failed(name)
+                os.utime(path, ns=(mtime, mtime))
+    except (BadZipFile, json.JSONDecodeError, UnicodeError) as error:
+        raise _invalid() from error
+    _notify(progress, 'Checking project data…')
+    project = Project.load(folder / project_name, recover_labels=False)
+    _validate_project(project, files, cancelled)
+    _check_cancel(cancelled)
+    return project_name, len(files)
+
+
+def _require_new(path):
+    if os.path.lexists(path):
+        raise FileExistsError(tr('Choose a new name. This path already exists: {path}', path=path))
+
+
+def save_project_archive(project_file, destination, *, progress=None, cancelled=None):
+    """Write, unpack and verify a ZIP before publishing it. Caller holds the project writer lock."""
+    project_file = Path(project_file).resolve(strict=True)
+    root = project_file.parent
+    destination = Path(destination).resolve()
+    if destination.is_relative_to(root):
+        raise ValueError(tr('Choose an archive path outside the current project folder.'))
+    _require_new(destination)
+    _notify(progress, 'Preparing project archive…')
+    project = Project.load(project_file, recover_labels=False)
+    if any(dataset.get('status') == 'running' for dataset in project.datasets):
+        raise ValueError(tr('Finish or stop project processing before creating an archive.'))
+    _validate_locations(project)
+    directories, files = _inventory(root, project_file.name, cancelled)
+    with TemporaryDirectory(prefix='.solodata_archive_', dir=destination.parent) as temporary:
+        temporary = Path(temporary)
+        archive_path = temporary / 'snapshot.zip'
+        _write_archive(root, project_file.name, archive_path, directories, files, progress, cancelled)
+        _, count = _unpack_verified(archive_path, temporary / 'check', progress, cancelled)
+        if _inventory(root, project_file.name, cancelled) != (directories, files):
+            raise ValueError(tr('The project files changed during archiving. Try again when the project is idle.'))
+        _check_cancel(cancelled)
+        if os.name == 'nt':
+            archive_path.rename(destination)
+        else:
+            os.link(archive_path, destination)
+    return count
+
+
+def restore_project_archive(archive_path, destination, *, progress=None, cancelled=None):
+    """Verify the archive and publish a new workspace. Return the project JSON path."""
+    destination = Path(destination).resolve()
+    _require_new(destination)
+    with TemporaryDirectory(prefix='.solodata_restore_', dir=destination.parent) as temporary:
+        folder = Path(temporary) / 'restored'
+        project_name, _ = _unpack_verified(archive_path, folder, progress, cancelled)
+        if os.name == 'nt':
+            folder.rename(destination)
+        else:
+            # Reserve an empty directory so a concurrent restore cannot replace an existing folder.
+            destination.mkdir()
+            try:
+                folder.replace(destination)
+            except OSError:
+                destination.rmdir()
+                raise
+    return destination / project_name

@@ -1,6 +1,18 @@
 """Readable Windows-safe names; internal identities remain in project JSON."""
 from pathlib import Path
+import os
 import re
+
+
+def filesystem_path(path):
+    """Use the extended Windows namespace for I/O in nested project directories."""
+    path = Path(path)
+    if os.name != 'nt':
+        return path
+    name = Path(os.path.abspath(path)).as_posix()
+    if name.startswith('//?/'):
+        return Path(name)
+    return Path('//?/UNC/' + name[2:] if name.startswith('//') else '//?/' + name)
 
 
 def readable_name(value):
@@ -39,6 +51,28 @@ def version_file(parent, prefix, suffix='.json'):
         if not path.exists():
             return path
     raise OSError('No unused project filename is available')
+
+
+def next_measurement_path(project, dataset):
+    """Plan a new measurement under the writer lock, allowing for a partial restore."""
+    parent = Path(project.workspace) / 'measurements' / readable_name(dataset['name'])
+    try:
+        names = [entry.name for entry in parent.iterdir()]
+    except FileNotFoundError:
+        names = []
+    # Multiple preparations of one image share a measurement directory. Their
+    # active versions can still be recorded even when the folders are missing.
+    for record in project.datasets:
+        if record.get('results_dir'):
+            active = Path(record['results_dir'])
+            if record is dataset or active.parent == parent:
+                names.append(active.name)
+    highest = 0
+    for name in names:
+        match = re.fullmatch(r'Measurement_([0-9]{3}|[1-9][0-9]{3,})', name, re.IGNORECASE)
+        if match:
+            highest = max(highest, int(match[1]))
+    return parent / f'Measurement_{highest + 1:03d}'
 
 
 def new_version(parent, prefix):

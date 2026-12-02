@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .qt import QtCore, QtGui, QtWidgets, configure_font, show_centered_window
+from .table_style import configure_table, table_stylesheet
 from .widgets import CsvTable, ImageViewer, image_pool
 from .source_viewer import ReadTiffViewTask, SourceViewer
 from .branding import app_icon
@@ -37,7 +38,9 @@ from .image_ruler import measurement_ruler_scale, tile_ruler_scale
 from .editor_preferences import read_profile, write_profile
 from .settings_dialog import SettingsDialog
 from .database_dialog import DatabaseDialog
-from .storage_names import version_file
+from .project_archive import restore_project_archive, save_project_archive
+from .project_archive_dialog import ArchiveProgress
+from .storage_names import readable_name, version_file, version_path
 from .pixel_segmentation_ui import PixelSegmentationDialog, overlay_legend
 from .yolo_preview import add_yolo_status, show_yolo_polygons
 from src.tile_edits import tile_artifact_path
@@ -48,6 +51,12 @@ _PREVIEW_TEXT = {
     'Exact ownership · white pixels belong to the selected tile': (
         'Точная принадлежность · белые пиксели принадлежат выбранному тайлу',
         'שיוך מדויק · פיקסלים לבנים שייכים לאריח הנבחר'),
+    'White: belongs to this tile. Black: outside its active area.': (
+        'Белое — область этого тайла. Чёрное — за пределами его активной области.',
+        'לבן — פיקסלים של האריח. שחור — מחוץ לשטח הפעיל שלו.'),
+    'Owned pixels: {valid} of {total} ({percent}%)': (
+        'Пикселей в области тайла: {valid} из {total} ({percent}%)',
+        'פיקסלים השייכים לאריח: {valid} מתוך {total} ({percent}%)'),
     'This tile owns its entire native crop.': (
         'Тайлу принадлежит весь native-фрагмент.', 'כל חיתוך המקור שייך לאריח זה.'),
     'No saved ownership mask for this tile.': (
@@ -115,12 +124,30 @@ register_translations({
     'Automatic or {range}': 'Автоматически или {range}',
 })
 
+register_translations({
+    'Edit object mask…': 'Править маску объекта…',
+    'Recalculate measurements before editing object masks.': 'Пересчитайте измерения перед правкой масок объектов.',
+    'The measurement changed. Reopen the object before editing its mask.':
+        'Измерение изменилось. Снова откройте объект перед правкой его маски.',
+    'Adjusted filters to show the edited object for class review.':
+        'Фильтры, скрывавшие исправленный объект, изменены для повторной проверки класса.',
+}, hebrew={
+    'Edit object mask…': 'עריכת מסכת האובייקט…',
+    'Recalculate measurements before editing object masks.': 'חשבו מחדש את המדידות לפני עריכת מסכות אובייקטים.',
+    'The measurement changed. Reopen the object before editing its mask.':
+        'המדידה השתנתה. פתחו שוב את האובייקט לפני עריכת המסכה שלו.',
+    'Adjusted filters to show the edited object for class review.':
+        'המסננים הותאמו להצגת האובייקט שנערך לבדיקה חוזרת של המחלקה.',
+})
+
 
 _STAGES = {
     'exclude_black': 'Checking black tiles',
     'merge_objects': 'Merging objects',
     'correct_objects': 'Saving mask correction',
     'delete_objects': 'Deleting selected masks',
+    'add_object': 'Create object from contour',
+    'publish_training_annotations': 'Publish reviewed masks to measurements',
     'undo_object_merge': 'Restoring previous segmentation',
     'tile_edit': 'Edit tile…',
     'model_evaluation': 'Model training',
@@ -217,6 +244,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._native_preview_request = None
         self._job_buttons = []
         self._tile_records = []
+        self._dataset_error = None
         self._selected_tile = None
         self._manual_report = {}
         self._elapsed_timer = QtCore.QElapsedTimer()
@@ -225,11 +253,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self._elapsed_update.timeout.connect(self._update_elapsed)
         self._manifest = None
         self._result_tile_dialog = None
+        self._mask_label_return = None
         self._settings_fields = {}
         self._loaded_setting_values = {}
         self._workspaces = {}
         self._syncing_object = False
         self._busy = False
+        self._archiving = False
         self._black_scan_attempts = set()
         self._settings_loading = False
         self._editor_profile = read_profile(self.preferences)
@@ -283,6 +313,7 @@ class MainWindow(QtWidgets.QMainWindow):
             'edit_selected_tile': 'edit',
             'open_source_viewer': 'enlarge', 'prepare_sources': 'run', 'extract_features': 'run',
             'detect_and_review': 'run', 'open_pixel_segmentation': 'edit', 'open_result_tile': 'enlarge',
+            'edit_result_mask': 'edit',
             'use_saved_tile_edit': 'open', 'restore_prepared_tile': 'undo', 'open_detailed_map': 'enlarge',
             'finish_review': 'apply', 'import_labels': 'open', 'check_labels': 'apply',
         }.get(getattr(callback, '__name__', ''))
@@ -424,6 +455,7 @@ class MainWindow(QtWidgets.QMainWindow):
             raise
         self._project_lock.unlock()
         self.project, self._project_lock = project, candidate_lock
+        self._black_scan_attempts.clear()
         self._recovery_report = recovery_report
         self._recovery_logged = False
         self._saved_settings_snapshot = dict(project.settings)
@@ -463,6 +495,9 @@ class MainWindow(QtWidgets.QMainWindow):
         top.addWidget(self._button(tr("Открыть"), self.open_project))
         self.save_button = self._button(tr("Сохранить"), self.save_project)
         top.addWidget(self.save_button)
+        self.archive_button = self._button(tr('Save project to archive…'), self.save_project_to_archive)
+        attach_help(self.archive_button, 'database')
+        top.addWidget(self.archive_button)
         top.addWidget(self._button(tr('Settings…'), self.open_settings))
         self.theme_button = self._button(tr("Тёмная тема"), self.toggle_theme, job_sensitive=False)
         top.addWidget(self.theme_button)
@@ -617,6 +652,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self._help_shortcut = QtGui.QShortcut(QtGui.QKeySequence("F1"), self)
             self._help_shortcut.setContext(QtCore.Qt.ShortcutContext.WindowShortcut)
             self._help_shortcut.activated.connect(self._contextual_help)
+            # An owned floating dock can match the same contextual F1 action.
+            self._help_shortcut.activatedAmbiguously.connect(self._contextual_help)
         self._apply_reading_directions()
 
     def _workspace(self, key):
@@ -818,6 +855,9 @@ class MainWindow(QtWidgets.QMainWindow):
             if skip_invalid:
                 return False
             raise
+        if (skip_invalid and values == PipelineSettings.from_dict(self.project.settings).to_dict()
+                and self._calibration_mode == calibration_mode(self.project)):
+            return True
         self.project.settings = values
         self.project._extra_fields['calibration_mode'] = self._calibration_mode
         self.project.save()
@@ -888,16 +928,18 @@ class MainWindow(QtWidgets.QMainWindow):
         open_tiles = self._button(tr("Открыть подготовленные тайлы"), self.connect_dataset)
         attach_help(open_tiles, "open_tiles")
         actions.addWidget(open_tiles)
+        from . import training_text
+        actions.addWidget(attach_help(self._button(tr('Training annotation editor…'), self.open_training_editor), 'training_annotations'))
         actions.addStretch()
         actions.addWidget(self._button(tr("К подготовке →"), lambda: self.sidebar.setCurrentRow(1)))
         layout.addLayout(actions)
         self.source_table = QtWidgets.QTableWidget(0, 6)
+        configure_table(self.source_table)
         self.source_table.setHorizontalHeaderLabels([tr("Выбор"), tr("Изображение"), tr("Размеры"), tr("Оси"), tr("Тип"), tr("Статус")])
         self.source_table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
         self.source_table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
         self.source_table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
         self.source_table.verticalHeader().setVisible(False)
-        self.source_table.setAlternatingRowColors(True)
         self.source_table.horizontalHeader().setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.Stretch)
         self.source_table.itemSelectionChanged.connect(self._source_selected)
         attach_help(self.source_table, "source_selection")
@@ -1221,6 +1263,7 @@ class MainWindow(QtWidgets.QMainWindow):
         controls_scroll.setWidgetResizable(True)
         controls_scroll.setMinimumHeight(45)
         controls_scroll.setWidget(controls_panel)
+        self.tile_actions = controls_panel
         self.tile_splitter.addWidget(controls_scroll)
         self.tile_splitter.setStretchFactor(0, 1)
         self.tile_splitter.setStretchFactor(1, 0)
@@ -1265,6 +1308,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.labels_report.setFixedHeight(90)
         annotation_layout.addWidget(attach_help(self.labels_report, 'check_yolo'))
         settings_layout.addWidget(annotations)
+        from . import training_text
+        training_editor = self._button(tr('Training annotation editor…'), self.open_training_editor)
+        settings_layout.addWidget(attach_help(training_editor, 'training_annotations'))
         self.segmentation_review = SegmentationReview()
         saved_split = self.preferences.value('workspaces/segmentation/comparison')
         if isinstance(saved_split, QtCore.QByteArray):
@@ -1277,6 +1323,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.segmentation_review.batch_edit_requested.connect(
             lambda *args: self.correct_segmented_objects(*args, keep_separate=True))
         self.segmentation_review.delete_requested.connect(self.delete_segmented_objects)
+        self.segmentation_review.add_requested.connect(self.add_segmented_object)
         self.segmentation_review.undo_requested.connect(self.undo_segment_merge)
         self.segmentation_review.labeling_requested.connect(lambda:self.sidebar.setCurrentRow(4))
         measurement = QtWidgets.QGroupBox(tr("2. Object selection and measurement"))
@@ -1314,6 +1361,18 @@ class MainWindow(QtWidgets.QMainWindow):
         workspace.finish_layout()
         layout.addWidget(workspace, 1)
         return page
+
+    def open_training_editor(self):
+        if self.process is not None:
+            return
+        from .training_editor import TrainingEditor
+        dialog = TrainingEditor(self.project, self.selected_dataset(), self.segmentation_review.record, self)
+        accepted = dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted
+        request = dialog.request
+        dialog.deleteLater()
+        if accepted and request:
+            action, options = request
+            self.start_job(action, **options)
 
     def open_pixel_segmentation(self):
         if self.process is not None:
@@ -1355,6 +1414,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.open_object_tile_button.setProperty('helpKey', 'result_tile')
         self.open_object_tile_button.setEnabled(False)
         preview_layout.addWidget(self.open_object_tile_button)
+        self.edit_object_mask_button = self._button(tr('Edit object mask…'), self.edit_result_mask)
+        self.edit_object_mask_button.setObjectName('editObjectMask')
+        attach_help(self.edit_object_mask_button, 'edit_object_mask')
+        self.edit_object_mask_button.setEnabled(False)
+        preview_layout.addWidget(self.edit_object_mask_button)
         preview_layout.addWidget(self.object_view, 1)
         self.classifier = ObjectClassifier()
         # Its dock already names the task; keep narrow panels focused on the
@@ -1364,6 +1428,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.classifier.navigate.connect(self.navigate_objects)
         self.classifier.export_requested.connect(self.export_training_results)
         self.classifier.snapshot_export_requested.connect(self.export_manual_label_snapshot)
+        self.classifier.review_selection_changed.connect(self.save_mask_for_review)
         object_panel = QtWidgets.QWidget()
         object_panel.setMinimumWidth(305)
         object_layout = QtWidgets.QVBoxLayout(object_panel)
@@ -1410,7 +1475,10 @@ class MainWindow(QtWidgets.QMainWindow):
             if row == 6:
                 self.analytics.ensure_plot()
             if row == 2:
-                QtCore.QTimer.singleShot(0,self._check_black_tiles_automatically)
+                if self._dataset_error:
+                    self._dataset_changed()
+                else:
+                    QtCore.QTimer.singleShot(0, self._check_black_tiles_automatically)
 
     def _apply_theme(self):
         if self._dark:
@@ -1465,6 +1533,7 @@ class MainWindow(QtWidgets.QMainWindow):
             QScrollArea {{ border: none; }}
             QToolTip {{ color: {text}; background: {surface}; border: 1px solid {border}; }}
         """
+        stylesheet += table_stylesheet(self._dark)
         self.setStyleSheet(re.sub(r'(\d+)px', lambda match: f'{round(int(match[1]) * self._ui_scale)}px', stylesheet))
         self.sidebar.setMinimumWidth(round(155 * self._ui_scale))
         self.sidebar.setMaximumWidth(round(190 * self._ui_scale))
@@ -1525,10 +1594,13 @@ class MainWindow(QtWidgets.QMainWindow):
             return None
         return self.project.get_dataset(dataset_id)
 
-    def _require_dataset(self):
+    def _require_dataset(self, *, allow_unavailable=False):
         dataset = self.selected_dataset()
         if dataset is None:
             self._error(tr("Сначала подготовьте TIFF или подключите готовую нарезку."))
+        elif self._dataset_error and not allow_unavailable:
+            self._error(self._dataset_error)
+            return None
         return dataset
 
     def refresh_project(self):
@@ -1662,6 +1734,47 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception as exc:
             self._error(exc)
 
+    def _run_archive_operation(self, title, operation):
+        dialog = ArchiveProgress(title, operation, self)
+        self._archiving = True
+        try:
+            result = dialog.run()
+            if result is None:
+                self._log(tr('Project archive operation cancelled.'))
+            return result
+        finally:
+            self._archiving = False
+            dialog.deleteLater()
+
+    def save_project_to_archive(self):
+        if self._busy or self._archiving:
+            return
+        root = Path(self.project.workspace)
+        suggested = version_file(root.parent, readable_name(root.name) + '_archive', '.zip')
+        title = tr('Save project to archive…')
+        filename, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, title, str(suggested), tr('SoLoData project archive (*.zip)'),
+            options=QtWidgets.QFileDialog.Option.DontConfirmOverwrite)
+        if not filename:
+            return
+        destination = Path(filename)
+        if destination.suffix.casefold() != '.zip':
+            destination = destination.with_name(destination.name + '.zip')
+        try:
+            # Save valid edits to the current settings before snapshotting the project.
+            if not self._persist_settings(skip_invalid=True):
+                self._persist_settings()
+            path = self.project.path
+            count = self._run_archive_operation(title, lambda **callbacks:
+                                                save_project_archive(path, destination, **callbacks))
+            if count is not None:
+                message = tr('Project archive verified and saved to {path}', path=destination)
+                self._log(message)
+                self.statusBar().showMessage(message, 15000)
+                QtWidgets.QMessageBox.information(self, title, message)
+        except Exception as exc:
+            self._error(exc)
+
     def open_project_database(self):
         """Inspect saved metadata while the project lock excludes other writers."""
         if self.process is not None or self._busy:
@@ -1694,10 +1807,31 @@ class MainWindow(QtWidgets.QMainWindow):
             self._error(exc)
 
     def open_project(self):
+        if self._busy or self._archiving:
+            return
         projects_directory = Path(__file__).resolve().parents[2] / 'data' / 'projects'
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, tr("Открыть проект"), str(projects_directory), tr("Проект SoLoData (*.json)"))
+        title = tr("Открыть проект")
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, title, str(projects_directory), tr('SoLoData projects and archives (*.json *.zip)'))
         if path:
             try:
+                if Path(path).suffix.casefold() == '.zip':
+                    archive = Path(path)
+                    parent = QtWidgets.QFileDialog.getExistingDirectory(
+                        self, tr('Choose where to unpack the project'), str(archive.parent))
+                    if not parent:
+                        return
+                    if Path(parent).resolve().is_relative_to(Path(self.project.workspace)):
+                        raise ValueError(tr('Unpack the archive outside the current project folder.'))
+                    name = readable_name(archive.stem)
+                    destination = Path(parent) / name
+                    if destination.exists():
+                        destination = version_path(parent, name)
+                    path = self._run_archive_operation(title, lambda **callbacks:
+                                                       restore_project_archive(archive, destination, **callbacks))
+                    if path is None:
+                        return
+                    self._log(tr('Project archive opened from {path}', path=path.parent))
                 self._switch_project(self.Project.load(path))
                 self._log(tr("Открыт проект ") + self.project.name)
             except Exception as exc:
@@ -1949,10 +2083,11 @@ class MainWindow(QtWidgets.QMainWindow):
         if path:
             self.start_job("connect", dataset_path=path)
 
-    def _dataset_changed(self, *_):
+    def _dataset_changed(self, selected_index=None):
         if self._refreshing:
             return
         dataset = self.selected_dataset()
+        previous_id = self.project.active_dataset_id
         self.project.active_dataset_id = dataset["id"] if dataset else None
         if dataset:
             state = status_name(dataset.get("status", ""), dataset.get("status", tr("Подключён")))
@@ -1962,22 +2097,29 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             self.dataset_status.setText(tr("Create a tile dataset on Preparation, or open a folder prepared earlier."))
             self.dataset_status.setToolTip("")
+        if selected_index is not None and previous_id != self.project.active_dataset_id:
+            try:
+                self.project.save()
+            except Exception as exc:
+                self._log(tr("Не удалось обновить набор: ") + str(exc))
         try:
-            self.project.save()
             self.refresh_tiles()
             self.check_labels(quiet=True)
             self.refresh_results(quiet=True)
-            if self.sidebar.currentRow() == 2:
+            if self.sidebar.currentRow() == 2 and not self._dataset_error:
                 QtCore.QTimer.singleShot(0,self._check_black_tiles_automatically)
         except Exception as exc:
             self._log(tr("Не удалось обновить набор: ") + str(exc))
 
     def refresh_tiles(self):
         dataset = self.selected_dataset()
+        previous_error, self._dataset_error = self._dataset_error, None
         self._manifest = None
         self._tile_records = []
         self._selected_tile = None
         self.edit_selected_tile_button.setEnabled(False)
+        self.tile_actions.setEnabled(True)
+        self.tile_details.setText(tr("На карте выбор определяется точной маской принадлежности пикселей."))
         for viewer in (self.overview_view, self.model_view, self.native_view,
                        self.ownership_view, self.polygon_view, self.labels_view):
             viewer.clear()
@@ -1989,6 +2131,18 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             self._manifest = self.service.dataset_manifest(dataset)
             self._tile_records = self.service.tile_records(dataset)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            self._manifest = None
+            self._black_scan_attempts.discard(dataset['id'])
+            self._dataset_error = tr("Набор недоступен или незавершён: ") + str(exc)
+            self.tile_list.clear()
+            self.tile_actions.setEnabled(False)
+            self.tile_summary.setText(self._dataset_error)
+            self.dataset_status.setText(self._dataset_error)
+            if self._dataset_error != previous_error:
+                self._log(self._dataset_error)
+            return
+        try:
             excluded = sum(bool(record.get("excluded")) for record in self._tile_records)
             bright = sum(bool(record.get("quality", {}).get("review_bright_region")) for record in self._tile_records)
             self.tile_summary.setText(tr('Тайлов: {v0} · Активных: {v1} · Исключённых: {v2} · Ярких областей: {v3}', v0=len(self._tile_records), v1=len(self._tile_records) - excluded, v2=excluded, v3=bright))
@@ -2094,10 +2248,18 @@ class MainWindow(QtWidgets.QMainWindow):
         self.native_view.set_image(native, tr("Native · исходный пространственный масштаб"), tile_editor=native_editor,
                                    ruler_scale=tile_ruler_scale(dataset, record, native_space), preserve_view=preserve_view)
         if mask and mask.is_file():
-            caption = tr('Exact ownership · white pixels belong to the selected tile')
+            caption = tr('White: belongs to this tile. Black: outside its active area.')
             shape = transform.get('native_crop_shape')
-            if shape and record.get('valid_pixels') == math.prod(shape[:2]):
-                caption += ' · ' + tr('This tile owns its entire native crop.')
+            if not shape:
+                shape = [record['y2'] - record['y1'], record['x2'] - record['x1']]
+            total, valid = math.prod(shape[:2]), record.get('valid_pixels')
+            if total > 0 and isinstance(valid, int):
+                locale = self.locale()
+                caption += '\n' + tr('Owned pixels: {valid} of {total} ({percent}%)',
+                                     valid=locale.toString(valid), total=locale.toString(total),
+                                     percent=locale.toString(100 * valid / total, 'f', 2))
+                if valid == total:
+                    caption += ' · ' + tr('This tile owns its entire native crop.')
             self.ownership_view.set_image(mask, caption, ruler_scale=tile_ruler_scale(dataset, record, native_space),
                                           preserve_view=preserve_view)
         else:
@@ -2249,8 +2411,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _check_black_tiles_automatically(self):
         dataset = self.selected_dataset()
-        if (not self.isVisible() or self.process is not None or self.sidebar.currentRow() != 2 or not dataset
-                or dataset['id'] in self._black_scan_attempts):
+        if (not self.isVisible() or self.process is not None or self._archiving or self.sidebar.currentRow() != 2 or not dataset
+                or self._dataset_error or dataset['id'] in self._black_scan_attempts):
             return
         base = Path(dataset.get('path','')).resolve()
         if Path(self.project.workspace).resolve() not in base.parents:
@@ -2299,6 +2461,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self.labels_report.setPlainText(tr("Подготовьте или подключите набор."))
             return
         self.labels_path.setText(dataset.get("labels_dir") or tr("Разметка ещё не импортирована"))
+        if self._dataset_error:
+            self.labels_report.setPlainText(self._dataset_error)
+            return
         try:
             report = self.service.inspect_labels(self.project, dataset["id"])
             names = {"active_tiles": tr("Активных тайлов"), "tiles": tr("Активных тайлов"), "total": tr("Всего"), "annotated": tr("С разметкой"),
@@ -2333,10 +2498,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.labels_mode.setCurrentIndex(self.labels_mode.findData("auto"))
         self.extract_features()
 
-    def refresh_results(self, checked=False, quiet=False, *, preferred_tile=None):
+    def refresh_results(self, checked=False, quiet=False, *, preferred_tile=None, select_first=True):
         """Expose measurements and manual labels only while their inputs still match."""
         self._close_result_tile_window()
         self.open_object_tile_button.setEnabled(False)
+        self.edit_object_mask_button.setEnabled(False)
         dataset = self.selected_dataset()
         self.classifier.set_object(None)
         self.classifier.set_progress(0, 0)
@@ -2344,6 +2510,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self._manual_report = {}
         self.object_gallery.set_rows([], None)
         self.object_view.clear(tr("Выберите объект в таблице для проверки маски"))
+        self.results_summary.setToolTip("")
+        if self._dataset_error:
+            self.results_table.clear()
+            self.results_summary.setText(self._dataset_error)
+            self._sync_segmentation_and_analysis(preferred_tile)
+            return
         csv_path = dataset.get("last_csv") if dataset else None
         if not csv_path or not Path(csv_path).is_file():
             self.results_table.clear()
@@ -2362,7 +2534,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.results_table.load_csv(csv_path)
             self.object_gallery.set_rows(self.results_table.rows, dataset)
             self.refresh_manual_labels(current=True)
-            if self.object_gallery.visible_rows:
+            if select_first and self.object_gallery.visible_rows:
                 first = self.object_gallery.visible_rows[0]
                 self.object_gallery.select_object(first['Tile_Name'], first['Object_ID'])
             self.results_summary.setText(tr('{v0} объектов · {v1}', v0=len(self.results_table.rows), v1=Path(csv_path).name))
@@ -2404,6 +2576,12 @@ class MainWindow(QtWidgets.QMainWindow):
                            object_ids=identifiers,expected_signature=signature,operations=operations,
                            keep_separate=keep_separate)
 
+    def add_segmented_object(self, tile_name, signature, points, operations):
+        dataset = self._require_dataset()
+        if dataset:
+            self.start_job('add_object',dataset_id=dataset['id'],tile_name=tile_name,
+                           expected_signature=signature,points=points,operations=operations)
+
     def delete_segmented_objects(self, tile_name, identifiers, signature):
         dataset = self._require_dataset()
         if dataset:
@@ -2443,7 +2621,7 @@ class MainWindow(QtWidgets.QMainWindow):
             files = sorted(folder.glob(f"obj_{object_id:03d}_*.png"))
             if files:
                 scale = measurement_ruler_scale(dataset["results_dir"], row.get('Measurement_Space'))
-                self.object_view.set_image(files[0], tr('Объект {v0} · {v1} · {v2}', v0=object_id, v1=tr(row.get('Class_Name', 'Unknown')), v2=tr(row.get('Measurement_Space', 'source_pixels'))),
+                self.object_view.set_image(files[0], str(row.get('Tile_Name', '')) + ' · ' + tr('Объект {v0} · {v1} · {v2}', v0=object_id, v1=tr(row.get('Class_Name', 'Unknown')), v2=tr(row.get('Measurement_Space', 'source_pixels'))),
                                            ruler_scale=scale)
             else:
                 self.object_view.clear(tr("Сохранённая маска объекта отсутствует"))
@@ -2455,6 +2633,52 @@ class MainWindow(QtWidgets.QMainWindow):
         if button is not None:
             button.setEnabled(not self._busy and self.process is None and bool(self.selected_dataset())
                               and self.results_table.selected_row() is not None)
+            current = self._manual_report.get('current', False)
+            self.edit_object_mask_button.setEnabled(button.isEnabled() and current)
+            dialog = self._result_tile_dialog
+            if dialog is not None and hasattr(dialog, 'edit_object_mask_button'):
+                dialog.edit_object_mask_button.setEnabled(not self._busy and self.process is None and current)
+
+    def edit_result_mask(self, checked=False, *, dataset_id=None, tile_name=None, object_id=None,
+                         expected_signature=None):
+        """Correct the selected binary object while preserving native intensities and other labels."""
+        if self.process is not None or self._busy:
+            return
+        dataset, row = self.selected_dataset(), self.results_table.selected_row()
+        if dataset is None or (dataset_id is not None and dataset['id'] != dataset_id):
+            return
+        if tile_name is None or object_id is None:
+            if row is None:
+                return
+            tile_name, object_id = row['Tile_Name'], int(row['Object_ID'])
+        dialog = None
+        try:
+            if not self.service.results_are_current(dataset):
+                raise ValueError(tr('Recalculate measurements before editing object masks.'))
+            if expected_signature is not None and dataset.get('measurement_signature') != expected_signature:
+                raise ValueError(tr('The measurement changed. Reopen the object before editing its mask.'))
+            review = dict(dataset_id=dataset['id'], tile_name=tile_name, object_id=int(object_id),
+                          gallery=self.object_gallery.capture_review_state(),
+                          table=dict(search=self.results_table.search.text(),
+                                     class_filter=self.results_table.class_filter.currentData()),
+                          review_tab=self.review_tabs.currentIndex())
+            from .mask_correction_dialog import MaskCorrectionDialog
+            dialog = MaskCorrectionDialog(dataset, tile_name, [int(object_id)], self.results_table.rows, self,
+                                          keep_separate=True, defaults=self._editor_profile['mask'])
+            dialog.setWindowTitle(tr('Edit object mask…'))
+            if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted or not dialog.operations:
+                return
+            self._mask_label_return = review
+            if not self.start_job('correct_objects', dataset_id=dataset['id'], tile_name=tile_name,
+                                  object_ids=dialog.identifiers, expected_signature=dialog.signature,
+                                  operations=dialog.operations, keep_separate=True):
+                self._mask_label_return = None
+        except Exception as exc:
+            self._mask_label_return = None
+            self._error(exc)
+        finally:
+            if dialog is not None:
+                dialog.deleteLater()
 
     def _close_result_tile_window(self):
         dialog, self._result_tile_dialog = getattr(self, '_result_tile_dialog', None), None
@@ -2480,18 +2704,29 @@ class MainWindow(QtWidgets.QMainWindow):
             self._close_result_tile_window()
             dialog = ImageViewer.open_image_window(filename, parent=self, language=self.language,
                                                   caption=caption, original=True,
-                                                  tile_editor=self._tile_edit_context(dataset, record, space),
                                                   ruler_scale=tile_ruler_scale(dataset, record, space))
             self._result_tile_dialog = dialog
             if dialog is not None:
                 if hasattr(dialog, 'viewer'):
+                    # Object review edits segmentation, not the TIFF-derived
+                    # image. Pixel editing belongs to the Tiles page, where it
+                    # explicitly invalidates measurements of those inputs.
+                    target = dict(dataset_id=dataset.get('id'), tile_name=row['Tile_Name'],
+                                  object_id=int(row['Object_ID']),
+                                  expected_signature=dataset.get('measurement_signature'))
+                    dialog.edit_object_mask_button = QtWidgets.QPushButton(tr('Edit object mask…'), dialog)
+                    dialog.edit_object_mask_button.setObjectName('editObjectMask')
+                    dialog.edit_object_mask_button.setIcon(tool_icon(dialog.edit_object_mask_button, 'edit'))
+                    attach_help(dialog.edit_object_mask_button, 'edit_object_mask')
+                    dialog.edit_object_mask_button.setEnabled(self._manual_report.get('current', False))
+                    dialog.edit_object_mask_button.clicked.connect(
+                        lambda _checked=False, item=target: self.edit_result_mask(**item))
+                    dialog.layout().addWidget(dialog.edit_object_mask_button)
                     task = ObjectHighlightTask(dict(dataset), dict(row), dict(record), space)
                     dialog._object_highlight_task = task
                     dialog._object_highlight_label = str(row.get('Object_ID', ''))
                     task.signals.ready.connect(lambda result, current=dialog: self._show_result_highlight(current, caption, result))
                     QtCore.QThreadPool.globalInstance().start(task)
-                if record.get('valid_mask'):
-                    dialog.viewer.tile_saved.connect(self._tile_edit_saved)
                 dialog.finished.connect(lambda _result, current=dialog: self._result_tile_closed(current))
             return dialog
         except Exception as exc:
@@ -2574,9 +2809,33 @@ class MainWindow(QtWidgets.QMainWindow):
             self.classifier.set_progress(report.get("assigned", 0), report.get("total", 0))
             self.classifier.set_enabled_current(report.get("current", True) and self.process is None)
             self.classifier.set_object(self.results_table.selected_row())
+            self.refresh_review_selection()
         except Exception as exc:
             self.classifier.set_enabled_current(False)
             self._log(tr("Ошибка: ") + tr(str(exc)))
+
+    def refresh_review_selection(self):
+        from .object_review_selection import load_review_selection
+        dataset = self.selected_dataset()
+        try:
+            keys = load_review_selection(dataset)['object_keys'] if dataset else []
+            self.classifier.set_review_selection(keys)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            self.classifier.set_review_selection([], available=False)
+            self._log(tr(str(error)))
+
+    def save_mask_for_review(self, selected):
+        from .object_review_selection import save_review_selection
+        dataset, row = self.selected_dataset(), self.classifier._row
+        if dataset is None or row is None or self.process is not None:
+            self.refresh_review_selection()
+            return
+        try:
+            document = save_review_selection(self.project, dataset['id'], row['Tile_Name'], row['Object_ID'], selected)
+            self.classifier.set_review_selection(document['object_keys'])
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            self.refresh_review_selection()
+            self._error(error)
 
     def assign_manual_class(self, class_key, save_and_next=False):
         dataset, row = self.selected_dataset(), self.results_table.selected_row()
@@ -2700,12 +2959,20 @@ class MainWindow(QtWidgets.QMainWindow):
         dataset = self._require_dataset()
         if dataset is None:
             return
-        path, _ = QtWidgets.QFileDialog.getSaveFileName(self, tr("Export training data"),
-            f"{dataset.get('name', 'fibers')}_training.csv", "CSV (*.csv)")
+        path, selected_filter = QtWidgets.QFileDialog.getSaveFileName(self, tr("Export training data"),
+            f"{dataset.get('name', 'fibers')}_training", "Excel (*.xlsx);;CSV (*.csv)")
         if not path:
             return
         try:
-            result = self.service.export_training_csv(dataset, path, only_labeled=True)
+            if not Path(path).suffix:
+                path += ".xlsx" if "xlsx" in selected_filter else ".csv"
+            if Path(path).suffix.lower() == ".xlsx":
+                from .result_exports import export_training_workbook
+                result = export_training_workbook(dataset, path)
+            elif Path(path).suffix.lower() == ".csv":
+                result = self.service.export_training_csv(dataset, path, only_labeled=True)
+            else:
+                raise ValueError(tr("Choose a .xlsx or .csv training table."))
             self._log(tr("Exported {rows} objects to {path}", rows=result["rows"], path=result["path"]))
         except Exception as exc:
             self._error(exc)
@@ -2717,12 +2984,12 @@ class MainWindow(QtWidgets.QMainWindow):
             self._error(tr("Папка ещё не создана."))
 
     def open_labels_folder(self):
-        dataset = self._require_dataset()
+        dataset = self._require_dataset(allow_unavailable=True)
         if dataset:
             self._open_folder(dataset.get("labels_dir"))
 
     def open_results_folder(self):
-        dataset = self._require_dataset()
+        dataset = self._require_dataset(allow_unavailable=True)
         if dataset:
             self._open_folder(dataset.get("results_dir"))
 
@@ -2786,13 +3053,15 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def start_job(self, action, **kwargs):
         """Save a worker request and suspend conflicting edits while it runs."""
+        if self._archiving:
+            return False
         if self.process is not None:
             self._error(tr("Дождитесь завершения текущей задачи или остановите её."))
             return False
         try:
             # Corrections use the saved measurement's settings, independently
             # of an unfinished draft for a future extraction.
-            independent = action in ('add_sources','merge_objects','undo_object_merge','correct_objects','delete_objects','exclude_black')
+            independent = action in ('add_sources','merge_objects','undo_object_merge','correct_objects','delete_objects','add_object','exclude_black','publish_training_annotations')
             self._job_settings_draft = self.collect_settings() if independent else None
             if action not in ('model_evaluation', 'object_prediction', 'train_pixel_segmentation', 'apply_pixel_segmentation'):
                 options = self.project.settings if independent else kwargs.get("settings", self.collect_settings())
@@ -2976,25 +3245,85 @@ class MainWindow(QtWidgets.QMainWindow):
         if reveal:
             self.sidebar.setCurrentRow(1)
 
+    def _restore_labeling_review(self, review):
+        """Restore the corrected stable ID and only relax filters that hide it."""
+        tile_name, object_id = review['tile_name'], review['object_id']
+        row = next((item for item in self.results_table.rows
+                    if item.get('Tile_Name') == tile_name and str(item.get('Object_ID')) == str(object_id)), None)
+        if row is None:
+            return
+        table = self.results_table
+        saved = review['table']
+        chosen, query = saved.get('class_filter'), saved.get('search', '')
+        if isinstance(chosen, (list, tuple)) and len(chosen) == 2 and chosen[0] == 'manual':
+            if (row.get('Manual_Class') or None) != chosen[1]:
+                chosen = None
+        elif chosen is not None and row.get('Class_Name') != chosen:
+            chosen = None
+        words = ' '.join(str(value) for value in row.values())
+        words += ' ' + table._manual_name(row.get('Manual_Class')) + ' ' + tr(str(row.get('Class_Name', '')))
+        if str(query).strip().casefold() not in words.casefold():
+            query = ''
+        relaxed = chosen != saved.get('class_filter') or query != saved.get('search', '')
+        previous_guard, self._syncing_object = self._syncing_object, True
+        try:
+            with QtCore.QSignalBlocker(table.search), QtCore.QSignalBlocker(table.class_filter):
+                table.search.setText(query)
+                table.class_filter.setCurrentIndex(max(0, table.class_filter.findData(chosen)))
+            table.apply_filter()
+            table.select_object(tile_name, object_id)
+            _found, gallery_relaxed = self.object_gallery.restore_review_state(review['gallery'], tile_name, object_id)
+            relaxed = relaxed or gallery_relaxed
+            self.review_tabs.setCurrentIndex(review.get('review_tab', 0))
+        finally:
+            self._syncing_object = previous_guard
+        self._result_selected(row)
+        if relaxed:
+            self.statusBar().showMessage(tr('Adjusted filters to show the edited object for class review.'), 10000)
+
     def _refresh_mask_job(self, previous_dataset, summary, succeeded):
         """Apply a published measurement without reloading the unchanged tile views."""
+        labeling_target, self._mask_label_return = self._mask_label_return, None
         dataset = self.selected_dataset()
         self._job_settings_draft = None
         if not succeeded and previous_dataset == dataset:
             return
-        self.refresh_results(quiet=True, preferred_tile=summary.get('tile_name'))
+        return_to_labeling = bool(succeeded and labeling_target and dataset
+                                 and labeling_target['dataset_id'] == dataset['id']
+                                 and self._job_action == 'correct_objects')
+        previous_guard, self._syncing_object = self._syncing_object, bool(return_to_labeling or self._syncing_object)
+        try:
+            self.refresh_results(quiet=True, preferred_tile=summary.get('tile_name'), select_first=not return_to_labeling)
+        finally:
+            self._syncing_object = previous_guard
         self.model_evaluation.refresh(self.project)
         if succeeded:
             selected = summary.get('changed_object_ids', [])
             if 'object_id' in summary:
                 selected = [summary['object_id']]
-                self._log(tr('Merged object #{id}. Review its type on Object labeling.', id=selected[0]))
+                self._log(tr('Created object #{id}. Review its type on Object labeling.' if self._job_action == 'add_object' else 'Merged object #{id}. Review its type on Object labeling.', id=selected[0]))
+                if self._job_action == 'add_object':
+                    self.segmentation_review.objects_view.polygon.clear()
             elif self._job_action == 'delete_objects':
                 self._log(tr('Deleted masks: {count}. Undo restores the previous version.', count=summary.get('deleted_count', 0)))
             elif selected:
                 self._log(tr('Edited masks: {count}. Review the updated types on Object labeling.', count=len(selected)))
             self.segmentation_review.select_ids(selected)
-            self.sidebar.setCurrentRow(3)
+            if return_to_labeling:
+                self.sidebar.setCurrentRow(4)
+                self._restore_labeling_review(labeling_target)
+            else:
+                self.sidebar.setCurrentRow(3)
+            if self._job_action == 'add_object' and selected:
+                tile_name, object_id = summary['tile_name'], selected[0]
+                self.object_gallery.search.clear()
+                self.object_gallery.tile_filter.setCurrentIndex(0)
+                self.results_table.search.clear()
+                self.results_table.class_filter.setCurrentIndex(0)
+                self.review_tabs.setCurrentIndex(0)
+                self.object_gallery.select_object(tile_name,object_id)
+                self.results_table.select_object(tile_name,object_id)
+                self.sidebar.setCurrentRow(4)
 
     def _process_finished(self, exit_code, exit_status):
         """Drain late events and load the worker's persisted project state."""
@@ -3065,7 +3394,7 @@ class MainWindow(QtWidgets.QMainWindow):
             previous_dataset = self.selected_dataset()
             self.project = self.Project.load(self.project.path)
             summary = (result or {}).get('summary', {})
-            mask_change = self._job_action in ('merge_objects', 'undo_object_merge', 'correct_objects', 'delete_objects')
+            mask_change = self._job_action in ('merge_objects', 'undo_object_merge', 'correct_objects', 'delete_objects', 'add_object', 'publish_training_annotations')
             edited_tile = succeeded and self._job_action == 'tile_edit' and self._manifest is not None
             scanned_unchanged = (succeeded and self._job_action == 'exclude_black'
                                  and summary.get('count') == 0 and self._manifest is not None)
@@ -3128,6 +3457,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self._error(exc)
 
     def closeEvent(self, event):
+        if self._archiving:
+            event.ignore()
+            return
         if self.process is not None:
             question = QtWidgets.QMessageBox(self)
             question.setWindowTitle(tr("Задача выполняется"))

@@ -17,6 +17,7 @@ from .model_evaluation import CLASS_IDS, FOREST_TREE_COUNT_RANGE
 from .model_names import model_alias, model_display_name, save_model_name
 from .model_split_gallery import ModelSplitGallery
 from .qt import QtCore, QtGui, QtWidgets, show_centered_window
+from .table_style import configure_table
 from .storage_names import readable_name
 from .widgets import ImageViewer
 
@@ -35,8 +36,8 @@ def _class_name(label):
 
 def _table():
     table = QtWidgets.QTableWidget()
+    configure_table(table)
     table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
-    table.setAlternatingRowColors(True)
     table.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
     table.verticalHeader().hide()
     table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
@@ -166,6 +167,14 @@ class ModelEvaluationPage(QtWidgets.QWidget):
         self.plan_page = QtWidgets.QWidget()
         self.tabs.addTab(self.plan_page, tr('Split plan'))
         plan_layout = QtWidgets.QVBoxLayout(self.plan_page)
+        self.split_warning = QtWidgets.QLabel()
+        self.split_warning.setObjectName('splitWarning')
+        self.split_warning.setWordWrap(True)
+        self.split_warning.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self.split_warning.setStyleSheet(model_chart_text.SPLIT_WARNING_STYLE)
+        self.split_warning.setAccessibleName(tr('Split unavailable'))
+        self.split_warning.hide()
+        plan_layout.addWidget(self.split_warning)
         self.plan_text = QtWidgets.QPlainTextEdit()
         self.plan_text.setReadOnly(True)
         plan_layout.addWidget(self.plan_text, 1)
@@ -399,6 +408,9 @@ class ModelEvaluationPage(QtWidgets.QWidget):
         self.signature = None
         self.plot_button.setEnabled(False)
         self.plan_gallery.setEnabled(False)
+        self.split_warning.clear()
+        self.split_warning.hide()
+        self.train.setText(tr('Train and evaluate'))
         self.status.setText(tr('Preview the plan before training.'))
         self.set_busy(self._busy)
 
@@ -443,7 +455,7 @@ class ModelEvaluationPage(QtWidgets.QWidget):
             if summary['preview']:
                 self.signature = data['signature'] if data['plan'] else None
                 self.tabs.setCurrentIndex(1)
-                self.status.setText(data['plan_error'] or tr('Plan ready.'))
+                self.status.setText(self.split_warning.text() or tr('Plan ready.'))
             else:
                 self.current_result = data
                 self.current_result_path = Path(summary['path'])
@@ -459,6 +471,11 @@ class ModelEvaluationPage(QtWidgets.QWidget):
     def show_plan(self, payload):
         snapshot = payload['snapshot']
         plan = payload['plan']
+        warning = model_chart_text.split_warning(payload)
+        self.split_warning.setText('\n'.join(warning))
+        self.split_warning.setVisible(bool(warning))
+        self.train.setText(tr('Train demonstration (no test)') if plan and plan.get('demo')
+                           else tr('Train and evaluate'))
         classes = payload.get('training_options', {}).get('class_ids') or CLASS_IDS
         by_object = bool(plan and plan.get('split_mode') == 'object')
         self.plot_button.setEnabled(bool(snapshot['rows']))
@@ -635,9 +652,9 @@ class ModelEvaluationPage(QtWidgets.QWidget):
         # Share the item model but give the window its own selection, scroll
         # position and column widths. Report and model changes update both views.
         dialog.table = QtWidgets.QTableView()
+        configure_table(dialog.table)
         dialog.table.setModel(source.model())
         dialog.table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
-        dialog.table.setAlternatingRowColors(True)
         dialog.table.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
         dialog.table.verticalHeader().hide()
         _configure_comparison_view(dialog.table)

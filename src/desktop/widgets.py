@@ -6,10 +6,11 @@ from pathlib import Path
 import tempfile
 
 from .qt import QtCore, QtGui, QtWidgets, Signal, show_centered_window
+from .table_style import configure_table
 from .i18n import tr, get_language, register_translations
 from .help import attach_help, help_label, image_help_button, install_image_help
 from .image_comparison import compare_with_file
-from .image_controls import ImageActionStrip, describe, tool_icon
+from .image_controls import DrawingCursor, ImageActionStrip, describe, tool_icon
 from .image_export import export_from_viewer
 from .image_levels import ImageLevelsDialog, display_image, grayscale_image
 from .image_polygon import ImagePolygon
@@ -220,6 +221,9 @@ class ImageViewer(QtWidgets.QWidget):
         self.polygon = ImagePolygon(self)
         self.view = QtWidgets.QGraphicsView(self.scene, self)
         self._configure_view(self.view)
+        self._measurement_cursors = {}
+        self.ruler.changed.connect(self._sync_measurement_cursor)
+        self.polygon.changed.connect(self._sync_measurement_cursor)
         self.view.setMinimumSize(230, 160)
         self.caption = QtWidgets.QLabel(self._text(empty_text))
         self.caption.setWordWrap(True)
@@ -566,6 +570,7 @@ class ImageViewer(QtWidgets.QWidget):
             return self._fullscreen_dialog
         dialog = _ExpandedImageDialog(self, fullscreen)
         self._fullscreen_dialog = dialog
+        self._sync_measurement_cursor()
         dialog.view.viewport().installEventFilter(self)
         dialog.view.installEventFilter(self)
         dialog.finished.connect(lambda _result, current=dialog: self._fullscreen_finished(current))
@@ -590,6 +595,7 @@ class ImageViewer(QtWidgets.QWidget):
         if self._middle_pan is not None and self._middle_pan[0] is dialog.view:
             self._stop_middle_pan()
         try:
+            self._measurement_cursors.pop(dialog.view.viewport(), None)
             dialog.view.viewport().removeEventFilter(self)
             dialog.view.removeEventFilter(self)
         except RuntimeError:
@@ -651,6 +657,20 @@ class ImageViewer(QtWidgets.QWidget):
     @property
     def measurement_active(self):
         return self.ruler.active or self.polygon.active
+
+    def _sync_measurement_cursor(self):
+        tool = self.polygon if self.polygon.active else self.ruler if self.ruler.active else None
+        dialog = self._fullscreen_dialog
+        views = [self.view] + ([dialog.view] if dialog is not None else [])
+        for view in views:
+            viewport = view.viewport()
+            if tool is not None:
+                if viewport not in self._measurement_cursors:
+                    self._measurement_cursors[viewport] = viewport.cursor()
+                if self._middle_pan is None:
+                    viewport.setCursor(DrawingCursor.cursor_for_shape(tool.cursor_shape))
+            elif viewport in self._measurement_cursors:
+                viewport.setCursor(self._measurement_cursors.pop(viewport))
 
     def set_ruler_scale(self, source_per_x, source_per_y=None, pixel_um=None):
         """Set source pixels per saved-file pixel on each axis and optional µm/source px."""
@@ -1113,10 +1133,10 @@ class CsvTable(QtWidgets.QWidget):
         attach_help(self.class_filter, 'result_class_filter')
         attach_help(self.search, 'result_search')
         self.table = QtWidgets.QTableWidget()
+        configure_table(self.table)
         self.table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
-        self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
         self.table.itemSelectionChanged.connect(self._selection_changed)
         self.class_filter.currentIndexChanged.connect(self.apply_filter)

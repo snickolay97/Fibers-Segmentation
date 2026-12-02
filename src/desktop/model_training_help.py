@@ -255,6 +255,30 @@ _TOPICS = {
                 ),
             ),
             (
+                ('Choose individual masks or inspect tiles', 'Как отобрать отдельные маски и посмотреть тайлы', 'בחירת מסכות בודדות ותצוגת אריחים'),
+                (
+                    'In Object labeling, select an object without a manual class and check Save mask for model review below Unclassified. Each check saves immediately; uncheck to remove it. In Review new objects, choose Saved masks for model review and check the masks to predict. The tile, exact binary mask and saved intensity crop have separate preview tabs. The tile mode still predicts all unclassified objects on checked tiles. Resize or maximize the window and drag the divider to enlarge the list or preview. Highlighting a row previews it; only checkboxes choose the prediction set.',
+                    'В «Разметке объектов» выберите объект без ручного класса и включите «Сохранить маску на проверку модели» под кнопкой «Без класса». Выбор сохраняется сразу; снимите флажок для удаления из подборки. В «Проверке новых объектов» выберите «Сохранённые маски на проверку модели» и отметьте нужные маски. Тайл, точная бинарная маска и фрагмент яркости открываются на отдельных вкладках просмотра. Режим тайлов по-прежнему включает все объекты без класса на отмеченных тайлах. Измените размер или разверните окно, перетаскивайте разделитель списка и изображения. Выделение строки показывает изображение; состав прогноза задают только флажки.',
+                    'בסיווג עצמים בחרו עצם ללא מחלקה ידנית וסמנו שמירת מסכה לבדיקת המודל מתחת לללא סיווג. כל סימון נשמר מיד; בטלו אותו להסרה. בבדיקת עצמים חדשים בחרו מסכות שנשמרו לבדיקת המודל וסמנו את המסכות לחיזוי. האריח, המסכה הבינארית המדויקת וחיתוך העוצמה מוצגים בלשוניות נפרדות. מצב האריחים עדיין כולל את כל העצמים ללא מחלקה באריחים המסומנים. שנו את גודל החלון או הגדילו אותו וגררו את המחיצה. בחירת שורה מציגה תמונה; רק תיבות הסימון קובעות את קבוצת החיזוי.',
+                ),
+            ),
+            (
+                ('Display and recovery', 'Экран и восстановление', 'תצוגה ושחזור'),
+                (
+                    'On a small display or at a large interface scale, scroll the selection content to reach its controls; Close stays in the footer. A failed selection save preserves the previous pool. Resolve a disk error and retry. If another window is saving, wait for it to finish and retry. A damaged selection or a selection from different measurement bytes is refused: restore the matching measurement folder from a full project backup, or recalculate to start a new measurement and pool.',
+                    'На небольшом экране или при крупном масштабе интерфейса прокрутите содержимое окна выбора до нужных элементов; «Закрыть» остаётся внизу окна. Ошибка сохранения оставляет прежнюю подборку. Устраните ошибку диска и повторите попытку. Если сохраняет другое окно, дождитесь завершения. Повреждённая подборка или подборка от других байтов измерения отклоняется: восстановите соответствующую папку измерений из полной резервной копии проекта либо пересчитайте данные для новой версии и подборки.',
+                    'במסך קטן או בממשק מוגדל גללו את תוכן חלון הבחירה כדי להגיע לפקדים; סגירה נשארת בתחתית. שמירה שנכשלה משמרת את הקבוצה הקודמת. פתרו שגיאת דיסק ונסו שוב. אם חלון אחר שומר, המתינו לסיום ונסו שוב. בחירה פגומה או כזו ששייכת לבתים אחרים של המדידה נדחית: שחזרו את תיקיית המדידה התואמת מגיבוי מלא של הפרויקט או חשבו מחדש ליצירת גרסה וקבוצה חדשות.',
+                ),
+            ),
+            (
+                ('Keep the review pool separate', 'Как хранится подборка', 'שמירת קבוצת הבדיקה בנפרד'),
+                (
+                    'The saved pool refers to objects in this dataset and measurement version and survives reopening the project. It stores no training target and copies no image pixels. Objects that receive a manual class or belong to excluded tiles are skipped. Clearing that class makes a saved object eligible again. New extraction or mask corrections create another measurement version with a new pool; the old selection stays with its original measurement. Stale measurements require recalculation. A saved selection does not establish independence from training sources; read the source-overlap warning in the prediction review.',
+                    'Подборка ссылается на объекты данного набора и версии измерений и сохраняется после открытия проекта заново. Она не назначает обучающий класс и не копирует пиксели. Объекты с назначенным ручным классом и объекты исключённых тайлов пропускаются. Если убрать класс, сохранённый объект снова доступен. Новый расчёт или правка масок создают другую версию измерений с новой подборкой; прежняя остаётся при исходной версии. Для неактуальных измерений нужен пересчёт. Сам отбор не подтверждает независимость от обучающих исходников: прочитайте предупреждение о совпадении источников в проверке прогнозов.',
+                    'הקבוצה מפנה לעצמים במערך ובגרסת המדידות הנוכחיים ונשמרת בפתיחה מחדש. היא אינה מקצה יעד אימון ואינה מעתיקה פיקסלים. עצמים שקיבלו מחלקה ידנית או שייכים לאריחים מוחרגים מדולגים. ניקוי המחלקה מחזיר עצם שמור לזכאות. חישוב חדש או תיקון מסכות יוצרים גרסת מדידות אחרת וקבוצה חדשה; הבחירה הישנה נשארת עם המדידה המקורית. מדידות לא עדכניות דורשות חישוב מחדש. הבחירה אינה מוכיחה עצמאות ממקורות האימון; קראו את האזהרה על חפיפת המקורות בבדיקת התחזיות.',
+                ),
+            ),
+            (
                 ('Prepare and run the review set', 'Как создать проверочный набор', 'איך מכינים קבוצת בדיקה?'),
                 (
                     'Measure the masks on the chosen tiles and leave the manual classes empty. In Model training, open Review new objects. Pick a saved decision tree or random forest from this project, the measurement dataset and the tiles. Predict on checked tiles takes a snapshot of the measured objects without manual classes. The model can predict only the classes it learned. If a particle-and-fiber model sees a third type, review the forced prediction as an error.',

@@ -1,6 +1,32 @@
 ﻿param([string]$ProjectFile = '', [switch]$SmokeTest, [switch]$Shortcut)
 $ErrorActionPreference = 'Stop'
 $taskRoot = $PSScriptRoot
+$taskPreviousStatus = $env:SOLODATA_STARTUP_STATUS
+$taskStatusFile = $null
+
+function Write-StartupStatus([string]$Status) {
+    if ($taskStatusFile) {
+        try {
+            [System.IO.File]::WriteAllText($taskStatusFile, $Status, [System.Text.Encoding]::UTF8)
+        } catch {
+            # Progress reporting is optional. Keep startup and shutdown available.
+        }
+    }
+}
+
+if (-not $SmokeTest) {
+    try {
+        $taskStatusFile = Join-Path ([System.IO.Path]::GetTempPath()) ('SoLoData_startup_' + [Guid]::NewGuid().ToString('N') + '.json')
+        [System.IO.File]::WriteAllText($taskStatusFile, '{"percent":5,"message":"Starting SoLoData...","done":false}', [System.Text.Encoding]::UTF8)
+        $env:SOLODATA_STARTUP_STATUS = $taskStatusFile
+        $taskSplashArgs = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + (Join-Path $taskRoot 'tools\startup_splash.ps1') + '" -StatusFile "' + $taskStatusFile + '" -LauncherProcessId ' + $PID
+        Start-Process powershell.exe -WindowStyle Hidden -ArgumentList $taskSplashArgs | Out-Null
+    } catch {
+        Write-StartupStatus '{"percent":100,"message":"Finished","done":true}'
+        $env:SOLODATA_STARTUP_STATUS = $taskPreviousStatus
+        $taskStatusFile = $null
+    }
+}
 # Machine-specific interpreter paths belong to an ignored local configuration.
 # Probe imports because finding a Python executable alone does not verify native DLLs.
 $taskLocalPython = $null
@@ -25,6 +51,7 @@ foreach ($taskCandidate in $taskCandidates) {
     } catch { continue }
 }
 if (-not $taskPython) {
+    Write-StartupStatus '{"percent":5,"message":"Startup error","done":true}'
     $taskMessage = 'No Python environment with all dependencies was found. See README.md / README_RU.md.'
     if ($Shortcut) {
         $taskShell = New-Object -ComObject WScript.Shell
@@ -38,12 +65,15 @@ if (-not $taskPython) {
 # Keep startup paths predictable when launched by double-click or from another folder.
 Push-Location -LiteralPath $taskRoot
 try {
+    Write-StartupStatus '{"percent":35,"message":"Loading SoLoData...","done":false}'
     $taskArguments = @()
     if ($ProjectFile) { $taskArguments += @('--project', $ProjectFile) }
     if ($SmokeTest) { $taskArguments += '--smoke-test' }
     & $taskPython -B (Join-Path $taskRoot 'app.py') @taskArguments
     $taskExitCode = $LASTEXITCODE
 } finally {
+    Write-StartupStatus '{"percent":100,"message":"Finished","done":true}'
+    $env:SOLODATA_STARTUP_STATUS = $taskPreviousStatus
     Pop-Location
 }
 if ($taskExitCode -ne 0 -and -not $Shortcut) {

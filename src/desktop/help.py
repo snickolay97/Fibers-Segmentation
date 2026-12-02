@@ -4,6 +4,7 @@ from .i18n import get_language, tr
 from .hebrew import HELP_HEBREW
 from .qt import QtCore, QtGui, QtWidgets
 from .view_help_topics import TOPIC_TEXT
+from .training_help import TOPIC_TEXT as TRAINING_HELP_TEXT
 
 
 _HELP = {
@@ -98,8 +99,8 @@ _HELP = {
         "The active prepared tile dataset for review, annotations and measurements. Raw TIFFs appear on Sources, not here. Prepare TIFFs or open a previously prepared dataset folder. Different runs keep distinct identifiers.",
         "Активный подготовленный набор для проверки, разметки и измерений. Исходные TIFF находятся на странице «Исходники», а не здесь. Подготовьте TIFF или откройте папку ранее подготовленного набора. У запусков разные идентификаторы."),
     "open_tiles": (
-        "Open one dataset folder, for example FL01_G3_RGB_Red, containing model tile PNGs plus native/, valid_masks/ and overview/*.json. Do not choose the parent directory containing many datasets. Reuses saved tiles and skips filtering/slicing.",
-        "Откройте папку конкретного набора, например FL01_G3_RGB_Red, с модельными PNG и native/, valid_masks/, overview/*.json. Не выбирайте общую папку нескольких наборов. Использует сохранённые тайлы, минуя фильтрацию и нарезку."),
+        "Open one dataset folder, for example synthetic_sample, containing model tile PNGs plus native/, valid_masks/ and overview/*.json. Do not choose the parent directory containing many datasets. Reuses saved tiles and skips filtering/slicing.",
+        "Откройте папку конкретного набора, например synthetic_sample, с модельными PNG и native/, valid_masks/, overview/*.json. Не выбирайте общую папку нескольких наборов. Использует сохранённые тайлы, минуя фильтрацию и нарезку."),
     "source_selection": (
         "Checked TIFF rows form the processing batch. Selecting a row only chooses the preview image; it does not change the checkboxes. Multiple TIFFs must support the selected channel and plane.",
         "TIFF с галочками составляют пакет обработки. Выделение строки выбирает только изображение для предпросмотра и не меняет галочки. Выбранный канал и плоскость должны существовать во всех TIFF пакета."),
@@ -125,8 +126,8 @@ _HELP = {
                             "Фильтрует по исходному классу сегментации или отдельному ручному классу. «Без класса» означает отсутствие сохранённого ручного класса. Не меняет измерения."),
     "manual_class": ("Assign an object using the shared YOLO class IDs: 0 Particle, 1 Fiber, 2 Self-crossed tube, 3 Crossed tubes, 4 Agglomeration, 5 Adhered objects. You can also clear its class. Manual review is saved separately; original segmentation labels and scientific measurements remain unchanged.",
                      "Назначить объекту класс с общими для YOLO ID: 0 — частица, 1 — волокно, 2 — пересечение трубочки самой собой, 3 — перекрещенные трубочки, 4 — агломерация, 5 — несколько слипшихся объектов. Можно убрать класс. Ручная проверка сохраняется отдельно; исходная разметка сегментации и научные измерения не меняются."),
-    "manual_navigation": ("Navigate through the currently visible objects. Next unclassified finds an object without a saved manual class within the current filters. Save and next saves first, then advances.",
-                          "Переход по видимым объектам. «Следующий без класса» ищет объект без сохранённого ручного класса в текущем фильтре. «Сохранить и дальше» сначала сохраняет класс, затем переходит."),
+    "manual_navigation": ("Click a visible card without losing the scroll position. The full tile name and Object_ID above the type buttons identify the selection together. Previous/Next brings the neighboring object into view. Next unclassified searches within the current filters. Save and next saves first, then advances.",
+                          "Щелчок по видимой карточке сохраняет положение прокрутки. Полное имя тайла и Object_ID над кнопками типов вместе определяют выбранный объект. Переход назад/вперёд показывает соседний объект. «Следующий без класса» ищет в текущем фильтре. «Сохранить и дальше» сначала сохраняет класс, затем переходит."),
     "manual_export": ("Export scientific predictors with Manual_Class_ID as the reviewed training target, using the same class IDs as YOLO. Only classified objects are included by default. Original Class_ID and Class_Name stay in the CSV as metadata; they and source identifiers are excluded from the predictor list. This exports data for later training.",
                       "Экспортирует научные признаки и проверенную целевую метку Manual_Class_ID с теми же ID классов, что у YOLO. По умолчанию включаются только классифицированные объекты. Исходные Class_ID и Class_Name остаются в CSV как метаданные; они и идентификаторы источника исключены из списка признаков модели. Данные предназначены для последующего обучения."),
 }
@@ -164,12 +165,15 @@ HELP_HEBREW.update({
 
 
 for key, english, russian, hebrew in (
+    ('manual_object', 'Close a contour in Segmentation → Objects, then Create object from contour. Refine the draft with Brush/Eraser and Save object and label. Cancel discards the draft.',
+     'Замкните контур в «Сегментации → Объекты» и нажмите «Создать объект из контура». Подправьте черновик кистью и ластиком, затем «Сохранить объект и разметить». Отмена удаляет черновик.',
+     'סגרו מתאר בפילוח ← עצמים ובחרו יצירת עצם ממתאר. תקנו את הטיוטה במברשת ובמחק ואז שמרו ועברו לתיוג. ביטול משליך את הטיוטה.'),
     ('evaluation_gallery', 'Inspect masks and labels in training, validation folds and the held-out test.',
      'Посмотрите маски и классы в обучении, проверочных фолдах и отложенном тесте.',
      'עיינו במסכות ובמחלקות באימון, בקפלי התיקוף ובבדיקה השמורה.'),
-    ('object_prediction_review', 'Apply a saved tree or forest to measured masks without manual classes, then review the predictions.',
-     'Примените сохранённое дерево или лес к измеренным маскам без ручных классов и проверьте прогнозы.',
-     'הפעילו עץ או יער שמור על מסכות מדודות ללא מחלקות ידניות ובדקו את התחזיות.'),
+    ('object_prediction_review', 'Save individual unclassified masks for model review, or select whole tiles. Resize/maximize the selection window and preview tiles and masks before predicting with a saved tree or forest.',
+     'Сохраните отдельные маски без класса на проверку модели или выберите тайлы. Измените размер или разверните окно выбора; просмотрите тайлы и маски перед прогнозом сохранённого дерева или леса.',
+     'שמרו מסכות בודדות ללא מחלקה לבדיקת המודל או בחרו אריחים. שנו את גודל חלון הבחירה או הגדילו אותו והציגו אריחים ומסכות לפני חיזוי בעץ או יער שמור.'),
     ('confusion_matrix', 'Read test counts by reviewed class in the rows and by prediction in the columns.',
      'Читайте тестовые числа по ручным классам в строках и по прогнозам в столбцах.',
      'קראו את ספירות הבדיקה לפי המחלקה הידנית בשורות ולפי התחזית בעמודות.'),
@@ -179,12 +183,12 @@ for key, english, russian, hebrew in (
     ('tree_impurity', 'See how a tree uses Gini or entropy to separate the classes.',
      'Посмотрите, как дерево использует Gini или энтропию для разделения классов.',
      'ראו איך העץ משתמש בג׳יני או באנטרופיה כדי להפריד מחלקות.'),
-    ('image_ruler', 'Drag a straight ruler or choose Polyline ruler from its menu. Double-click or press Enter to finish the polyline. Right-click a segment to color it.',
-     'Проведите прямую линейку или выберите ломаную в меню. Двойной щелчок или Enter завершает ломаную. Правый щелчок меняет цвет отрезка.',
-     'גררו סרגל ישר או בחרו סרגל קו שבור בתפריט. לחיצה כפולה או Enter מסיימים. לחיצה ימנית משנה את צבע המקטע.'),
-    ('image_contour', 'The preview edge follows the pointer. Double-click or press Enter to close the contour. Its menu sets color and width. Ctrl+Z undoes one edit.',
-     'Линия предпросмотра следует за курсором. Двойной щелчок или Enter замыкает контур. В меню можно задать цвет и толщину. Ctrl+Z отменяет правку.',
-     'צלע התצוגה עוקבת אחרי הסמן. לחיצה כפולה או Enter סוגרים את המתאר. בתפריט אפשר לקבוע צבע ועובי. Ctrl+Z מבטל עריכה אחת.'),
+    ('image_ruler', 'Measure a straight or polyline length. The ruler menu sets the cursor shape, color and width. Double-click or Enter finishes a polyline; right-click colors a segment.',
+     'Измеряет длину прямой или ломаной. В меню линейки задаются форма курсора, цвет и толщина. Двойной щелчок или Enter завершает ломаную; правый щелчок меняет цвет отрезка.',
+     'מדידת אורך ישר או קו שבור. תפריט הסרגל קובע צורת סמן, צבע ועובי. לחיצה כפולה או Enter מסיימים קו שבור; לחיצה ימנית צובעת מקטע.'),
+    ('image_contour', 'Measure length, perimeter and area manually. Enter closes and fills a simple contour. Its menu offers cursor shape, fill, and editable JSON save/load. Ctrl+Z undoes an edit.',
+     'Ручное измерение длины, периметра и площади. Enter замыкает контур и подсвечивает площадь без самопересечений. В меню: форма курсора, заливка, сохранение и загрузка редактируемого JSON. Ctrl+Z отменяет правку.',
+     'מדידה ידנית של אורך, היקף ושטח. Enter סוגר וממלא מתאר פשוט. התפריט מציע צורת סמן, מילוי ושמירה וטעינה של JSON ניתן לעריכה. Ctrl+Z מבטל עריכה.'),
     ('image_comparison', 'Open a large comparison or choose a file. Matching image dimensions enable an overlay with adjustable opacity.',
      'Откройте большое окно сравнения или выберите файл. При совпадающих размерах доступно наложение с регулируемой непрозрачностью.',
      'פתחו חלון השוואה גדול או בחרו קובץ. מידות זהות מאפשרות חפיפה עם אטימות מתכווננת.'),
@@ -200,8 +204,9 @@ for key, english, russian, hebrew in (
     ('pixel_segmentation', 'Train a pixel forest from exact reviewed masks or apply a saved model to an active native tile.',
      'Обучите пиксельный лес на точных проверенных масках или примените сохранённую модель к активному native-тайлу.',
      'אמנו יער פיקסלים ממסכות מדויקות שנסקרו או החילו מודל שמור על אריח מקור פעיל.'),
-    ("result_tile", "Open the selected object's tile with its measured mask, ID and frame. Toggle Highlight object to compare. Old results need a unique exact crop match or recalculation.", "Открыть тайл с маской, ID и рамкой выбранного объекта. Флажок «Подсветить объект» позволяет сравнить с исходником. Для старых результатов нужно единственное точное совпадение фрагмента или пересчёт.", "פתיחת האריח עם מסכת העצם שנבחר, מזהה ומסגרת. תיבת ההדגשה מאפשרת השוואה. תוצאות ישנות דורשות התאמה מדויקת ויחידה או חישוב מחדש."),
-    ("tile_editor", "Cut, erase, remove local background or draw a rectangle for gamma. Save tile selects the edited version for the next measurement. Recalculate and review objects before training.", "Отсеките сторону, сотрите участок, удалите локальный фон или выделите прямоугольник для гаммы. «Сохранить тайл» выбирает правку для следующего измерения. Перед обучением пересчитайте признаки и проверьте объекты.", "חתכו צד, מחקו אזור, הסירו רקע מקומי או בחרו מלבן לגאמה. שמירת האריח בוחרת את הגרסה הערוכה למדידה הבאה. לפני אימון חשבו מחדש את התכונות ובדקו את העצמים."),
+    ("result_tile", "Open the selected object's tile with its measured mask, ID and frame. Toggle Highlight object to compare. Edit object mask edits that mask and returns to labeling after saving; tile intensity editing is in 03 Tiles. Old results need a unique exact crop match or recalculation.", "Открыть тайл с маской, ID и рамкой выбранного объекта. «Подсветить объект» позволяет сравнить с исходником. «Править маску объекта…» меняет маску и после сохранения возвращает к разметке; яркости тайла редактируют в 03 «Тайлы». Для старых результатов нужно единственное точное совпадение фрагмента или пересчёт.", "פתיחת האריח עם מסכת העצם שנבחר, מזהה ומסגרת. תיבת ההדגשה מאפשרת השוואה. עריכת מסכת האובייקט משנה את המסכה ומחזירה לתיוג לאחר שמירה; עריכת עוצמות האריח נמצאת ב־03 אריחים. תוצאות ישנות דורשות התאמה מדויקת ויחידה או חישוב מחדש."),
+    ("edit_object_mask", "Edit the selected measured mask with Brush and Eraser. Save mask edits keeps its ID, recalculates six predictors and returns to that object for class review, retaining its gallery position and matching filters. Other objects and labels stay available; native pixels do not change. Cancel or no changes creates no version.", "Правьте выбранную измеренную маску кистью и ластиком. «Сохранить правки масок» сохраняет ID, пересчитывает шесть признаков и возвращает к этому объекту для повторной проверки класса, сохраняя место галереи и подходящие фильтры. Остальные объекты и классы остаются доступными; native-пиксели не меняются. Отмена или отсутствие правок не создаёт версию.", "ערכו את מסכת המדידה שנבחרה במברשת ובמחק. שמירת עריכות המסכות שומרת את המזהה, מחשבת מחדש שש תכונות ומחזירה לעצם לבדיקת סיווג מחדש, תוך שמירת מיקום הגלריה והמסננים המתאימים. שאר העצמים והתיוגים נשארים זמינים; פיקסלי המקור אינם משתנים. ביטול או היעדר שינויים אינם יוצרים גרסה."),
+    ("tile_editor", "In 03 Tiles, cut, erase, remove local background or draw a rectangle for gamma. Save tile activates changed pixels and makes older measurements stale. Their files and labels remain on disk. To correct a measured object during labeling, choose Edit object mask.", "В 03 «Тайлы» отсеките сторону, сотрите участок, удалите локальный фон или выделите прямоугольник для гаммы. «Сохранить тайл» активирует изменённые пиксели и делает прежние измерения неактуальными; их файлы и классы остаются на диске. Для правки объекта при разметке используйте «Править маску объекта…».", "ב־03 אריחים חתכו צד, מחקו אזור, הסירו רקע מקומי או בחרו מלבן לגאמה. שמירת האריח מפעילה פיקסלים שהשתנו והופכת מדידות קודמות ללא עדכניות; הקבצים והתיוגים נשארים בדיסק. לתיקון עצם בזמן התיוג בחרו עריכת מסכת האובייקט."),
     ("import_yolo", "Copy matching YOLO polygon TXT files into this project.", "Скопировать подходящие TXT с полигонами YOLO в проект.", "העתקת קובצי TXT תואמים עם מצולעי YOLO לפרויקט."),
     ("check_yolo", "Count annotated, empty, missing and invalid files for active tiles.", "Проверить разметку активных тайлов и посчитать пустые, отсутствующие и ошибочные TXT.", "ספירת תיוגים וקובצי TXT ריקים, חסרים ושגויים לאריחים פעילים."),
     ("open_yolo", "Open the imported annotation copy in Explorer.", "Открыть импортированную копию разметки в Проводнике.", "פתיחת תיקיית עותק התיוג שיובא לפרויקט בסייר Windows."),
@@ -242,7 +247,7 @@ for key, english, russian, hebrew in (
     HELP_HEBREW[key] = hebrew
 
 
-for _key, (_title, _first, *_extra) in TOPIC_TEXT.items():
+for _key, (_title, _first, *_extra) in {**TOPIC_TEXT, **TRAINING_HELP_TEXT}.items():
     _HELP[_key] = _first[:2]
     HELP_HEBREW[_key] = _first[2]
 
@@ -266,11 +271,21 @@ def attach_help(widget, key):
     return widget
 
 
+class _HelpBadge(QtWidgets.QLabel):
+    def sizeHint(self):
+        # MainWindow scales its font and border through its inherited theme.
+        # Keep the badge square while allowing that style to supply its size.
+        hint = super().sizeHint()
+        side = max(20, hint.width(), hint.height())
+        return QtCore.QSize(side, side)
+
+
 def help_label(key):
-    label = QtWidgets.QLabel("?")
+    label = _HelpBadge("?")
     label.setObjectName("helpBadge")
     label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-    label.setFixedSize(20, 20)
+    label.setMinimumSize(20, 20)
+    label.setSizePolicy(QtWidgets.QSizePolicy.Policy.Fixed, QtWidgets.QSizePolicy.Policy.Fixed)
     label.setCursor(QtCore.Qt.CursorShape.WhatsThisCursor)
     attach_help(label, key)
     return label

@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -54,6 +55,111 @@ class SegmentationReviewTests(unittest.TestCase):
     def hashes(self,folder):
         return {p.relative_to(folder).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in folder.rglob('*') if p.is_file()}
+
+    def test_manual_contour_creates_reviewable_object_preserves_pixels_and_undo(self):
+        import cv2
+        from src.desktop.object_corrections import add_object
+        from src.tile_edits import tile_artifact_path
+        record = next(r for r in service.tile_records(self.dataset) if Path(r['filename']).stem == self.tile)
+        valid = cv2.imdecode(np.frombuffer(tile_artifact_path(self.dataset['path'],record,'valid_mask').read_bytes(),np.uint8),0)>0
+        occupied = np.zeros(valid.shape,np.uint8)
+        for obj in exact_objects(self.dataset,self.tile,self.rows):
+            yy,xx=np.nonzero(obj['mask']);x,y=obj['origin'];occupied[yy+y,xx+x]=1
+        free=valid & (cv2.dilate(occupied,np.ones((3,3),np.uint8))==0)
+        candidates=[(x,y) for y in range(1,free.shape[0]-7) for x in range(1,free.shape[1]-7) if free[y:y+6,x:x+6].all()]
+        self.assertTrue(candidates)
+        x,y=candidates[0];points=[[x,y],[x+6,y],[x+6,y+6],[x,y+6]]
+        original=self.hashes(self.old_dir);tiles=self.hashes(Path(self.dataset['path']))
+        result=service.execute_action(self.project,dict(action='add_object',dataset_id='one',tile_name=self.tile,
+            expected_signature=self.old_signature,points=points))
+        fields,rows=service.read_results(self.dataset)
+        self.assertEqual(len(rows),len(self.rows)+1)
+        obj=next(o for o in exact_objects(self.dataset,self.tile,rows) if int(o['row']['Object_ID'])==result['object_id'])
+        self.assertEqual(float(obj['row']['Area']),36)
+        self.assertEqual(float(obj['row']['Area_um2']),9)
+        self.assertEqual(float(obj['row']['Euler_Number']),1)
+        self.assertEqual(obj['mask'].sum(),obj['manual_added'].sum())
+        self.assertNotIn(f"{self.tile}/{result['object_id']}",service.get_object_labels(self.dataset)['labels'])
+        self.assertEqual(self.hashes(self.old_dir),original);self.assertEqual(self.hashes(Path(self.dataset['path'])),tiles)
+        with self.assertRaises(ValueError):
+            add_object(self.project,'one',self.tile,self.dataset['measurement_signature'],points)
+        undo_merge(self.project,'one',self.dataset['measurement_signature'])
+        self.assertEqual(Path(self.dataset['results_dir']),self.old_dir)
+
+    def test_manual_object_on_empty_tile_is_available_in_review(self):
+        from src.desktop.object_corrections import delete_objects, add_object
+        from src.desktop.segmentation_review import SegmentationReview
+        delete_objects(self.project,'one',self.tile,[int(r['Object_ID']) for r in self.rows],self.old_signature)
+        self.window=SegmentationReview()
+        self.window.set_context(self.dataset,service.tile_records(self.dataset),[],True)
+        image_pool().waitForDone(10000);self.app.processEvents()
+        self.assertTrue(self.window.draw_button.isEnabled())
+        self.window.draw_button.click()
+        contour=self.window.objects_view.polygon
+        contour.points=[QtCore.QPointF(x,y) for x,y in ((10,10),(30,10),(30,20),(10,20))]
+        contour.closed=True;contour._redraw()
+        requests=[];self.window.add_requested.connect(lambda *args:requests.append(args))
+        self.assertTrue(self.window.add_button.isEnabled())
+        from src.desktop.mask_correction_dialog import MaskCorrectionDialog
+        with patch.object(MaskCorrectionDialog,'exec',return_value=QtWidgets.QDialog.DialogCode.Rejected):
+            self.window.add_button.click()
+        self.assertFalse(requests)
+        with patch.object(MaskCorrectionDialog,'exec',return_value=QtWidgets.QDialog.DialogCode.Accepted):
+            self.window.add_button.click()
+        tile,signature,points,operations=requests[0]
+        result=add_object(self.project,'one',tile,signature,points,operations=operations)
+        self.assertEqual(result['objects'],1)
+        self.assertEqual(float(service.read_results(self.dataset)[1][0]['Area']),200)
+
+    def test_new_mask_draft_brush_eraser_replay_and_label_navigation(self):
+        from src.desktop.mask_correction_dialog import MaskCorrectionDialog
+        from src.desktop.object_corrections import add_object
+        from src.desktop.qt import BINDING
+        if BINDING == 'PyQt6':
+            from PyQt6.QtTest import QTest
+        else:
+            from PySide6.QtTest import QTest
+        points=[[10,30],[30,30],[30,40],[10,40]]
+        original=self.hashes(self.old_dir)
+        dialog=MaskCorrectionDialog(self.dataset,self.tile,[],self.rows,contour_points=points)
+        dialog.show()
+        def wait():
+            until=time.monotonic()+10
+            while time.monotonic()<until and (dialog._task or dialog.viewer._pixmap_item is None):
+                self.app.processEvents();time.sleep(.01)
+            self.assertIsNone(dialog._task)
+        try:
+            wait();self.assertTrue(dialog.save.isEnabled())
+            self.assertEqual(dialog.tool.currentData(),'paint')
+            dialog.viewer.actual_size();dialog.brush.setValue(3)
+            for tool,point in [('paint',(30,35)),('erase',(10,35))]:
+                dialog.tool.setCurrentIndex(dialog.tool.findData(tool))
+                pos=dialog.viewer.view.mapFromScene(QtCore.QPointF(*point))
+                QTest.mouseClick(dialog.viewer.view.viewport(),QtCore.Qt.MouseButton.LeftButton,pos=pos)
+                wait()
+            self.assertTrue(dialog.model.mask[35,31]);self.assertFalse(dialog.model.mask[35,10])
+            expected=dialog.model.mask.copy()
+            self.assertEqual(self.hashes(self.old_dir),original)
+            self.assertEqual(self.dataset['measurement_signature'],self.old_signature)
+            dialog.save.click();wait()
+            self.assertEqual(dialog.result(),QtWidgets.QDialog.DialogCode.Accepted)
+            with self.assertRaises(ValueError):
+                add_object(self.project,'one',self.tile,self.old_signature,points,
+                           operations=[dict(tool='erase',points=[[20,35]],width=101)])
+            self.assertEqual(self.dataset['measurement_signature'],self.old_signature)
+            summary=add_object(self.project,'one',self.tile,self.old_signature,points,operations=dialog.operations)
+        finally:
+            dialog.close();dialog.deleteLater();self.app.processEvents()
+        rows=service.read_results(self.dataset)[1]
+        obj=next(o for o in exact_objects(self.dataset,self.tile,rows) if int(o['row']['Object_ID'])==summary['object_id'])
+        actual=np.zeros(expected.shape,bool);ys,xs=np.nonzero(obj['mask']);x,y=obj['origin'];actual[ys+y,xs+x]=True
+        np.testing.assert_array_equal(actual,expected)
+        self.window=MainWindow(self.project)
+        self.window._job_action='add_object'
+        self.window._refresh_mask_job(dict(self.dataset),summary,True)
+        self.assertEqual(self.window.sidebar.currentRow(),4)
+        self.assertEqual(int(self.window.object_gallery.selected_row()['Object_ID']),summary['object_id'])
+        self.assertEqual(int(self.window.results_table.selected_row()['Object_ID']),summary['object_id'])
 
     def test_union_recomputes_features_preserves_versions_and_unaffected_labels(self):
         self.assertEqual(len(self.rows),3)

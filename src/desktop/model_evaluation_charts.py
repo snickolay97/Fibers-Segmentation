@@ -1,8 +1,11 @@
 """Plots from the frozen evaluation snapshot and the saved holdout results."""
 
 from collections import Counter
+import textwrap
 
 import numpy as np
+
+from src.object_classes import OBJECT_CLASS_CATALOG
 
 from . import model_chart_text, model_evaluation_text
 from .i18n import get_language, tr
@@ -13,6 +16,42 @@ from .result_statistics import draw_feature_matrix, feature_matrix
 
 
 MODEL_COLORS = {'dummy': '#727d88', 'tree': '#0072b2', 'forest': '#009e73'}
+_MODEL_TITLES = {'dummy': 'Majority-class baseline', 'tree': 'Decision tree', 'forest': 'Random Forest'}
+_FEATURE_TITLES = {
+    'Area': 'Area [source px²]', 'Area_um2': 'Area [µm²]',
+    'Aspect_Ratio': 'Equivalent-ellipse axis ratio',
+    'Solidity': 'Solidity [area / convex-hull area]',
+    'Euler_Number': 'Euler number [components − holes]',
+    'Endpoints': 'Skeleton endpoints [count]', 'Branch_Points': 'Branch pixels [count]',
+}
+
+
+def _plot_text(text, **values):
+    # Matplotlib does not shape bidirectional Hebrew. English plot labels stay
+    # readable in exports; the adjacent Qt explanations retain Hebrew shaping.
+    return tr(text, language='en' if get_language() == 'he' else None, **values)
+
+
+def _class_labels(classes, class_name):
+    return {label: (OBJECT_CLASS_CATALOG[label]['label_en'] if get_language() == 'he'
+                    else class_name(label)) for label in classes}
+
+
+def _figure_title(figure, title, warning=()):
+    lines = [_plot_text(title)]
+    for paragraph in warning:
+        lines.append(textwrap.fill(paragraph, 100))
+    figure.suptitle('\n'.join(lines), fontsize=11,
+                   color='#805000' if warning else '#19323c')
+
+
+def _warning_label(text, parent=None):
+    label = QtWidgets.QLabel(text, parent)
+    label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+    label.setWordWrap(True)
+    label.setStyleSheet(model_chart_text.SPLIT_WARNING_STYLE)
+    label.setAccessibleName(tr('Split unavailable'))
+    return label
 
 
 class _ChartsDialog(QtWidgets.QDialog):
@@ -21,12 +60,18 @@ class _ChartsDialog(QtWidgets.QDialog):
         self.setWindowTitle(tr(title))
         self.resize(920, 640)
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+        self._plot_scope = ()
         layout = QtWidgets.QVBoxLayout(self)
         self.tabs = QtWidgets.QTabWidget()
         self.tabs.setUsesScrollButtons(True)
         self._help_center = None
         help_button = QtWidgets.QPushButton('?')
-        help_button.setFixedWidth(30)
+        help_button.setObjectName('chartHelpButton')
+        # Let the inherited theme padding and scaled font determine the width.
+        # A fixed 30 px clipped the only glyph at ordinary and larger UI scales.
+        help_button.setMinimumSize(32, 32)
+        help_button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Fixed,
+                                  QtWidgets.QSizePolicy.Policy.Fixed)
         help_button.setToolTip(tr('Help for this chart'))
         help_button.setAccessibleName(tr('Help for this chart'))
         help_button.clicked.connect(self._show_help)
@@ -45,7 +90,7 @@ class _ChartsDialog(QtWidgets.QDialog):
         self._help_center.raise_()
         self._help_center.activateWindow()
 
-    def _chart(self, title, caption, controls=None, *, help_topic='training_charts'):
+    def _chart(self, title, caption, controls=None, *, help_topic='training_charts', warning=()):
         from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
         from matplotlib.figure import Figure
 
@@ -55,9 +100,16 @@ class _ChartsDialog(QtWidgets.QDialog):
         label = QtWidgets.QLabel(caption)
         label.setWordWrap(True)
         layout.addWidget(label)
+        if warning:
+            layout.addWidget(_warning_label('\n'.join(warning)))
+        if get_language() == 'he':
+            note = QtWidgets.QLabel(tr('Exported chart labels use English in the Hebrew interface. The explanations above remain in Hebrew.'))
+            note.setWordWrap(True)
+            layout.addWidget(note)
         if controls is not None:
             layout.addLayout(controls)
-        canvas = FigureCanvasQTAgg(Figure(layout='constrained'))
+        canvas = FigureCanvasQTAgg(Figure(figsize=(10, 6.5), layout='constrained'))
+        _figure_title(canvas.figure, title, self._plot_scope)
         layout.addWidget(NavigationToolbar2QT(canvas, page))
         layout.addWidget(canvas, 1)
         self.tabs.addTab(page, tr(title))
@@ -70,11 +122,12 @@ class _ChartsDialog(QtWidgets.QDialog):
         self.tabs.addTab(label, tr(title))
 
 
-def _class_axis(axes, classes):
-    # Use stable numeric class IDs on the axes. The accompanying Qt caption
-    # displays localized names with correct bidirectional text shaping.
+def _class_axis(axes, classes, class_names):
+    # Keep the stable ID and its meaning inside the Figure so savefig exports
+    # remain interpretable without the Qt captions surrounding the canvas.
     axes.margins(y=.15)
-    axes.set(xticks=classes, xlabel='ID', ylabel='n')
+    axes.set_xticks(classes, [f'{label}\n{textwrap.fill(class_names[label], 19)}' for label in classes], fontsize=8)
+    axes.set(xlabel=_plot_text('Object class'), ylabel=_plot_text('Number of reviewed objects'))
     axes.set_ylim(bottom=0)
     axes.yaxis.get_major_locator().set_params(integer=True)
 
@@ -87,6 +140,7 @@ class DataChartsDialog(_ChartsDialog):
         targets = [row['target'] for row in rows]
         classes = payload.get('training_options', {}).get('class_ids') or CLASS_IDS
         class_key = ' · '.join(f'{label} — {class_name(label)}' for label in classes)
+        class_names = _class_labels(classes, class_name)
 
         values = np.asarray([row['values'] for row in rows], dtype=float).reshape(len(rows), len(features))
         # Use only the predictors and rows frozen by this preview or report.
@@ -98,6 +152,8 @@ class DataChartsDialog(_ChartsDialog):
             figure = self._chart('Pearson correlation', caption)
             matrix = feature_matrix(values, correlation=True)
             draw_feature_matrix(figure, figure.add_subplot(), features, matrix, correlation=True)
+            figure.axes[0].set(xlabel=_plot_text('Feature'), ylabel=_plot_text('Feature'))
+            figure.axes[-1].set_ylabel('Pearson r')
         else:
             self._message('Pearson correlation', 'Insufficient finite data')
 
@@ -105,43 +161,46 @@ class DataChartsDialog(_ChartsDialog):
         figure = self._chart('Class counts', caption + '\n' + class_key)
         axes = figure.add_subplot()
         counts = Counter(targets)
-        bars = axes.bar(classes, [counts[label] for label in classes], color='#0072b2')
+        bars = axes.bar(classes, [counts[label] for label in classes], color='#0072b2',
+                        label=_plot_text('Reviewed objects'))
         axes.bar_label(bars, padding=3)
-        _class_axis(axes, classes)
+        _class_axis(axes, classes, class_names)
+        axes.legend()
 
         plan = payload['plan']
+        warning = model_chart_text.split_warning(payload)
+        plot_warning = model_chart_text.split_warning(payload, language='en' if get_language() == 'he' else None)
         if plan is None:
-            self._message('Train and test counts', 'No valid split is available. See Split plan for the reason.')
+            figure = self._chart('Train and test counts', '', warning=warning)
+            axes = figure.add_subplot()
+            axes.set_axis_off()
+            _figure_title(figure, 'Train and test counts', plot_warning)
         else:
-            caption = tr('Blue shows training counts and orange shows test counts.')
+            caption = tr('All available objects are used for demonstration training; no held-out test is drawn.'
+                         if warning else 'Blue shows training counts and orange shows test counts.')
             if plan.get('split_mode') == 'object':
                 caption += '\n' + tr('Same-source object test. Scores apply to these TIFFs.')
-            if plan['demo']:
-                caption += '\n' + tr('Demonstration only. No independent test groups.')
-            figure = self._chart('Train and test counts', caption + '\n' + class_key)
+            figure = self._chart('Train and test counts', caption + '\n' + class_key, warning=warning)
+            _figure_title(figure, 'Train and test counts', plot_warning or
+                          ((_plot_text('Same-source object check'),) if plan.get('split_mode') == 'object' else ()))
             axes = figure.add_subplot()
             # Count the actual snapshot indices assigned to each split. Fixed
             # class positions make missing classes and imbalances visible.
             positions = np.asarray(classes)
-            for split, offset, color in [('train', -.19, '#0072b2'), ('test', .19, '#e69f00')]:
+            series = [('train', 0, '#0072b2')] if warning else [('train', -.19, '#0072b2'), ('test', .19, '#e69f00')]
+            for split, offset, color in series:
                 counts = Counter(targets[index] for index in plan[split])
-                title = split.capitalize()
-                # Matplotlib draws labels without bidirectional shaping. Keep
-                # the exported Hebrew legend readable using the stable keys;
-                # the Qt caption above the graph carries the localized labels.
-                if get_language() != 'he':
-                    title = tr(title)
                 bars = axes.bar(positions + offset, [counts[label] for label in classes],
-                                width=.38, color=color, label=title)
+                                width=.7 if warning else .38, color=color, label=_plot_text(split.capitalize()))
                 axes.bar_label(bars, padding=3)
-            _class_axis(axes, classes)
+            _class_axis(axes, classes, class_names)
             axes.legend(loc='lower center', bbox_to_anchor=(.5, 1.01), ncols=2, frameon=False)
 
-        self._feature_histograms(rows, features, group_names, class_key)
+        self._feature_histograms(rows, features, group_names, class_key, class_names)
         self._impurity()
         install_parameter_wheel_guard(self)
 
-    def _feature_histograms(self, rows, features, group_names, class_key):
+    def _feature_histograms(self, rows, features, group_names, class_key, class_names):
         feature = QtWidgets.QComboBox()
         feature.addItems(features)
         source = QtWidgets.QComboBox()
@@ -158,6 +217,8 @@ class DataChartsDialog(_ChartsDialog):
 
         def draw():
             figure.clear()
+            _figure_title(figure, 'Features by class',
+                          (textwrap.fill(source.currentText(), 100),) if source.currentData() is not None else ())
             axes = figure.add_subplot()
             groups = {}
             selected = source.currentData()
@@ -171,9 +232,11 @@ class DataChartsDialog(_ChartsDialog):
                 pooled = [value for values in groups.values() for value in values]
                 bins = np.histogram_bin_edges(pooled, bins=25)
                 for label, values in sorted(groups.items()):
-                    axes.hist(values, bins=bins, histtype='step', color=f'C{label}', label=str(label))
-                axes.legend(title='ID')
-            axes.set(xlabel=feature.currentText(), ylabel='n')
+                    axes.hist(values, bins=bins, histtype='step', color=f'C{label}',
+                              label=f'{label} — {class_names[label]}')
+                axes.legend(title=_plot_text('Object class'))
+            axes.set(xlabel=_plot_text(_FEATURE_TITLES.get(feature.currentText(), feature.currentText())),
+                     ylabel=_plot_text('Number of reviewed objects'))
             figure.canvas.draw_idle()
 
         feature.currentIndexChanged.connect(draw)
@@ -197,7 +260,8 @@ class DataChartsDialog(_ChartsDialog):
         axes.plot(p, gini, label=r'Gini $= 1 - \sum_k p_k^2$')
         axes.plot(p, entropy, label=r'Entropy $= -\sum_k p_k \log_2 p_k$ (bit)')
         axes.plot(p, error, '--', color='#49596b', label=r'Error $= 1 - \max_k p_k$')
-        axes.set(xlabel='p', xlim=(0, 1), ylim=(0, 1.05))
+        _figure_title(figure, 'Impurity criteria', (_plot_text('Two-class illustration: particles versus fibers'),))
+        axes.set(xlabel=_plot_text('Particle fraction p'), ylabel=_plot_text('Impurity'), xlim=(0, 1), ylim=(0, 1.05))
         axes.legend(loc='upper right')
 
 
@@ -205,6 +269,7 @@ class PerformanceChartsDialog(_ChartsDialog):
     def __init__(self, parent, report, class_name):
         super().__init__(parent, 'Performance charts…')
         if report.get('split_mode') == 'object':
+            self._plot_scope = (_plot_text('Same-source object check'),)
             scope = QtWidgets.QLabel(tr('Same-source object test. Scores apply to these TIFFs.'))
             scope.setWordWrap(True)
             self.layout().insertWidget(0, scope)
@@ -221,7 +286,11 @@ class PerformanceChartsDialog(_ChartsDialog):
         bars = axes.bar(list(scored), [result['macro_f1'] for result in scored.values()],
                         color=[MODEL_COLORS[key] for key in scored])
         axes.bar_label(bars, fmt='%.3f', padding=3)
-        axes.set(ylabel='Macro-F1', ylim=(0, 1.10), yticks=np.linspace(0, 1, 6))
+        axes.set_xticks(range(len(scored)), [_plot_text(_MODEL_TITLES[key]) for key in scored])
+        axes.set(xlabel=_plot_text('Model'), ylabel=_plot_text('Test macro-F1'),
+                 ylim=(0, 1.10), yticks=np.linspace(0, 1, 6))
+        if report.get('split_mode') == 'object':
+            _figure_title(figure, 'Macro-F1', (_plot_text('Same-source object check'),))
 
         self._recall(scored, report['classes'], class_name, model_key)
         self._importance(report['models'].get('forest', {}).get('permutation_importance'))
@@ -232,6 +301,7 @@ class PerformanceChartsDialog(_ChartsDialog):
         figure = self._chart('Per-class recall', '\n'.join((caption, model_key, class_key)),
                              help_topic='confusion_matrix')
         axes = figure.add_subplot()
+        class_names = _class_labels(classes, class_name)
         positions = np.arange(len(classes))
         width = .8 / len(scored)
         for index, (key, result) in enumerate(scored.items()):
@@ -242,11 +312,13 @@ class PerformanceChartsDialog(_ChartsDialog):
             # Omit undefined bars (n=0), while keeping their class tick.
             shift = (index - (len(scored) - 1) / 2) * width
             bars = axes.bar(positions[present] + shift, matrix.diagonal()[present] / support[present],
-                            width=width, color=MODEL_COLORS[key], label=key)
+                            width=width, color=MODEL_COLORS[key], label=_plot_text(_MODEL_TITLES[key]))
             axes.bar_label(bars, fmt='%.2f', padding=2, fontsize=8)
         # All models share the same holdout and therefore the same row totals.
-        axes.set_xticks(positions, [f'{label}\n(n={n})' for label, n in zip(classes, support)])
-        axes.set(ylim=(0, 1.10), yticks=np.linspace(0, 1, 6))
+        axes.set_xticks(positions, [f'{label}\n{textwrap.fill(class_names[label], 19)}\n(n={n})'
+                                   for label, n in zip(classes, support)], fontsize=8)
+        axes.set(xlabel=_plot_text('Object class'), ylabel=_plot_text('Recall [correct / true-class objects]'),
+                 ylim=(0, 1.10), yticks=np.linspace(0, 1, 6))
         axes.legend()
 
     def _importance(self, importance):
@@ -260,7 +332,9 @@ class PerformanceChartsDialog(_ChartsDialog):
         # Preserve negative scores: a feature permutation can improve the
         # measured test score, especially on a small holdout. Error bars
         # describe variability across shuffles on this particular holdout.
-        axes.barh([item['feature'] for item in ordered], [item['mean'] for item in ordered],
-                  xerr=[item['std'] for item in ordered], capsize=4, color=MODEL_COLORS['forest'])
+        axes.barh([_plot_text(_FEATURE_TITLES.get(item['feature'], item['feature'])) for item in ordered], [item['mean'] for item in ordered],
+                  xerr=[item['std'] for item in ordered], capsize=4, color=MODEL_COLORS['forest'],
+                  label=_plot_text('Random Forest'))
         axes.axvline(0, color='#333333', linewidth=1)
-        axes.set_xlabel('Δ Macro-F1')
+        axes.set(xlabel=_plot_text('Mean decrease in test macro-F1 (±1 SD)'), ylabel=_plot_text('Feature'))
+        axes.legend()

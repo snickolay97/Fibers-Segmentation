@@ -13,6 +13,7 @@ from .i18n import register_translations, tr
 from .model_evaluation import CLASS_IDS
 from .model_evaluation_data import _sha256
 from .object_labels import RF_PREDICTORS, _load_document, _measurement, object_key
+from .object_review_selection import SELECTION_ERROR
 from .project import atomic_json, timestamp
 from .service import _check_cancel, _event, fingerprint, results_are_current, tile_records
 from .storage_names import version_path
@@ -171,7 +172,7 @@ def _source_overlap(dataset, identity, evaluation, cancelled):
 
 
 def predict_objects(project, evaluation_path, model_key, dataset_id, tile_names=None, *,
-                    progress=None, cancelled=None):
+                    object_keys=None, progress=None, cancelled=None):
     """Publish predictions for unlabelled objects of one current measurement."""
     import numpy as np
 
@@ -191,8 +192,16 @@ def predict_objects(project, evaluation_path, model_key, dataset_id, tile_names=
         available = set(tile_names)
     _event(progress, 'object_prediction', tr('Reading unlabelled measured objects'))
     labels = _load_document(output, indexed, identity)['labels']
+    chosen = None
+    if object_keys is not None:
+        if (not isinstance(object_keys, list) or not object_keys
+                or any(not isinstance(key, str) or key not in indexed or key in labels
+                       or indexed[key]['Tile_Name'] not in available for key in object_keys)
+                or len(set(object_keys)) != len(object_keys)):
+            raise ValueError(tr(SELECTION_ERROR))
+        chosen = set(object_keys)
     selected = [(key, row) for key, row in indexed.items()
-                if row['Tile_Name'] in available and key not in labels]
+                if row['Tile_Name'] in available and key not in labels and (chosen is None or key in chosen)]
     if not selected:
         raise ValueError(tr('There are no objects without a manual class in the selected measurements.'))
     estimator, evaluation, provenance = _load_classifier(workspace, evaluation_path, model_key, cancelled)
@@ -239,6 +248,8 @@ def predict_objects(project, evaluation_path, model_key, dataset_id, tile_names=
         raise ValueError(tr('Recalculate the selected measurements before predicting object classes.'))
     snapshot = dict(features=features, datasets=[dataset_info], rows=rows, tile_names=sorted(available),
                     class_catalog_version=CLASS_CATALOG_VERSION)
+    if chosen is not None:
+        snapshot.update(object_keys=sorted(chosen), tile_names=sorted({row['Tile_Name'] for _, row in selected}))
     payload = dict(schema_version=1, model=provenance, snapshot=snapshot, created_at=timestamp())
     payload['signature'] = fingerprint(payload)
     root = _folder(workspace, PREDICTION_FOLDER, _BAD_REVIEW)

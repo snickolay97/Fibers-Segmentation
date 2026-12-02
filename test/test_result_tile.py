@@ -109,8 +109,10 @@ class ResultTileUiTests(unittest.TestCase):
 
     def tearDown(self):
         self.window.close()
+        self.window.deleteLater()
         image_pool().waitForDone(5000)
         self.app.processEvents()
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
         self.temporary.cleanup()
 
     def test_open_selected_tile_preserves_current_object_and_labels(self):

@@ -10,7 +10,7 @@ from .help import attach_help, help_label, install_image_help
 from .i18n import tr, get_language
 from .image_controls import DrawingCursor, editor_cursor_preference, size_action, tool_icon
 from .mask_connection import endpoint_pairs, component_count, footprint
-from .object_corrections import correction_context
+from .object_corrections import correction_context, contour_editor_context, validate_new_object
 from .parameter_inputs import ParameterSpinBox
 from .qt import QtCore, QtGui, QtWidgets, Signal
 from .widgets import ImageViewer, image_pool
@@ -29,13 +29,94 @@ class _Task(QtCore.QRunnable):
         except Exception as error: self.signals.ready.emit(None, str(error))
 
 
+class _EditorSpinBox(ParameterSpinBox):
+    def sizeHint(self):
+        hint = super().sizeHint()
+        option = QtWidgets.QStyleOptionSpinBox()
+        self.initStyleOption(option)
+        option.rect = QtCore.QRect(0, 0, hint.width(), hint.height())
+        field = self.style().subControlRect(QtWidgets.QStyle.ComplexControl.CC_SpinBox,
+                                           option, QtWidgets.QStyle.SubControl.SC_SpinBoxEditField, self)
+        # The inherited theme can leave less editing room than Qt's size hint.
+        # Reserve the digits on the actual edit field, not a pixel cap.
+        digits = max(self.fontMetrics().horizontalAdvance(self.textFromValue(value))
+                     for value in (self.minimum(), self.maximum())) + 6
+        hint.setWidth(hint.width() + max(0, digits - field.width()))
+        return hint
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+
+class _ControlGrid(QtWidgets.QWidget):
+    """Reflow labeled fields as groups, with native Qt height-for-width."""
+
+    def __init__(self, fields):
+        super().__init__()
+        self.grid = QtWidgets.QGridLayout(self)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setSpacing(8)
+        self.grid.setSizeConstraint(QtWidgets.QLayout.SizeConstraint.SetNoConstraint)
+        self.grid.setAlignment(QtCore.Qt.AlignmentFlag.AlignTop)
+        self._fields = []
+        self._columns = 0
+        for title, control in fields:
+            if title:
+                group = QtWidgets.QWidget()
+                row = QtWidgets.QVBoxLayout(group)
+                row.setContentsMargins(0, 0, 0, 0)
+                label = QtWidgets.QLabel(tr(title))
+                label.setWordWrap(True)
+                label.setBuddy(control)
+                row.addWidget(label)
+                row.addWidget(control)
+            else:
+                group = control
+            self._fields.append(group)
+        self._arrange()
+
+    def _arrange(self):
+        if not self._fields:
+            return
+        preferred = max(self.fontMetrics().horizontalAdvance('M') * 14,
+                        *(widget.minimumSizeHint().width() for widget in self._fields))
+        columns = min(len(self._fields), max(1, (self.width() + 8) // (preferred + 8)))
+        if columns != self._columns:
+            old_columns, self._columns = self._columns, columns
+            for widget in self._fields:
+                self.grid.removeWidget(widget)
+            for column in range(max(old_columns, columns)):
+                self.grid.setColumnStretch(column, int(column < columns))
+            for index, widget in enumerate(self._fields):
+                self.grid.addWidget(widget, index // columns, index % columns)
+        height = self.grid.totalHeightForWidth(max(1, self.width()))
+        if height < 0:
+            height = self.grid.minimumSize().height()
+        if self.minimumHeight() != height:
+            self.setMinimumHeight(height)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._arrange()
+
+    def event(self, event):
+        result = super().event(event)
+        if (event.type() in (QtCore.QEvent.Type.LayoutRequest, QtCore.QEvent.Type.FontChange,
+                             QtCore.QEvent.Type.StyleChange) and hasattr(self, '_fields')):
+            self._arrange()
+        return result
+
+
 class MaskCorrectionDialog(QtWidgets.QDialog):
-    def __init__(self, dataset, tile_name, identifiers, rows, parent=None, *, keep_separate=False, defaults=None):
+    def __init__(self, dataset, tile_name, identifiers, rows, parent=None, *, keep_separate=False, defaults=None, contour_points=None):
         super().__init__(parent)
         self.setLayoutDirection(QtCore.Qt.LayoutDirection.RightToLeft if get_language() == 'he' else QtCore.Qt.LayoutDirection.LeftToRight)
         self.keep_separate = keep_separate
+        self.creating = contour_points is not None
         defaults = defaults or DEFAULTS
         self.setWindowTitle(tr('Edit masks separately' if keep_separate else 'Connect ends and edit mask'))
+        if self.creating:
+            self.setWindowTitle(tr('Refine new object mask'))
         self.resize(1250, 880)
         self.model = None; self._task = None; self._callback = None
         self._ends, self._items, self._points = [], [], []
@@ -55,40 +136,34 @@ class MaskCorrectionDialog(QtWidgets.QDialog):
         self.setWindowFlags(self.windowFlags() | QtCore.Qt.WindowType.WindowMinMaxButtonsHint)
         self.setSizeGripEnabled(True)
         self.viewer._host_window = self
-        install_image_help(self, 'mask_correction', get_language())
+        install_image_help(self, 'manual_object' if self.creating else 'mask_correction', get_language())
         self.viewer.view.viewport().installEventFilter(self)
         self.viewer.loaded.connect(self._draw)
         self.viewer.loaded.connect(self._focus_selection)
         self.controls = QtWidgets.QWidget(); form = QtWidgets.QVBoxLayout(self.controls)
         form.setContentsMargins(0, 0, 0, 0)
-        ends_row = QtWidgets.QHBoxLayout()
         self.pairs = QtWidgets.QComboBox(); self.pairs.setMinimumContentsLength(18)
         self.first = QtWidgets.QComboBox(); self.last = QtWidgets.QComboBox()
         for combo in (self.pairs,self.first,self.last):
             combo.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(14); combo.setMinimumWidth(140)
-        for title, widget in [('Suggested pair', self.pairs), ('End A', self.first), ('End B', self.last)]:
-            ends_row.addWidget(QtWidgets.QLabel(tr(title))); ends_row.addWidget(widget, 1)
         end_controls = QtWidgets.QWidget()
         end_layout = QtWidgets.QVBoxLayout(end_controls)
         end_layout.setContentsMargins(0, 0, 0, 0)
-        end_layout.addLayout(ends_row)
+        end_layout.addWidget(_ControlGrid([('Suggested pair', self.pairs), ('End A', self.first), ('End B', self.last)]))
         form.addWidget(end_controls)
-        route_row = QtWidgets.QHBoxLayout()
         self.method = QtWidgets.QComboBox()
         self.method.addItem(tr('Follow image signal'), 'image'); self.method.addItem(tr('Straight connection'), 'straight')
         self.connection_width = self._spin(1, 101, defaults['connection_width'], 2)
         self.margin = self._spin(4, 256, defaults['search_margin'])
         self.find = QtWidgets.QPushButton(tr('Find connection')); self.find.setProperty('primary', True)
         self.add = QtWidgets.QPushButton(tr('Add previewed connection'))
-        for title, widget in [('Path',self.method), ('Connection width (native px)',self.connection_width), ('Search margin (native px)',self.margin)]:
-            route_row.addWidget(QtWidgets.QLabel(tr(title))); route_row.addWidget(widget)
-        end_layout.addLayout(route_row)
-        end_controls.setVisible(not keep_separate)
-        tools = QtWidgets.QHBoxLayout()
+        end_layout.addWidget(_ControlGrid([('Path', self.method), ('Connection width (native px)', self.connection_width),
+                                          ('Search margin (native px)', self.margin)]))
+        end_controls.setVisible(not keep_separate and not self.creating)
         self.tool = QtWidgets.QComboBox()
         self.tool.addItem(tool_label(tr('Pan'), 'pan'), 'pan')
-        if not keep_separate:
+        if not keep_separate and not self.creating:
             self.tool.addItem(tr('Pick ends A / B'), 'ends')
         for title, key in [('Brush','paint'), ('Eraser','erase')]:
             self.tool.addItem(tool_label(tr(title), key), key)
@@ -96,30 +171,41 @@ class MaskCorrectionDialog(QtWidgets.QDialog):
         self.undo = QtWidgets.QPushButton(tr('Undo mask stroke'))
         self.compare = QtWidgets.QCheckBox(tr('Show original mask'))
         self.save = QtWidgets.QPushButton(tr('Save mask edits' if keep_separate else 'Save connected mask'))
+        if self.creating:
+            self.save.setText(tr('Save object and label'))
         self.save.setProperty('primary', True)
         self.cancel = QtWidgets.QPushButton(tr('Cancel'))
-        tools.addWidget(QtWidgets.QLabel(tr('Tool'))); tools.addWidget(self.tool)
-        tools.addWidget(QtWidgets.QLabel(tr('Brush width (native px)'))); tools.addWidget(self.brush)
-        for w in (self.undo,self.compare): tools.addWidget(w)
+        fields = [('Tool', self.tool), ('Brush width (native px)', self.brush)]
         self.paint_target = QtWidgets.QComboBox()
         if keep_separate:
-            tools.addWidget(QtWidgets.QLabel(tr('Brush target')))
-            tools.addWidget(attach_help(self.paint_target, 'mask_correction'))
+            fields.append(('Brush target', attach_help(self.paint_target, 'mask_correction')))
             self.paint_target.currentIndexChanged.connect(self._draw)
-        tools.addStretch(); tools.addWidget(help_label('mask_correction')); form.addLayout(tools)
         self.cursor_choice = attach_help(DrawingCursor(get_language()), 'editor_cursor')
         self.cursor_choice.set_preference(editor_cursor_preference(self))
         self.cursor_choice.currentIndexChanged.connect(self._sync)
-        cursor_row = QtWidgets.QHBoxLayout()
-        cursor_row.addWidget(QtWidgets.QLabel(tr('Drawing cursor')))
-        cursor_row.addWidget(self.cursor_choice)
-        cursor_row.addStretch()
-        form.addLayout(cursor_row)
-        actions=QtWidgets.QHBoxLayout(); actions.addWidget(self.find); actions.addWidget(self.add); actions.addStretch()
-        self.find.setVisible(not keep_separate); self.add.setVisible(not keep_separate)
-        actions.addWidget(self.save); actions.addWidget(self.cancel); form.addLayout(actions); layout.addWidget(self.controls)
+        fields.append(('Drawing cursor', self.cursor_choice))
+        form.addWidget(_ControlGrid(fields))
+        form.addWidget(_ControlGrid([(None, self.undo), (None, self.compare), (None, help_label('mask_correction'))]))
+        route_actions = _ControlGrid([(None, self.find), (None, self.add)])
+        form.addWidget(route_actions)
+        self.find.setVisible(not keep_separate and not self.creating); self.add.setVisible(not keep_separate and not self.creating)
+        route_actions.setVisible(not keep_separate and not self.creating)
+        self.controls_scroll = QtWidgets.QScrollArea()
+        self.controls_scroll.setWidgetResizable(True)
+        self.controls_scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        self.controls_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.controls_scroll.setWidget(self.controls)
+        layout.addWidget(self.controls_scroll)
+        # Keep publication and cancel reachable while the parameter area scrolls.
+        actions = QtWidgets.QHBoxLayout()
+        actions.addStretch()
+        actions.addWidget(self.save)
+        actions.addWidget(self.cancel)
+        layout.addLayout(actions)
         self.status = QtWidgets.QLabel(); self.status.setWordWrap(True); layout.addWidget(self.status)
         self.caution = QtWidgets.QLabel(tr('A path is a manual reconstruction, not observed biological evidence. Confirm its shape before saving.'))
+        if self.creating:
+            self.caution.setText(tr('Draft mask: Cancel leaves measurements unchanged. Saving opens the new object for labeling.'))
         self.caution.setWordWrap(True); self.caution.setObjectName('muted'); layout.addWidget(self.caution)
         self.find.clicked.connect(self._find); self.add.clicked.connect(self._add_connection)
         self.undo.clicked.connect(self._undo); self.save.clicked.connect(self._save); self.cancel.clicked.connect(self.reject)
@@ -146,18 +232,29 @@ class MaskCorrectionDialog(QtWidgets.QDialog):
             attach_help(widget,'mask_correction')
         self.dataset, self.tile_name, self.identifiers = deepcopy(dataset),tile_name,list(identifiers)
         self.signature = dataset['measurement_signature']
-        self._run(lambda:correction_context(self.dataset,tile_name,self.identifiers,rows,
-                                           keep_separate=keep_separate),self._loaded)
+        if self.creating:
+            for widget in (self.save,self.tool,self.brush): attach_help(widget,'manual_object')
+            self.tool.setCurrentIndex(self.tool.findData('paint'))
+            self._run(lambda:contour_editor_context(self.dataset,tile_name,rows,contour_points),self._loaded)
+        else:
+            self._run(lambda:correction_context(self.dataset,tile_name,self.identifiers,rows,
+                                               keep_separate=keep_separate),self._loaded)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        if hasattr(self, 'controls_scroll'):
+            self.controls_scroll.setMaximumHeight(max(160, self.height() // 3))
         for button in getattr(self, '_action_buttons', ()):
             size_action(button, self.width())
 
     @staticmethod
     def _spin(low, high, value, step=1):
-        spin = ParameterSpinBox(); spin.setRange(low,high); spin.setValue(value); spin.setSingleStep(step)
-        spin.setMaximumWidth(95); return spin
+        spin = _EditorSpinBox(); spin.setRange(low,high); spin.setValue(value); spin.setSingleStep(step)
+        # Normalize a complete entry on Enter/focus loss. Normalizing its first
+        # digit while typing changed valid widths such as 21 into 31.
+        spin.setKeyboardTracking(False)
+        spin.setSizePolicy(QtWidgets.QSizePolicy.Policy.Minimum, QtWidgets.QSizePolicy.Policy.Fixed)
+        return spin
 
     @staticmethod
     def _odd(spin):
@@ -179,7 +276,9 @@ class MaskCorrectionDialog(QtWidgets.QDialog):
         self.model = context['model']
         self.viewer.set_image(context['path'], tr('Native mask correction'),
                               ruler_scale=(1, 1, context['pixel_um']))
-        if self.keep_separate:
+        if self.creating:
+            self._stroke_done(True)
+        elif self.keep_separate:
             for ident in self.model.selected_ids:
                 self.paint_target.addItem(f'#{ident}', ident)
             self.paint_target.addItem(tr('Across touched masks'), 'touched')
@@ -204,7 +303,12 @@ class MaskCorrectionDialog(QtWidgets.QDialog):
                                selected=len(self.model.selected_ids), changed=len(self.model.changed_ids())))
 
     def _stroke_done(self, changed):
-        if self.keep_separate:
+        if self.creating:
+            self._mask_stats=dict(count=component_count(self.model.mask),
+                added=int(np.count_nonzero(self.model.mask & ~self.model.original)),
+                removed=int(np.count_nonzero(self.model.original & ~self.model.mask)))
+            self._draw();self._status()
+        elif self.keep_separate:
             self._batch_changed()
         elif changed:
             self._refresh_ends()
@@ -275,7 +379,7 @@ class MaskCorrectionDialog(QtWidgets.QDialog):
 
     def _save(self):
         if self._task or not self.model or self._pending: return
-        self._run(self.model.validate, self._validated)
+        self._run(lambda:validate_new_object(self.model) if self.creating else self.model.validate(), self._validated)
 
     def _validated(self, _):
         self.operations = deepcopy(self.model.operations); self.accept()
@@ -293,7 +397,8 @@ class MaskCorrectionDialog(QtWidgets.QDialog):
         self.find.setEnabled(active and different and not self.compare.isChecked())
         self.add.setEnabled(active and self._pending is not None and not self.compare.isChecked())
         self.undo.setEnabled(active and not self.compare.isChecked() and bool(self._pending or self.model.operations) if self.model else False)
-        self.save.setEnabled(active and bool(self.model.operations) and self._pending is None and not self.compare.isChecked() if self.model else False)
+        self.save.setEnabled(active and (self.creating or bool(self.model.operations)) and self._pending is None and not self.compare.isChecked() if self.model else False)
+        self.cancel.setEnabled(active)
         self.paint_target.setEnabled(active and self.tool.currentData() == 'paint' and not self.compare.isChecked())
         if self.viewer.measurement_active:
             return

@@ -42,9 +42,9 @@ TOPIC_TEXT = {
          'החיתוך המוכן בסריג המקור, פיקסל מקור אחד לכל פיקסל בתמונה. השתמשו בו לבדיקה מדויקת, לעריכה ולאיתור עצמים שנמדדו. אריחים עד 32 מגה־פיקסל נטענים בסריג השמור המלא.')),
     'tile_ownership': (
         ('Ownership tab', 'Вкладка «Принадлежность»', 'לשונית שיוך פיקסלים'),
-        ('White means the native pixel belongs to this tile. Black marks padding or pixels outside its active ownership. Check this view when an object meets a tile edge.',
-         'Белый цвет означает, что исходный пиксель принадлежит этому тайлу. Чёрным показаны паддинг или пиксели за пределами действительной области тайла. Проверяйте эту вкладку, если объект подходит к границе.',
-         'לבן מציין שפיקסל המקור שייך לאריח. שחור מסמן ריפוד או פיקסלים מחוץ לתחום השיוך התקף. בדקו תצוגה זו כאשר עצם מגיע לגבול האריח.')),
+        ('White means the native pixel belongs to this tile. Black marks padding or pixels outside its active ownership. The caption shows the share of owned pixels. A fully white crop has 100% ownership. At a value close to 100%, zoom in at the edges to inspect small black areas. Open Native to see the specimen.',
+         'Белым показаны исходные пиксели, принадлежащие этому тайлу. Чёрным показаны поля или пиксели за пределами его активной области. В подписи указана доля принадлежащих тайлу пикселей. Полностью белый фрагмент означает 100%. Если доля близка к 100%, увеличьте край, чтобы увидеть небольшие чёрные участки. Сам образец виден на вкладке Native.',
+         'לבן מציין פיקסלים השייכים לאריח. שחור מסמן ריפוד או פיקסלים מחוץ לתחום השיוך הפעיל. הכיתוב מציג את שיעור הפיקסלים השייכים לאריח. חיתוך לבן כולו מציין שיוך של 100%. כשהערך קרוב ל־100%, הגדילו את הקצוות כדי לראות אזורים שחורים קטנים. פתחו את Native כדי לראות את הדגימה.')),
     'tile_polygons': (
         ('Polygons tab', 'Вкладка «Полигоны»', 'לשונית מצולעים'),
         ('Shows imported YOLO outlines on the model canvas. Its status distinguishes available outlines, empty TXT, missing TXT and invalid TXT. Check measurements in Segmentation → Objects.',

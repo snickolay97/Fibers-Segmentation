@@ -5,7 +5,7 @@ import weakref
 from .qt import QtCore, QtGui, QtWidgets, Signal
 from .i18n import tr, get_language, register_translations
 from .help import attach_help, help_label
-from .object_labels import CANONICAL_MANUAL_CLASSES
+from .object_labels import CANONICAL_MANUAL_CLASSES, object_key
 
 
 register_translations({
@@ -16,6 +16,15 @@ register_translations({
     '{number}: {name}. Assign this class and open the next object.':
         '{number}: {name}. Присвоить класс и открыть следующий объект.',
 })
+register_translations({
+    'Save mask for model review': 'Сохранить маску на проверку модели',
+    'The mask stays unclassified. Select saved masks in Review new objects.':
+        'Маска остаётся без класса. Выберите сохранённые маски в «Проверке новых объектов».',
+}, hebrew={
+    'Save mask for model review': 'שמירת מסכה לבדיקת המודל',
+    'The mask stays unclassified. Select saved masks in Review new objects.':
+        'המסכה נשארת ללא מחלקה. בחרו מסכות שמורות בבדיקת עצמים חדשים.',
+})
 
 
 class ObjectClassifier(QtWidgets.QWidget):
@@ -23,12 +32,14 @@ class ObjectClassifier(QtWidgets.QWidget):
     navigate = Signal(str)
     export_requested = Signal()
     snapshot_export_requested = Signal()
+    review_selection_changed = Signal(bool)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.language = get_language()
         self._row = None
         self._saved_class = None
+        self._review_keys, self._review_available = set(), True
         self._current = True
         self._assigned, self._total = 0, 0
         self._shortcut_scope = self
@@ -81,9 +92,13 @@ class ObjectClassifier(QtWidgets.QWidget):
         attach_help(self.save_next_button, 'manual_navigation')
         self.previous_button = QtWidgets.QPushButton()
         self.next_button = QtWidgets.QPushButton()
-        self.previous_button.setFixedWidth(40)
-        self.next_button.setFixedWidth(40)
+        for button, icon in ((self.previous_button, QtWidgets.QStyle.StandardPixmap.SP_ArrowLeft),
+                             (self.next_button, QtWidgets.QStyle.StandardPixmap.SP_ArrowRight)):
+            # The desktop scales global padding; a fixed 40 px width clips
+            # the entire contents at large UI scales. Let the style size icons.
+            button.setIcon(self.style().standardIcon(icon))
         self.unlabeled_button = QtWidgets.QPushButton()
+        self.unlabeled_button.setIcon(self.style().standardIcon(QtWidgets.QStyle.StandardPixmap.SP_ArrowForward))
         for button, direction in ((self.previous_button, 'previous'),
                                   (self.next_button, 'next'),
                                   (self.unlabeled_button, 'unlabeled')):
@@ -131,6 +146,14 @@ class ObjectClassifier(QtWidgets.QWidget):
         navigation.addWidget(self.next_button)
         navigation.addWidget(self.unlabeled_button, 1)
         layout.addLayout(navigation)
+        self.review_checkbox = QtWidgets.QCheckBox()
+        self.review_checkbox.clicked.connect(self.review_selection_changed.emit)
+        attach_help(self.review_checkbox, 'object_prediction_review')
+        review_line = QtWidgets.QHBoxLayout()
+        review_line.addWidget(self.review_checkbox)
+        review_line.addWidget(help_label('object_prediction_review'))
+        review_line.addStretch()
+        layout.addLayout(review_line)
         footer = QtWidgets.QHBoxLayout()
         footer.addWidget(self.progress_label, 1)
         footer.addWidget(self.advanced_toggle)
@@ -208,14 +231,16 @@ class ObjectClassifier(QtWidgets.QWidget):
         self.class_label.setText(self._text('Class'))
         self.save_button.setText(self._text('Save class'))
         self.save_next_button.setText(self._text('Save and next'))
-        self.previous_button.setText('←')
-        self.next_button.setText('→')
-        self.unlabeled_button.setText('↪ ' + self._text('Unclassified'))
+        self.previous_button.setText('')
+        self.next_button.setText('')
+        self.review_checkbox.setText(self._text('Save mask for model review'))
+        self.review_checkbox.setToolTip(self._text('The mask stays unclassified. Select saved masks in Review new objects.'))
+        self.unlabeled_button.setText(self._text('Unclassified'))
         for button,text in ((self.previous_button,'Previous'),(self.next_button,'Next'),
                             (self.unlabeled_button,'Next unclassified')):
             button.setToolTip(self._text(text))
             button.setAccessibleName(self._text(text))
-        self.export_button.setText(self._text('Export training CSV'))
+        self.export_button.setText(self._text('Export training CSV / Excel'))
         self.snapshot_export_button.setText(self._text('Export label snapshot (JSON)…'))
         self.set_progress(self._assigned, self._total)
         self._update_state()
@@ -238,6 +263,10 @@ class ObjectClassifier(QtWidgets.QWidget):
         self.progress_bar.setValue(self._assigned)
         self._update_state()
 
+    def set_review_selection(self, keys, *, available=True):
+        self._review_keys, self._review_available = set(keys), bool(available)
+        self._update_state()
+
     def set_enabled_current(self, current):
         self._current = bool(current)
         self._update_state()
@@ -246,6 +275,9 @@ class ObjectClassifier(QtWidgets.QWidget):
         # Stale measurements may still be browsable. The current flag gates
         # every labeling control and shortcut before it can emit a mutation.
         enabled = self._current and self._row is not None
+        review_key = object_key(self._row['Tile_Name'], self._row['Object_ID']) if self._row else None
+        self.review_checkbox.setChecked(review_key in self._review_keys)
+        self.review_checkbox.setEnabled(enabled and not self._saved_class and self._review_available)
         for widget in (self.class_combo, self.save_button, self.save_next_button):
             widget.setEnabled(enabled)
         for key, button in self.class_buttons.items():

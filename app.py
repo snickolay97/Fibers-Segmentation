@@ -5,10 +5,14 @@ import sys
 
 
 def _open_startup_window(default_path, preferences, *, explicit_path=None, language=None, smoke_test=False):
+    from src.desktop.startup_progress import report
+    from src.desktop.i18n import tr
+    report(55, tr('Loading interface…'))
     from src.desktop.editor_preferences import read_profile
     from src.desktop.i18n import tr
     from src.desktop.main_window import MainWindow, ProjectLockError
     from src.desktop.project import LAST_PROJECT_KEY, Project
+    report(75, tr('Opening project…'))
 
     notice = None
     if not explicit_path and not smoke_test:
@@ -16,6 +20,7 @@ def _open_startup_window(default_path, preferences, *, explicit_path=None, langu
         if isinstance(remembered, str) and Path(remembered).is_absolute():
             try:
                 project = Project.load(remembered)
+                report(85, tr('Building workspace…'))
                 return MainWindow(project, language=language, preferences=preferences)
             except (OSError, ValueError, ProjectLockError) as error:
                 # Keep the previous path so a project on a disconnected drive
@@ -31,6 +36,7 @@ def _open_startup_window(default_path, preferences, *, explicit_path=None, langu
         profile = read_profile(preferences)
         project = Project.create(path, name=tr('Fiber study'), settings=profile['processing'],
                                  calibration_mode=profile['calibration_mode'])
+    report(85, tr('Building workspace…'))
     window = MainWindow(project, language=language, preferences=preferences)
     if explicit_path and not smoke_test:
         preferences.setValue(LAST_PROJECT_KEY, project.path)
@@ -60,9 +66,16 @@ def main(argv=None):
         return 1
     fallback = 'The last project could not be opened. Opened the default project. {error}'
     register_translations({'Fiber study': 'Исследование волокон',
+                           'Starting SoLoData…': 'Запуск SoLoData…',
+                           'Opening project…': 'Открытие проекта…',
+                           'Loading interface…': 'Загрузка интерфейса…',
+                           'Building workspace…': 'Подготовка рабочего окна…',
                            'SoLoData — startup error': 'SoLoData — ошибка запуска',
                            fallback: 'Не удалось открыть последний проект. Открыт проект по умолчанию. {error}'},
-                          hebrew={fallback: 'לא ניתן לפתוח את הפרויקט האחרון. פרויקט ברירת המחדל נפתח. {error}'})
+                          hebrew={'Starting SoLoData…': 'הפעלת SoLoData…', 'Opening project…': 'פתיחת פרויקט…',
+                                  'Loading interface…': 'טעינת הממשק…',
+                                  'Building workspace…': 'הכנת סביבת העבודה…',
+                                  fallback: 'לא ניתן לפתוח את הפרויקט האחרון. פרויקט ברירת המחדל נפתח. {error}'})
     root = Path(__file__).resolve().parent
     set_windows_app_identity()
     application = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv[:1])
@@ -73,11 +86,16 @@ def main(argv=None):
     preferences = QtCore.QSettings('FiberLab', 'Desktop')
     language = args.language or str(preferences.value('language', 'en'))
     set_language(language if language in ('en', 'ru', 'he') else 'en')
+    from src.desktop.startup_progress import report, show_if_needed
+    if not args.smoke_test:
+        show_if_needed()
     try:
         window = _open_startup_window(root / 'data' / 'projects' / 'default' / 'project.json', preferences,
                                       explicit_path=args.project, language=args.language, smoke_test=args.smoke_test)
         configure_taskbar_window(window)
         window.show()
+        application.processEvents()
+        report(100, tr('Ready'), done=True)
         if args.smoke_test:
             QtCore.QTimer.singleShot(300, window.close)
         status = application.exec()
@@ -86,6 +104,7 @@ def main(argv=None):
         QtCore.QCoreApplication.sendPostedEvents(window, QtCore.QEvent.Type.DeferredDelete)
         return status
     except Exception as error:
+        report(100, tr('SoLoData — startup error'), done=True)
         if args.smoke_test:
             print(str(error), file=sys.stderr)
         else:

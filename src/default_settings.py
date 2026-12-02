@@ -41,6 +41,24 @@ PIXEL_SEGMENTATION_DEFAULTS = MappingProxyType({
     'samples_per_label': 4096,
     'max_tile_pixels': 32_000_000,
 })
+ANNOTATION_DEFAULTS_VERSION = 2
+SEGMENTATION_TRAINING_DEFAULTS_VERSION = 1
+SEGMENTATION_TRAINING_DEFAULTS = MappingProxyType({
+    'device': 'cpu', 'epochs': 10, 'patience': 3, 'learning_rate': 0.0001, 'seed': 42,
+})
+ANNOTATION_DEFAULTS = MappingProxyType({
+    'region_size': 2048,
+    'max_region_side': 4096,
+    'max_sam_pixels': 4_194_304,
+    'brush_width': 7,
+    'max_undo_bytes': 128 * 1024**2,
+    'sam_device': 'cpu',
+    'sam_profile': 'vit_b',
+    'sam_auto_preview': True,
+    'amg_points_per_side': 16,
+    'amg_points_per_batch': 4,
+    'max_proposals': 256,
+})
 STRAIGHT_SHIFT_FIELDS = ('straight_shift_left', 'straight_shift_right')
 FACTORY_DEFAULTS = MappingProxyType({
     'target_size': 1500,

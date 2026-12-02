@@ -12,6 +12,7 @@ from .qt import QtCore, QtGui, QtWidgets, Signal
 from .i18n import tr, get_language, register_translations
 from .object_labels import CANONICAL_MANUAL_CLASSES, object_key
 from .widgets import image_pool
+from .help import attach_help, help_label
 
 
 register_translations({
@@ -35,6 +36,13 @@ register_translations({
         'Скрыть объекты с присвоенным классом. После назначения выбирается следующий видимый объект.',
     '{visible} / {total} objects · {assigned} classified':
         '{visible} / {total} объектов · с классом: {assigned}',
+})
+register_translations({
+    'Classified only': 'Только с классом',
+    'Show only objects with a saved manual class.': 'Показывать только объекты с сохранённым ручным классом.',
+}, hebrew={
+    'Classified only': 'רק מסווגים',
+    'Show only objects with a saved manual class.': 'הצגת עצמים עם מחלקה ידנית שמורה בלבד.',
 })
 
 
@@ -195,11 +203,14 @@ class ObjectReviewGallery(QtWidgets.QWidget):
         self._selected_key = None
         self._selection_guard = False
         self._ensure_selection_pending = False
+        self._pending_review_restore = None
+        self._review_revision = 0
         self.tile_filter = QtWidgets.QComboBox()
         self.tile_filter.setMinimumContentsLength(12)
         self.tile_filter.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.search = QtWidgets.QLineEdit()
         self.unclassified_only = QtWidgets.QCheckBox()
+        self.classified_only = QtWidgets.QCheckBox()
         self.summary = QtWidgets.QLabel()
         self.summary.setWordWrap(True)
         self.summary.setObjectName('muted')
@@ -224,25 +235,34 @@ class ObjectReviewGallery(QtWidgets.QWidget):
         self.view.setBatchSize(120)
         self.view.viewport().installEventFilter(self)
         self.view.installEventFilter(self)
+        for bar in (self.view.verticalScrollBar(), self.view.horizontalScrollBar()):
+            bar.installEventFilter(self)
+            bar.sliderPressed.connect(self._cancel_review_restore)
         self._model = _GalleryModel(self)
         self.view.setModel(self._model)
         self.view.setItemDelegate(_ObjectCardDelegate(self))
         self.view.selectionModel().currentChanged.connect(self._current_changed)
         self.tile_filter.currentIndexChanged.connect(self.apply_filter)
         self.search.textChanged.connect(self.apply_filter)
-        self.unclassified_only.toggled.connect(self.apply_filter)
+        self.unclassified_only.toggled.connect(lambda checked: self._class_filter_changed(self.classified_only, checked))
+        self.classified_only.toggled.connect(lambda checked: self._class_filter_changed(self.unclassified_only, checked))
         self._help_badges = []
         line = QtWidgets.QHBoxLayout()
         line.addWidget(self.tile_filter,1)
         line.addWidget(self._help(self.tile_filter, 'Show crops from one tile, or review all tiles together.'))
-        line.addWidget(self.unclassified_only)
-        line.addWidget(self._help(self.unclassified_only, 'Hide objects with an assigned class. After assignment, the next visible object is selected.'))
+        class_line = QtWidgets.QHBoxLayout()
+        class_line.addWidget(self.classified_only)
+        class_line.addWidget(self._help(self.classified_only, 'Show only objects with a saved manual class.'))
+        class_line.addWidget(self.unclassified_only)
+        class_line.addWidget(self._help(self.unclassified_only, 'Hide objects with an assigned class. After assignment, the next visible object is selected.'))
+        class_line.addStretch()
         search_line = QtWidgets.QHBoxLayout()
         search_line.addWidget(self.search,1)
         search_line.addWidget(self._help(self.search, 'Search by tile name, object ID, or assigned class. This does not change saved data.'))
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addLayout(line)
+        layout.addLayout(class_line)
         layout.addLayout(search_line)
         layout.addWidget(self.summary)
         layout.addWidget(self.view, 1)
@@ -254,11 +274,8 @@ class ObjectReviewGallery(QtWidgets.QWidget):
         return tr(text, language=self.language, **values)
 
     def _help(self, widget, text):
-        badge = QtWidgets.QLabel('?')
-        badge.setObjectName('helpBadge')
-        badge.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        badge.setFixedSize(20,20)
-        badge.setCursor(QtCore.Qt.CursorShape.WhatsThisCursor)
+        badge = help_label('manual_navigation')
+        attach_help(widget, 'manual_navigation')
         self._help_badges.append((widget, badge, text))
         return badge
 
@@ -299,6 +316,7 @@ class ObjectReviewGallery(QtWidgets.QWidget):
         self.tile_filter.blockSignals(False)
         self.search.setPlaceholderText(self._text('Search objects or classes'))
         self.unclassified_only.setText(self._text('Unclassified only'))
+        self.classified_only.setText(self._text('Classified only'))
         for widget, badge, text in self._help_badges:
             widget.setToolTip(self._text(text))
             badge.setToolTip(self._text(text))
@@ -352,20 +370,110 @@ class ObjectReviewGallery(QtWidgets.QWidget):
 
     def filter_state(self):
         return dict(tile=self.tile_filter.currentData(), search=self.search.text(),
-                    unclassified=self.unclassified_only.isChecked())
+                    unclassified=self.unclassified_only.isChecked(), classified=self.classified_only.isChecked())
+
+    def capture_review_state(self):
+        """Keep the selected card's viewport offset independently of Qt row indices."""
+        rect = self.view.visualRect(self.view.currentIndex())
+        visible = rect.isValid() and rect.intersects(self.view.viewport().rect())
+        return dict(filters=self.filter_state(), selected_key=self._selected_key,
+                    selected_top=rect.top() if visible else None)
+
+    def _search_matches(self, row, query):
+        manual = self._manual_class(row)
+        words = str(row.get('Tile_Name', '')) + ' ' + str(row.get('Object_ID', ''))
+        words += ' ' + str(manual or '') + ' ' + self._class_name(manual)
+        return not query or query in words.casefold()
+
+    def restore_review_state(self, state, tile_name, object_id):
+        """Reveal a corrected stable ID, relaxing only filters that now hide it."""
+        key = object_key(tile_name, object_id)
+        row = self._rows_by_key.get(key)
+        if row is None:
+            return False, False
+        original = dict(state.get('filters') or self.filter_state())
+        filters = dict(original)
+        if filters.get('tile') not in (None, row.get('Tile_Name')):
+            filters['tile'] = None
+        manual = self._manual_class(row)
+        if filters.get('classified') and not manual:
+            filters['classified'] = False
+        if filters.get('unclassified') and manual:
+            filters['unclassified'] = False
+        if not self._search_matches(row, str(filters.get('search') or '').strip().casefold()):
+            filters['search'] = ''
+        self.set_filter_state(filters)
+        found = self.select_object(tile_name, object_id)
+        if found:
+            self._restore_review_position(state, key)
+        return found, filters != original
+
+    def _cancel_review_restore(self):
+        self._pending_review_restore = None
+        self._ensure_selection_pending = False
+
+    def _restore_review_position(self, state, key):
+        # A popup may edit a captured object after the main selection changed.
+        # Its unrelated viewport offset must not move the corrected target off screen.
+        top = state.get('selected_top') if state.get('selected_key') == key else None
+        request = dict(key=key, top=top, token=self._token, revision=self._review_revision, attempts=0)
+        self._pending_review_restore = request
+        QtCore.QTimer.singleShot(0, lambda: self._apply_review_position(request))
+
+    def _apply_review_position(self, request):
+        if self._pending_review_restore is not request:
+            return
+        try:
+            self.view.objectName()
+        except RuntimeError:
+            self._pending_review_restore = None
+            return
+        if (self._disposed or request['token'] != self._token
+                or request['revision'] != self._review_revision or self._selected_key != request['key']):
+            self._pending_review_restore = None
+            return
+        position = self._visible_indexes.get(request['key'])
+        if position is None:
+            self._pending_review_restore = None
+            return
+        index = self._model.index(position, 0)
+        rect = self.view.visualRect(index)
+        last = self.view.visualRect(self._model.index(len(self.visible_rows)-1, 0))
+        # Model resets queue icon batches. Wait for complete geometry instead
+        # of restarting layout or restoring a scrollbar against its first batch.
+        if (not self.view.isVisible() or not rect.isValid() or not last.isValid()) and request['attempts'] < 200:
+            request['attempts'] += 1
+            QtCore.QTimer.singleShot(10, lambda: self._apply_review_position(request))
+            return
+        self._pending_review_restore = None
+        self._ensure_selection_pending = False
+        if rect.isValid() and isinstance(request['top'], int):
+            bar = self.view.verticalScrollBar()
+            bar.setValue(bar.value() + rect.top() - request['top'])
+        else:
+            self.view.scrollTo(index, QtWidgets.QAbstractItemView.ScrollHint.PositionAtCenter)
+
+    def _class_filter_changed(self, other, checked):
+        if checked:
+            with QtCore.QSignalBlocker(other):
+                other.setChecked(False)
+        self.apply_filter()
 
     def set_filter_state(self, state):
         state = state or {}
-        for widget in (self.tile_filter, self.search, self.unclassified_only):
+        for widget in (self.tile_filter, self.search, self.unclassified_only, self.classified_only):
             widget.blockSignals(True)
         self.tile_filter.setCurrentIndex(max(0, self.tile_filter.findData(state.get('tile'))))
         self.search.setText(str(state.get('search') or ''))
         self.unclassified_only.setChecked(bool(state.get('unclassified')))
-        for widget in (self.tile_filter, self.search, self.unclassified_only):
+        self.classified_only.setChecked(bool(state.get('classified')) and not self.unclassified_only.isChecked())
+        for widget in (self.tile_filter, self.search, self.unclassified_only, self.classified_only):
             widget.blockSignals(False)
         self.apply_filter()
 
     def apply_filter(self, *_args):
+        self._cancel_review_restore()
+        self._review_revision += 1
         prior_key = self._selected_key
         had_visible = bool(self.visible_rows)
         prior_position = self._visible_indexes.get(prior_key, 0)
@@ -376,9 +484,9 @@ class ObjectReviewGallery(QtWidgets.QWidget):
                 return False
             if self.unclassified_only.isChecked() and manual:
                 return False
-            words = str(row.get('Tile_Name', '')) + ' ' + str(row.get('Object_ID', ''))
-            words += ' ' + str(manual or '') + ' ' + self._class_name(manual)
-            return not query or query in words.casefold()
+            if self.classified_only.isChecked() and not manual:
+                return False
+            return self._search_matches(row, query)
         visible = [row for row in self.rows if matches(row)]
         # The old Qt row indices refer to a different view after the reset.
         # Restore selection by object identity, or keep its position if the
@@ -417,6 +525,11 @@ class ObjectReviewGallery(QtWidgets.QWidget):
         if position is None:
             return False
         index = self._model.index(position, 0)
+        # A pointer selection is reflected through the feature table and back
+        # into this view. Re-selecting its current index would scroll during
+        # the mouse gesture and restart the batched icon layout unnecessarily.
+        if self._selected_key == key and self.view.currentIndex() == index:
+            return True
         self.view.setCurrentIndex(index)
         self.view.scrollTo(index, QtWidgets.QAbstractItemView.ScrollHint.EnsureVisible)
         if self._selected_key != key:
@@ -432,14 +545,18 @@ class ObjectReviewGallery(QtWidgets.QWidget):
 
     def ensure_selection_visible(self):
         """Resolve card geometry after deferred dock/viewport column changes."""
+        if not self._ensure_selection_pending:
+            return
         self._ensure_selection_pending = False
-        if self._disposed or self._selected_key is None:
+        if self._disposed or self._selected_key is None or self._pending_review_restore is not None:
             return
         position = self._visible_indexes.get(self._selected_key)
         if position is None:
             return
         try:
-            self.view.doItemsLayout()
+            # QListView finishes its own deferred/batched geometry. Forcing a
+            # fresh layout here discards every batch after the first 120 cards
+            # and clamps a deep scroll position before those rows exist again.
             self.view.scrollTo(self._model.index(position,0),QtWidgets.QAbstractItemView.ScrollHint.EnsureVisible)
         except RuntimeError:
             # A pending timer may outlive an old workspace during language
@@ -451,6 +568,8 @@ class ObjectReviewGallery(QtWidgets.QWidget):
             return
         if index.isValid() and 0 <= index.row() < len(self.visible_rows):
             row = self.visible_rows[index.row()]
+            if self._key(row) != self._selected_key:
+                self._cancel_review_restore()
             self._selected_key = self._key(row)
             self.row_selected.emit(self._display_row(row))
         else:
@@ -476,6 +595,9 @@ class ObjectReviewGallery(QtWidgets.QWidget):
 
     def eventFilter(self, watched, event):
         view = getattr(self, 'view', None)
+        if view is not None and watched in (view, view.viewport(), view.verticalScrollBar(), view.horizontalScrollBar()):
+            if event.type() in (QtCore.QEvent.Type.MouseButtonPress, QtCore.QEvent.Type.Wheel, QtCore.QEvent.Type.KeyPress):
+                self._cancel_review_restore()
         if view is not None and (watched is view or watched is view.viewport()) and event.type() in (QtCore.QEvent.Type.Resize, QtCore.QEvent.Type.Show):
             self._schedule_selection_visibility()
         if watched is view and event.type() == QtCore.QEvent.Type.KeyPress:
@@ -558,6 +680,7 @@ class ObjectReviewGallery(QtWidgets.QWidget):
         self.view.viewport().update()
 
     def dispose(self):
+        self._cancel_review_restore()
         self._disposed = True
         self._token += 1
         for task in self._tasks.values():
