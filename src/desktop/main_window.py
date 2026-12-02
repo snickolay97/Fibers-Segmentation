@@ -1253,6 +1253,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.check_black_button = self._button(tr('Check black tiles'),self.check_black_tiles)
         attach_help(self.check_black_button,'black_tiles')
         map_actions.addWidget(self.check_black_button)
+        wall_review = self._button(tr('Review by working area'), self.open_wall_review)
+        map_actions.addWidget(attach_help(wall_review, 'wall_review'))
         map_actions.addWidget(self._button(tr("Обновить карту"), self.rebuild_overview))
         self.detailed_map_button = self._button(tr("Detailed boundary map…"), self.open_detailed_map)
         attach_help(self.detailed_map_button, "detailed_map")
@@ -2403,6 +2405,24 @@ class MainWindow(QtWidgets.QMainWindow):
             self._dataset_changed()
         except Exception as exc:
             self._error(exc)
+
+    def open_wall_review(self):
+        from .wall_review import WallReviewDialog
+        dataset = self._require_dataset()
+        if dataset is None:
+            return
+        try:
+            dialog = WallReviewDialog(self, self.project, dataset)
+            try:
+                if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+                    return
+                result = self.service.exclusion(self.project, dataset['id'], dialog.result_ids, excluded=True)
+            finally:
+                dialog.deleteLater()
+            self._log(tr('Confirmed tile exclusions: {count}', count=result['count']))
+            self._dataset_changed()
+        except (OSError, ValueError, RuntimeError) as error:
+            self._error(error)
 
     def rebuild_overview(self):
         dataset = self._require_dataset()

@@ -21,6 +21,7 @@ from scipy.ndimage import gaussian_filter1d, map_coordinates
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.black_tiles import STATE_FILE, exclusion_state
+from src.tile_wall import signal_in_raw
 from src.image_io import inspect_tiff, open_tiff_array, tiff_plane
 from src.partition_geometry import dataset_path, read_manifest
 from src.tile_edits import (ACTIVE_EDITS_FILE, active_tile_edits, effective_tile_record,
@@ -107,33 +108,6 @@ def wall_trace(image, guide, inward_sign, min_contrast, search):
         if abs(closest - endpoint) <= 22:
             support[min(closest, endpoint):max(closest, endpoint) + 1] = True
     return traced, support, accepted
-
-
-def signal_in_raw(raw, box, valid):
-    """Flag coherent departures from local background as possible objects."""
-    x1, y1, x2, y2 = box
-    halo = 32
-    left, top = max(0, x1 - halo), max(0, y1 - halo)
-    patch = np.asarray(raw[top:min(raw.shape[0], y2 + halo), left:min(raw.shape[1], x2 + halo)])
-    pixels = raw[y1:y2, x1:x2]
-    local = cv2.blur(patch.astype('float32'), (31, 31))
-    local = local[y1 - top:y2 - top, x1 - left:x2 - left]
-    difference = pixels.astype('float32') - local
-    exposed = valid & (pixels > 0)
-    if not np.any(exposed):
-        return False, 0, 0.0
-    low, high = np.quantile(difference[exposed], [0.16, 0.84])
-    threshold = max(7.0, 4.5 * float((high - low) / 2))
-    strongest_count = 0
-    for polarity in (1, -1):
-        contrast = polarity * difference
-        mask = np.uint8(exposed & (contrast >= threshold))
-        _, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
-        strong_labels = np.unique(labels[contrast >= max(15.0, 1.8 * threshold)])
-        for index, (_, _, width, height, area) in enumerate(stats[1:], start=1):
-            if area >= 8 or (area >= 4 and max(width, height) >= 4) or (area >= 3 and index in strong_labels):
-                strongest_count += 1
-    return strongest_count > 0, strongest_count, threshold
 
 
 def score_tiles(raw, view, walls, wall_support, records, dataset, step, guard, search, occupancy):

@@ -787,13 +787,17 @@ TOPICS['settings']['paragraphs'] += (_t('Startup displays a small progress windo
 from .training_help import install as _install_training_annotation_help
 _install_training_annotation_help(TOPICS, _t, _RELATED)
 
+from .wall_review_text import HELP as _WALL_REVIEW_HELP
+TOPICS['wall_review'] = dict(title=_t('Review by working area', 'Отбор по рабочей области', 'בדיקה לפי אזור העבודה'),
+                            paragraphs=(_t(*_WALL_REVIEW_HELP),), parameters=())
+
 _HELP_FOLDERS = (
     (_t('01 · Start and sources', '01 · Начало и исходники', '01 · התחלה ומקורות'), ('getting_started', 'sources', 'database')),
     (_t('02 · Preparation', '02 · Подготовка', '02 · הכנה'),
      ('preparation', 'prep_source', 'prep_filtering', 'prep_mask', 'prep_resolution', 'source_viewer', 'channel_composite')),
     (_t('03 · Tiles', '03 · Тайлы', '03 · אריחים'),
      ('tiles', 'tile_overview', 'tile_model', 'tile_native', 'tile_ownership', 'tile_polygons',
-      'black_tiles', 'tile_editor', 'editor_cursor')),
+      'black_tiles', 'wall_review', 'tile_editor', 'editor_cursor')),
     (_t('04 · Segmentation', '04 · Сегментация', '04 · פילוח'),
      ('segmentation', 'segmentation_review', 'merge_objects', 'mask_correction', 'delete_masks', 'pixel_segmentation',
       'training_annotations', 'local_sam', 'segmentation_feedback_training')),
