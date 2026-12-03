@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import NamedTuple
 
 import cv2
 import numpy as np
@@ -83,6 +84,17 @@ def intersects_annotations(box, regions):
     return False
 
 
+class ReviewRow(NamedTuple):
+    action: str
+    tile_id: int
+    box: tuple[int, int, int, int]
+    inside: float
+    mask_path: Path
+    mask_revision: tuple
+    training_path: Path
+    eligible: bool
+
+
 def scan_outline(path, base, dataset, identity, points, guard, project_root, source_regions=(), *, mode=KEEP_AREA):
     revision = review_revision(path, base, dataset)
     signature = service.source_signature(path)
@@ -127,12 +139,15 @@ def scan_outline(path, base, dataset, identity, points, guard, project_root, sou
                          or intersects_annotations(box, source_regions))
             action, inside = assess_tile(raw, box, valid, outline, guard, protected=bool(protected), mode=mode)
             if action not in ('inside', 'outside'):
-                rows.append((action, record['id'], box, 100 * inside / owned, mask_path, mask_revision, training))
+                on_exclusion_side = inside == (0 if mode == KEEP_AREA else owned)
+                eligible = on_exclusion_side and action in ('candidate', 'signal', 'boundary', 'glare')
+                rows.append(ReviewRow(action, record['id'], box, 100 * inside / owned,
+                                      mask_path, mask_revision, training, eligible))
     finally:
         _close_mapping(source)
     if revision != review_revision(path, base, dataset):
         raise ValueError(tr('The review inputs changed. Review the tiles again.'))
-    return revision, sorted(rows, key=lambda row: (row[0] != 'candidate', row[1]))
+    return revision, sorted(rows, key=lambda row: (not row.eligible, row.action != 'candidate', row.tile_id))
 
 
 class _Signals(QtCore.QObject):
@@ -166,6 +181,7 @@ class WallReviewDialog(QtWidgets.QDialog):
         self.outline_key = f'{self.channel}:{self.plane}'
         self.mode = KEEP_AREA
         self._drafts = {}
+        self._inspected = set()
         self.result_ids = []
         self.step = self.revision = self._task = None
         self._review_key = None
@@ -341,6 +357,7 @@ class WallReviewDialog(QtWidgets.QDialog):
 
     def _clear_review(self):
         self.revision = self._review_key = None
+        self._inspected.clear()
         self.tiles.clear()
         self.overview.set_polygons([])
         self.detail.clear(tr('Select a proposal to inspect the original pixels.'))
@@ -426,41 +443,60 @@ class WallReviewDialog(QtWidgets.QDialog):
             raise ValueError(tr('The review inputs changed. Review the tiles again.'))
         self.revision, rows = result
         self._review_key = selection
-        titles = {'candidate': 'Proposed exclusion', 'protected': 'Keep · saved edit or annotation',
-                  'signal': 'Keep · possible structure', 'boundary': 'Keep · near or across the outline',
-                  'glare': 'Keep · bright area'}
+        review_titles = {'candidate': 'Proposed exclusion', 'signal': 'Inspect · possible structure',
+                         'boundary': 'Inspect · close to the outline', 'glare': 'Inspect · bright area'}
         for row in rows:
-            action, tile_id, _, inside, *_ = row
-            item = QtWidgets.QListWidgetItem(tr('Tile {id} · {reason}', id=tile_id, reason=tr(titles[action])))
-            item.setToolTip(tr('{inside:.1f}% of owned pixels inside the outline', inside=inside))
+            if row.eligible:
+                title = review_titles[row.action]
+            elif row.action == 'protected':
+                title = 'Keep · saved edit or annotation'
+            elif 0 < row.inside < 100:
+                title = 'Keep · crosses the outline'
+            else:
+                title = 'Keep · bright area'
+            item = QtWidgets.QListWidgetItem(tr('Tile {id} · {reason}', id=row.tile_id, reason=tr(title)))
+            item.setToolTip(tr('{inside:.1f}% of owned pixels inside the outline', inside=row.inside))
             item.setData(QtCore.Qt.ItemDataRole.UserRole, row)
+            item.setFlags(item.flags() & ~QtCore.Qt.ItemFlag.ItemIsUserCheckable)
             self.tiles.addItem(item)
-        candidates = sum(row[0] == 'candidate' for row in rows)
-        self.status.setText(tr('{count} candidates. Open the original crop to check a tile.',
-                               count=candidates) if candidates else tr('No eligible exclusions for this outline.'))
+        candidates = sum(row.eligible and row.action == 'candidate' for row in rows)
+        manual = sum(row.eligible and row.action != 'candidate' for row in rows)
+        self.status.setText(tr('Proposals: {candidates}. Manual review: {manual}. Open the original crop before checking a tile.',
+                               candidates=candidates, manual=manual) if candidates or manual else
+                            tr('No eligible exclusions for this outline.'))
 
     def _inspect(self, item, _previous):
         if item is None or self._task is not None:
             return
-        action, _, box, *_ = item.data(QtCore.Qt.ItemDataRole.UserRole)
-        x1, y1, x2, y2 = box
+        row = item.data(QtCore.Qt.ItemDataRole.UserRole)
+        x1, y1, x2, y2 = row.box
         display_box = [(x / self.source_width, y / self.source_height) for x, y in
                        ((x1, y1), (x2, y1), (x2, y2), (x1, y2))]
         self.overview.set_polygons([dict(class_id=1, points=display_box)])
         self.detail.clear(tr('Loading original pixels…'))
-        self._busy(lambda: read_tiff_region(self.path, self.channel, self.plane, box),
-                   lambda pixels: self._show_detail(item, action, pixels))
+        self._busy(lambda: read_tiff_region(self.path, self.channel, self.plane, row.box),
+                   lambda pixels: self._show_detail(item, row, pixels))
 
-    def _show_detail(self, item, action, pixels):
+    def _show_detail(self, item, row, pixels):
         if item is not self.tiles.currentItem():
             return
-        self.detail.set_grayscale_pixels(pixels, tr('Original crop · keep measurable fibers'))
-        if action == 'candidate' and item.checkState() != QtCore.Qt.CheckState.Checked:
+        caption = ('Original crop · check only when there are no measurable objects' if row.eligible else
+                   'Original crop · keep measurable fibers')
+        self.detail.set_grayscale_pixels(pixels, tr(caption))
+        if row.eligible and row.tile_id not in self._inspected:
+            self._inspected.add(row.tile_id)
+            item.setFlags(item.flags() | QtCore.Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(QtCore.Qt.CheckState.Unchecked)
 
     def _checked(self):
-        return [self.tiles.item(i).data(QtCore.Qt.ItemDataRole.UserRole) for i in range(self.tiles.count())
-                if self.tiles.item(i).checkState() == QtCore.Qt.CheckState.Checked]
+        rows = []
+        for i in range(self.tiles.count()):
+            item = self.tiles.item(i)
+            if item.checkState() == QtCore.Qt.CheckState.Checked:
+                row = item.data(QtCore.Qt.ItemDataRole.UserRole)
+                if row.eligible and row.tile_id in self._inspected:
+                    rows.append(row)
+        return rows
 
     def _update_apply(self, *_):
         self.apply.setEnabled(self._task is None and self.revision is not None and bool(self._checked()))
@@ -471,16 +507,16 @@ class WallReviewDialog(QtWidgets.QDialog):
             regions = annotated_source_regions(self.project, self.identity)
             if (not checked or self._review_key != self._selection_key()
                     or self.revision != review_revision(self.path, self.base, self.dataset)
-                    or any(row[0] != 'candidate' or file_revision(row[4]) != row[5]
-                           or next(row[6].glob('Annotation_*/annotation.json'), None) is not None
-                           or intersects_annotations(row[2], regions) for row in checked)):
+                    or any(file_revision(row.mask_path) != row.mask_revision
+                           or next(row.training_path.glob('Annotation_*/annotation.json'), None) is not None
+                           or intersects_annotations(row.box, regions) for row in checked)):
                 raise ValueError(tr('The review inputs changed. Review the tiles again.'))
         except (OSError, ValueError) as error:
             self.status.setText(str(error))
             self.revision = None
             self._update_apply()
             return
-        self.result_ids = [row[1] for row in checked]
+        self.result_ids = [row.tile_id for row in checked]
         self.accept()
 
     def done(self, result):

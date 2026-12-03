@@ -213,6 +213,40 @@ class WallReviewWorkflowTests(unittest.TestCase):
         reopened.noise_area.click()
         self.assertEqual(reopened._geometry(), noise_outline)
 
+    def test_outside_signal_can_be_reviewed_but_crossing_and_annotated_tiles_stay_active(self):
+        from src.desktop import service
+        from src.desktop.qt import QtCore
+
+        dialog = self.open_dialog()
+        self.click_outline(dialog, [(105, 6), (148, 6), (148, 94), (105, 94)])
+        dialog.scan.click()
+        self.drain()
+        rows = self.proposals(dialog)
+        check_role = QtCore.Qt.ItemDataRole.CheckStateRole
+        self.assertIsNone(rows[2].data(check_role))
+        with patch('src.desktop.wall_review.read_tiff_region', side_effect=OSError('Synthetic preview failure')):
+            dialog.tiles.setCurrentItem(rows[2])
+            self.drain()
+        self.assertIsNone(rows[2].data(check_role))
+        rows[2].setCheckState(QtCore.Qt.CheckState.Checked)
+        self.assertFalse(dialog.apply.isEnabled())
+        rows[2].setData(check_role, None)
+        for tile_id in (3, 4):
+            dialog.tiles.setCurrentItem(rows[tile_id])
+            self.drain()
+            self.assertIsNone(rows[tile_id].data(check_role))
+
+        dialog.tiles.setCurrentItem(rows[2])
+        self.drain()
+        self.assertIsNotNone(rows[2].data(check_role), 'A wholly outside tile must be reviewable after inspection')
+        self.assertFalse(dialog.apply.isEnabled())
+        rows[2].setCheckState(QtCore.Qt.CheckState.Checked)
+        self.assertTrue(dialog.apply.isEnabled())
+        dialog.apply.click()
+        self.assertEqual(dialog.result_ids, [2])
+        self.assertEqual(service.exclusion(self.project, 'dataset', dialog.result_ids)['count'], 1)
+        self.assertEqual([record['id'] for record in service.tile_records(self.dataset) if record['excluded']], [2])
+
     def test_noisy_area_proposals_cannot_carry_over_to_working_area(self):
         from src.desktop.qt import QtCore
 
