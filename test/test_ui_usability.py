@@ -117,7 +117,7 @@ class UsabilityTests(unittest.TestCase):
         self.assertEqual(self.window.sidebar.currentRow(), 3)
         # Review segmentation first, then enter the separate labeling stage.
         self.window.sidebar.setCurrentRow(4)
-        self.assertEqual(self.window.labels_mode.currentData(), 'auto')
+        self.assertEqual(self.window.selected_dataset()['labels_mode'], 'auto')
         gallery = self.window.object_gallery
         self.assertGreaterEqual(len(gallery.visible_rows), 6)
         target = gallery.visible_rows[-2]

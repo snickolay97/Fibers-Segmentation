@@ -94,7 +94,9 @@ class SegmentationReviewTests(unittest.TestCase):
         self.window.set_context(self.dataset,service.tile_records(self.dataset),[],True)
         image_pool().waitForDone(10000);self.app.processEvents()
         self.assertTrue(self.window.draw_button.isEnabled())
+        self.window.tabs.setCurrentWidget(self.window.model_view)
         self.window.draw_button.click()
+        self.assertTrue(self.window.tabs.currentWidget().isAncestorOf(self.window.objects_view))
         contour=self.window.objects_view.polygon
         contour.points=[QtCore.QPointF(x,y) for x,y in ((10,10),(30,10),(30,20),(10,20))]
         contour.closed=True;contour._redraw()
@@ -256,23 +258,11 @@ class SegmentationReviewTests(unittest.TestCase):
         review.tabs.setCurrentIndex(2)
         self.app.processEvents()
         self.assertTrue(review.objects_view.isVisible())
-        review.tabs.setCurrentIndex(3)
-        self.app.processEvents()
-        self.assertIn('No YOLO annotation file', review.polygons_status.text())
-        from src.desktop.yolo_preview import show_yolo_polygons
-        labels = self.root / 'preview_labels'
-        labels.mkdir()
-        txt = labels / (Path(review.record['filename']).stem + '.txt')
-        context = dict(review.dataset, labels_dir=str(labels))
-        for body, expected, count in (
-            ('', 'Empty YOLO TXT', 0),
-            ('0 .1 .2 .3 .4 .5 .6', 'Imported YOLO outlines: 1', 1),
-            ('0 nan .2 .3 .4 .5 .6', 'Cannot display YOLO annotations', 0),
-        ):
-            txt.write_text(body, encoding='utf8')
-            show_yolo_polygons(review.polygons_view, review.polygons_status, context, review.record)
-            self.assertIn(expected, review.polygons_status.text())
-            self.assertEqual(len(review.polygons_view._polygons), count)
+        self.assertEqual([review.tabs.tabText(i) for i in range(review.tabs.count())],
+                         ['Native', 'Model', 'Objects', 'Compare'])
+        tiles = self.window.tile_tabs
+        self.assertEqual([tiles.tabText(i) for i in range(tiles.count())],
+                         ['Overview', 'Model', 'Native', 'Tile mask'])
         review.tabs.setCurrentIndex(review.tabs.count() - 1)
         self.app.processEvents()
         self.assertTrue(review.native_view.isVisible())
@@ -317,6 +307,23 @@ class SegmentationReviewTests(unittest.TestCase):
         self.assertIs(review.objects_view._pixmap_item, frame)
         self.assertEqual(len(review._objects), 2)
         self.assertEqual(review.selected_ids(), [summary['object_id']])
+
+    def test_compact_review_keeps_labeling_and_status_inside_the_workspace(self):
+        preferences = QtCore.QSettings(str(self.root / 'prefs.ini'), QtCore.QSettings.Format.IniFormat)
+        self.window = MainWindow(self.project, language='ru', preferences=preferences)
+        self.window.sidebar.setCurrentRow(3)
+        self.window.show()
+        self.window.show_log.setChecked(False)
+        self.window.resize(1050, 710)
+        review = self.window.segmentation_review
+        workspace = self.window._workspaces['segmentation']
+        image_pool().waitForDone(10000)
+        for _ in range(4):
+            self.app.processEvents()
+        self.assertTrue(review._objects)
+        for control in (review.label_button, review.status):
+            bounds = control.rect().translated(control.mapTo(workspace, control.rect().topLeft()))
+            self.assertTrue(workspace.rect().contains(bounds), (control.text(), bounds, workspace.rect()))
 
 
 if __name__=='__main__': unittest.main()

@@ -197,15 +197,62 @@ def read_tiff_view(path, channel, plane, size, center=None, *, preserve_uint16=F
         _close_mapping(owner)
 
 
-def read_tiff_region(path, channel, plane, bounds):
-    """Read the requested source rectangle at full bit depth and pixel spacing."""
+def fit_image_size(width, height, maximum):
+    """Limit the long side without upscaling the image."""
+    factor = min(1, maximum / max(width, height))
+    return max(1, round(width * factor)), max(1, round(height * factor))
+
+
+def _display_pixels(raw, size, *, binary=False):
+    """Render one rectangle, keeping the native dtype and the mask values."""
+    height, width = raw.shape
+    dw, dh = size
+    if not (1 <= dw <= width and 1 <= dh <= height):
+        raise ValueError('TIFF display size must fit the source rectangle')
+    dtype = np.dtype('uint8') if raw.dtype.itemsize == 1 else np.dtype('uint16')
+    if size == (width, height):
+        return np.array(raw, dtype=dtype, order='C', copy=True)
+    if binary:
+        x = np.arange(dw, dtype=np.int64) * width // dw
+        y = np.arange(dh, dtype=np.int64) * height // dh
+        return np.asarray(raw[np.ix_(y, x)], dtype=dtype, order='C')
+
+    import cv2
+    try:
+        if raw.dtype == dtype and raw.strides[1] == dtype.itemsize and raw.strides[0] > 0:
+            return cv2.resize(raw, size, interpolation=cv2.INTER_AREA)
+
+        # Bound the contiguous scratch storage for interleaved channels and
+        # non-native byte order to a row band.
+        pixels = np.empty((dh, dw), dtype=dtype)
+        rows = max(1, 4_000_000 * dh // (width * height))
+        for top in range(0, dh, rows):
+            bottom = min(dh, top + rows)
+            band = np.ascontiguousarray(raw[top * height // dh:bottom * height // dh], dtype=dtype)
+            cv2.resize(band, (dw, bottom - top), dst=pixels[top:bottom], interpolation=cv2.INTER_AREA)
+        return pixels
+    except cv2.error as error:
+        raise ValueError(str(error)) from error
+
+
+def read_tiff_overview(path, channel, plane, maximum):
+    """Area-resample the selected plane at native bit depth for display."""
+    raw, owner = _select(path, channel, plane, max_decode_bytes=64 * 1024**2)
+    try:
+        height, width = raw.shape
+        return _display_pixels(raw, fit_image_size(width, height, maximum)), (width, height)
+    finally:
+        _close_mapping(owner)
+
+
+def read_tiff_region(path, channel, plane, bounds, *, size=None, binary=False):
+    """Read native pixels, or render the requested rectangle on a smaller grid."""
     raw, owner = _select(path, channel, plane, max_decode_bytes=64 * 1024**2)
     try:
         height, width = raw.shape
         x0, y0, x1, y1 = bounds
         if not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height):
             raise ValueError('TIFF region is outside the source image')
-        dtype = np.uint8 if raw.dtype.itemsize == 1 else np.uint16
-        return np.array(raw[y0:y1, x0:x1], dtype=dtype, order='C', copy=True)
+        return _display_pixels(raw[y0:y1, x0:x1], size or (x1 - x0, y1 - y0), binary=binary)
     finally:
         _close_mapping(owner)

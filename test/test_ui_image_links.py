@@ -44,6 +44,53 @@ class DetailedMapUiTests(unittest.TestCase):
             self.window.detailed_map_button.click()
             start.assert_called_once_with('overview', dataset_id='selected-dataset', full_resolution=True)
 
+    def test_tile_resolution_changes_the_decoded_grid_without_moving_the_map(self):
+        import numpy as np
+        from PIL import Image
+        from src.desktop.image_levels import image_samples
+        from src.desktop.qt import QtGui
+
+        path = self.root / 'tile.png'
+        pixels = np.zeros((420, 3501), dtype=np.uint8)
+        pixels[:, :1457] = 255
+        Image.fromarray(pixels).save(path)
+        window = self.window
+        window.show()
+        window.sidebar.setCurrentRow(2)
+        viewers = (window.overview_view, window.model_view, window.native_view, window.ownership_view)
+        for viewer in viewers:
+            viewer.set_image(path, ruler_scale=(2, 2, .4))
+
+        def ready():
+            self.assertTrue(image_pool().waitForDone(5000))
+            QtTest.QTest.qWait(40)
+            return [viewer._pixmap_item.pixmap().width() for viewer in viewers]
+
+        self.assertEqual(ready(), [2400, 3501, 3501, 3501])
+        quality = window.tile_quality
+        quality.setCurrentIndex(quality.findData(2400))
+        self.assertEqual(ready(), [2400] * 4)
+        image = window.ownership_view._base_image.convertToFormat(QtGui.QImage.Format.Format_Grayscale8)
+        self.assertEqual(set(np.unique(image_samples(image))), {0, 255})
+
+        map_view = window.overview_view
+        map_view.zoom(4)
+        view = map_view.view
+        view.centerOn(1530, 140)
+
+        def map_position():
+            point = view.mapToScene(view.viewport().rect().center())
+            width = map_view._pixmap_item.pixmap().width()
+            return point.x() / width, view.transform().m11() * width
+
+        center, zoom = map_position()
+        quality.setCurrentIndex(quality.findData('saved'))
+        self.assertEqual(ready(), [3501] * 4)
+        self.assertAlmostEqual(map_position()[0], center, delta=.005)
+        self.assertAlmostEqual(map_position()[1], zoom, delta=.01)
+        self.assertEqual(map_view.original_size, (3501, 420))
+        self.assertEqual(map_view.ruler.scale, (2, 2, .4))
+
     def test_automatic_interface_scale_enlarges_text_and_fixed_setting_overrides_it(self):
         self.window.resize(1300, 850)
         self.window._update_interface_scale()

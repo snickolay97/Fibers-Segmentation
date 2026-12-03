@@ -1,12 +1,25 @@
-"""Ordered contextual guides for the Preparation and Tiles image tabs."""
+"""Contextual guides for image viewing and the image tabs."""
+
+from src.default_settings import TIFF_VIEW_DEFAULTS, TILE_VIEW_DEFAULTS
+
+
+_TILE_PREVIEW_SIDES = ' / '.join(str(side) for side in TIFF_VIEW_DEFAULTS['preview_sides'])
+_TILE_MAP_SIDE = TIFF_VIEW_DEFAULTS['preview_side']
+_TILE_NATIVE_MP = TILE_VIEW_DEFAULTS['native_pixels'] // 1_000_000
+
+IMAGE_VIEW_READOUT_HELP = (
+    'Below the image, the status shows the dimensions of the displayed frame and its zoom. At 100%, one displayed image pixel occupies one physical screen pixel. A reduced frame is labeled Preview and may represent several source pixels per displayed pixel. For source detail use the original-resolution view when available.',
+    'Под изображением указаны размеры отображаемого кадра и его масштаб. При 100% один пиксель кадра занимает один физический пиксель экрана. Уменьшенный кадр помечен как «Предпросмотр»: одному пикселю кадра могут соответствовать несколько пикселей источника. Для проверки деталей используйте просмотр в исходном разрешении, если он доступен.',
+    'מתחת לתמונה מופיעים ממדי המסגרת המוצגת ומידת התקריב שלה. בתקריב של 100 אחוז כל פיקסל מוצג תופס פיקסל פיזי אחד במסך. מסגרת מוקטנת מסומנת כתצוגה מקדימה, ובכל פיקסל מוצג עשויים להיכלל כמה פיקסלי מקור. לבדיקת הפרטים השתמשו בתצוגה ברזולוציית המקור כשהיא זמינה.',
+)
 
 
 TOPIC_TEXT = {
     'prep_source': (
         ('Source channel tab', 'Вкладка «Исходный канал»', 'לשונית ערוץ מקור'),
-        ('Start here to check the selected TIFF, channel and slice/frame before filtering. The quick view samples a large image. Source resolution opens the whole image for navigation and loads the visible source pixels.',
-         'Начните с этой вкладки и проверьте выбранный TIFF, канал и срез или кадр до фильтрации. Быстрый вид большого TIFF использует выборку пикселей. Просмотр исходного разрешения позволяет перемещаться по всему TIFF и загружает исходные пиксели видимой области.',
-         'התחילו כאן כדי לבדוק את קובץ ה־TIFF, הערוץ והחתך או הפריים לפני הסינון. התצוגה המהירה דוגמת תמונה גדולה. תצוגת רזולוציית מקור מאפשרת לנווט בכל התמונה וטוענת את פיקסלי המקור באזור הנראה.')),
+        ('Start here to check the selected TIFF, channel and slice/frame before filtering. Display resolution sets the detail in the quick view. Open View at source resolution to inspect the visible area of the TIFF at higher detail.',
+         'Начните с этой вкладки и проверьте выбранный TIFF, канал и срез или кадр до фильтрации. Детализация быстрого вида задаётся в меню «Разрешение просмотра». Для проверки видимой области TIFF с большей детализацией откройте «Просмотр в исходном разрешении».',
+         'התחילו כאן כדי לבדוק את קובץ ה־TIFF, הערוץ והחתך או הפריים לפני הסינון. רזולוציית התצוגה קובעת את רמת הפירוט בתצוגה המהירה. פתחו תצוגה ברזולוציית המקור לבדיקת האזור הנראה ב־TIFF בפירוט רב יותר.')),
     'prep_filtering': (
         ('Filtering tab', 'Вкладка «Фильтрация»', 'לשונית סינון'),
         ('Preview selected TIFF calculates the enabled bilateral, white top-hat and gamma steps on the whole plane. Compare this grayscale image to Source channel to see retained signal and background. The displayed PNG is reduced for large images.',
@@ -18,13 +31,16 @@ TOPIC_TEXT = {
          'Белые пиксели показывают области, защищённые при поиске границ тайлов. Маска строится по порогу с включёнными операциями замыкания и расширения. Проверьте, осталось ли волокно связным. Для измерения объектов используются отдельные маски.',
          'פיקסלים לבנים מסמנים אזורים מוגנים בחיפוש גבולות האריחים. המסכה משתמשת בסף ובשלבי הסגירה וההרחבה שהופעלו. בדקו אם הסיב נשאר קשיר. מדידות עצמים משתמשות במסכות נפרדות.')),
     'prep_resolution': (
-        ('View at source resolution…', 'Просмотр в исходном разрешении…', 'תצוגה ברזולוציית המקור…'),
-        ('Select a Preparation tab and use View at source resolution or 1:1. The main view starts at one source pixel per physical display pixel. Drag the image to pan or click the reduced navigation overview to jump. At low zoom the main view shows an explicitly labeled reduced image. Filtering and Protective mask may first need a worker run to save full-size TIFFs.',
-         'Выберите вкладку «Подготовки» и нажмите «Просмотр в исходном разрешении» или 1:1. Основной вид открывается в масштабе один пиксель источника на физический пиксель экрана. Перетаскивайте изображение или щёлкните по уменьшенной карте навигации для быстрого перехода. При сильном отдалении в основном виде отображается уменьшенная копия с явной подписью. Для «Фильтрации» и «Защитной маски» при первом открытии может потребоваться расчёт полноразмерных TIFF.',
-         'בחרו לשונית בהכנה ולחצו תצוגה ברזולוציית המקור או 1:1. התצוגה הראשית נפתחת ביחס של פיקסל מקור אחד לפיקסל מסך פיזי אחד. גררו את התמונה או לחצו על מפת הניווט המוקטנת למעבר מהיר. בזום נמוך מוצגת תמונה מוקטנת עם תווית ברורה. לסינון ולמסכת ההגנה ייתכן שיידרש חישוב TIFF בגודל מלא.'),
-        ('At native zoom, Save displayed image and Compare with file use the visible region on its source grid. At low zoom they use the reduced whole-image preview.',
-         'При просмотре исходных пикселей сохранение видимого изображения и сравнение с файлом используют видимый участок на исходной сетке. При сильном отдалении используется уменьшенная копия всего изображения.',
-         'בתצוגת פיקסלי המקור שמירת התמונה המוצגת והשוואה לקובץ משתמשות באזור הנראה בסריג המקור. בזום נמוך נעשה שימוש בעותק המוקטן של התמונה המלאה.')),
+        ('Display resolution and 1:1', 'Разрешение просмотра и 1:1', 'רזולוציית תצוגה ו־1:1'),
+        ('Display resolution in Preparation applies to Source channel, Filtering and Protective mask. Higher values use more memory. The first increase on a saved preview may recalculate the filtered image and mask at their saved settings. Full-size TIFFs are saved for reuse.',
+         '«Разрешение просмотра» в «Подготовке» действует для «Исходного канала», «Фильтрации» и «Защитной маски». Повышение разрешения увеличивает расход памяти. При первом повышении для сохранённого предпросмотра фильтрация и маска могут пересчитаться с их сохранёнными настройками. Полноразмерные TIFF сохраняются для повторного просмотра.',
+         'רזולוציית התצוגה בהכנה חלה על ערוץ המקור, הסינון ומסכת ההגנה. ערכים גבוהים יותר משתמשים ביותר זיכרון. העלאה ראשונה בתצוגה שמורה עשויה לחשב מחדש את הסינון ואת המסכה עם ההגדרות השמורות. קובצי TIFF בגודל מלא נשמרים לשימוש חוזר.'),
+        ('Use View at source resolution or 1:1 on the desired layer. Select Source pixels in that window for the highest detail available for the visible area. Press Fit to window to see the whole image. For large areas, the status shows the rendered size alongside the source size.',
+         'Откройте нужный слой кнопкой «Просмотр в исходном разрешении» или 1:1. В этом окне выберите «Исходные пиксели», чтобы видеть максимум деталей в видимой области. Нажмите «По размеру окна», чтобы увидеть всё изображение. Для больших областей статус показывает размеры исходного участка и кадра просмотра.',
+         'פתחו את השכבה הרצויה באמצעות תצוגה ברזולוציית המקור או 1:1. בחלון בחרו פיקסלי מקור לפירוט המרבי לאזור הנראה. לחצו על התאמה לחלון להצגת התמונה כולה. באזורים גדולים מוצגים גם ממדי המקור וגם ממדי התצוגה.'),
+        ('Save displayed image and Compare with file use the visible region at its rendered resolution. Use 1:1 for the source pixel grid.',
+         'Сохранение видимого изображения и сравнение с файлом используют видимую область в разрешении просмотра. Нажмите 1:1 для просмотра на исходной сетке.',
+         'שמירת התמונה המוצגת והשוואה לקובץ משתמשות באזור הנראה ברזולוציית התצוגה שלו. לחצו 1:1 לשימוש בסריג פיקסלי המקור.')),
     'tile_overview': (
         ('Overview tab', 'Вкладка «Обзорная карта»', 'לשונית מפת סקירה'),
         ('Find the tile on the whole source map. Tile IDs and boundaries give context. Click a region to select its tile. Detailed boundary map or 1:1 generates a separate map with source dimensions.',
@@ -32,24 +48,27 @@ TOPIC_TEXT = {
          'מצאו את האריח במפת המקור המלאה. מזהים וגבולות מספקים הקשר. לחצו על אזור לבחירת האריח. מפת גבולות מפורטת או 1:1 יוצרת מפה נפרדת במידות המקור.')),
     'tile_model': (
         ('Model tab', 'Вкладка «Модель»', 'לשונית מודל'),
-        ('Fixed-size canvas for the model and YOLO coordinates. The crop may be padded or reduced to fit. For example, a 3000-pixel crop can fit a 1500-pixel model canvas at two source pixels per model pixel.',
-         'Холст фиксированного размера для модели и координат YOLO. Фрагмент может дополняться паддингом или уменьшаться. Например, фрагмент шириной 3000 px может поместиться в холст 1500 px с масштабом два исходных пикселя на модельный.',
-         'משטח בגודל קבוע למודל ולקואורדינטות YOLO. החיתוך עשוי לכלול ריפוד או הקטנה. לדוגמה, חיתוך של 3000 פיקסלים יכול להיכנס למשטח של 1500, עם שני פיקסלי מקור לפיקסל מודל.')),
+        ('Fixed-size canvas for the model. The crop may be padded or reduced to fit. For example, a 3000-pixel crop can fit a 1500-pixel model canvas at two source pixels per model pixel.',
+         'Холст фиксированного размера для модели. Фрагмент может дополняться полями или уменьшаться. Например, фрагмент шириной 3000 пикселей помещается в холст 1500 пикселей при масштабе два исходных пикселя на пиксель модели.',
+         'משטח בגודל קבוע למודל. החיתוך עשוי לכלול ריפוד או הקטנה. לדוגמה, חיתוך של 3000 פיקסלים יכול להיכנס למשטח של 1500, עם שני פיקסלי מקור לפיקסל מודל.')),
     'tile_native': (
         ('Native tab', 'Вкладка Native', 'לשונית אריח בקנה מידת המקור'),
-        ('The prepared crop on the source grid, at one source pixel per image pixel. Use this view for fine inspection, editing and checking measurement locations. Tiles up to 32 MP load the saved pixel grid directly.',
-         'Подготовленный фрагмент на исходной сетке, один пиксель изображения на один пиксель исходника. Используйте этот вид для проверки мелких деталей, редактирования и поиска измеренного объекта. Для тайлов до 32 Мп загружается полная сохранённая сетка.',
-         'החיתוך המוכן בסריג המקור, פיקסל מקור אחד לכל פיקסל בתמונה. השתמשו בו לבדיקה מדויקת, לעריכה ולאיתור עצמים שנמדדו. אריחים עד 32 מגה־פיקסל נטענים בסריג השמור המלא.')),
+        ('The prepared crop on the source grid. Use this view to inspect details and check measurement locations. Select Saved pixels to see the saved grid at full detail within the viewer limit.',
+         'Подготовленный фрагмент на исходной сетке. Используйте этот вид для проверки мелких деталей и поиска измеренного объекта. Выберите «Пиксели файла» для просмотра полной сетки в пределах лимита просмотрщика.',
+         'החיתוך המוכן בסריג המקור. השתמשו בו לבדיקת פרטים ולאיתור עצמים שנמדדו. בחרו פיקסלים מהקובץ להצגת הרשת השמורה בפירוט מלא כשהיא בגבולות המציג.')),
     'tile_ownership': (
-        ('Ownership tab', 'Вкладка «Принадлежность»', 'לשונית שיוך פיקסלים'),
+        ('Tile mask tab', 'Вкладка «Маска тайла»', 'לשונית מסכת אריח'),
         ('White means the native pixel belongs to this tile. Black marks padding or pixels outside its active ownership. The caption shows the share of owned pixels. A fully white crop has 100% ownership. At a value close to 100%, zoom in at the edges to inspect small black areas. Open Native to see the specimen.',
          'Белым показаны исходные пиксели, принадлежащие этому тайлу. Чёрным показаны поля или пиксели за пределами его активной области. В подписи указана доля принадлежащих тайлу пикселей. Полностью белый фрагмент означает 100%. Если доля близка к 100%, увеличьте край, чтобы увидеть небольшие чёрные участки. Сам образец виден на вкладке Native.',
          'לבן מציין פיקסלים השייכים לאריח. שחור מסמן ריפוד או פיקסלים מחוץ לתחום השיוך הפעיל. הכיתוב מציג את שיעור הפיקסלים השייכים לאריח. חיתוך לבן כולו מציין שיוך של 100%. כשהערך קרוב ל־100%, הגדילו את הקצוות כדי לראות אזורים שחורים קטנים. פתחו את Native כדי לראות את הדגימה.')),
-    'tile_polygons': (
-        ('Polygons tab', 'Вкладка «Полигоны»', 'לשונית מצולעים'),
-        ('Shows imported YOLO outlines on the model canvas. Its status distinguishes available outlines, empty TXT, missing TXT and invalid TXT. Check measurements in Segmentation → Objects.',
-         'Показывает импортированные полигоны YOLO на модельном холсте. Статус различает наличие контуров, пустой TXT, отсутствующий TXT и ошибку файла. Измеренные маски проверяйте в «Сегментации → Объекты».',
-         'מציג מצולעי YOLO שיובאו על משטח המודל. המצב מבדיל בין מתארים זמינים, TXT ריק, TXT חסר ו־TXT שגוי. בדקו מסכות מדידה בפילוח → עצמים.')),
+    'tile_resolution': (
+        ('Tile display resolution', 'Разрешение просмотра тайлов', 'רזולוציית תצוגת אריחים'),
+        (f'In Tiles, Display resolution applies to the map, model image, native crop and tile mask. Choose {_TILE_PREVIEW_SIDES} pixels for the long side. Automatic uses up to {_TILE_MAP_SIDE} pixels for the map and loads the saved grid of individual tiles when it fits the viewer limit.',
+         f'В «Тайлах» настройка «Разрешение просмотра» действует для карты, модели, native-фрагмента и маски. Выберите {_TILE_PREVIEW_SIDES} пикселей по длинной стороне. «Авто» показывает карту до {_TILE_MAP_SIDE} пикселей и загружает сохранённую сетку отдельных тайлов в пределах лимита просмотра.',
+         f'באריחים, רזולוציית התצוגה חלה על המפה, תמונת המודל, חיתוך המקור ומסכת האריח. בחרו {_TILE_PREVIEW_SIDES} פיקסלים לצלע הארוכה. מצב אוטומטי מציג מפה עד {_TILE_MAP_SIDE} פיקסלים וטוען את הרשת השמורה של אריחים בודדים כשהיא בגבולות המציג.'),
+        (f'Saved pixels uses the file grid up to {_TILE_NATIVE_MP} MP and scales larger files for display. Use Detailed boundary map to generate a map on the source grid.',
+         f'«Пиксели файла» показывает сохранённую сетку до {_TILE_NATIVE_MP} Мп и уменьшает более крупные файлы для просмотра. Чтобы построить карту в размерах исходника, нажмите «Подробная карта границ».',
+         f'פיקסלים מהקובץ מציג את הרשת השמורה עד {_TILE_NATIVE_MP} מגה־פיקסל ומקטין קבצים גדולים יותר לתצוגה. השתמשו במפת גבולות מפורטת ליצירת מפה בסריג המקור.')),
     'channel_composite': (
         ('Combine TIFF channels…', 'Объединить каналы TIFF…', 'שילוב ערוצי TIFF…'),
         ('In Preparation select a TIFF and open Combine TIFF channels. Choose one slice/frame and enable the channels to combine. Set each color, gain from 0 to 1600% and opacity from 0 to 100%. The blend sums the colored signals and clips at white in each RGB component. For example, red and green at full intensity produce yellow.',
@@ -60,7 +79,7 @@ TOPIC_TEXT = {
          'כפתור השמירה ברזולוציית המקור יוצר RGB ברוחב ובגובה המקוריים. TIFF תומך בייצוא גדול וכולל כיול OME איזוטרופי נתמך. PNG ו־JPEG זמינים עד 32 מגה־פיקסל. התוצאה היא תצוגת RGB של 8 סיביות של המישור שנבחר.')),
     'interface_scale': (
         ('Interface scale', 'Масштаб интерфейса', 'קנה מידה של הממשק'),
-        ('Open Settings → Appearance. Automatic grows fonts and controls as the main window gets larger, up to 180%. Fixed choices range from 100% to 200%. This setting applies in addition to Windows display scaling.',
-         'Откройте «Настройки → Внешний вид». Автомасштаб увеличивает текст и элементы при увеличении главного окна, до 180%. Фиксированные значения — от 100% до 200%. Этот масштаб действует поверх системного масштаба Windows.',
-         'פתחו הגדרות → מראה. במצב אוטומטי הגופנים והפקדים גדלים כשהחלון הראשי גדל, עד 180%. הערכים הקבועים הם בין 100% ל־200%. קנה המידה נוסף לקנה המידה של Windows.')),
+        ('Open Settings → Appearance. Automatic grows fonts and controls as the main window gets larger, up to 180%. You can also choose a preferred scale from 100% to 200%. In a smaller window the interface uses a smaller scale to keep the controls in view and returns to your choice when there is enough space. This setting applies in addition to Windows display scaling.',
+         'Откройте «Настройки → Внешний вид». Автомасштаб увеличивает текст и элементы при увеличении главного окна, до 180%. Также можно выбрать предпочтительный масштаб от 100% до 200%. Если места мало, интерфейс временно уменьшает масштаб, чтобы элементы оставались доступны, и возвращается к выбранному значению при увеличении окна. Настройка действует поверх системного масштаба Windows.',
+         'פתחו הגדרות → מראה. במצב אוטומטי הגופנים והפקדים גדלים כשהחלון הראשי גדל, עד 180%. אפשר לבחור קנה מידה מועדף בין 100% ל־200%. בחלון קטן הממשק משתמש בקנה מידה נמוך יותר כדי לשמור על הפקדים נגישים, וחוזר לערך שנבחר כשיש מספיק מקום. קנה המידה נוסף לקנה המידה של Windows.')),
 }

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .qt import QtCore, QtGui, QtWidgets, configure_font, show_centered_window
 from .table_style import configure_table, table_stylesheet
-from .widgets import CsvTable, ImageViewer, image_pool
+from .widgets import CsvTable, ImageViewer, MAX_NATIVE_VIEW_PIXELS, image_pool
 from .source_viewer import ReadTiffViewTask, SourceViewer
 from .branding import app_icon
 from .input_safety import install_parameter_wheel_guard
@@ -24,7 +24,8 @@ from .object_classifier import ObjectClassifier
 from .object_review import ObjectReviewGallery
 from .workspace import DockWorkspace
 from src.app_settings import PipelineSettings, search_window_end_range, straight_shift_limits
-from src.default_settings import FACTORY_DEFAULTS, STRAIGHT_SHIFT_FIELDS
+from src.default_settings import FACTORY_DEFAULTS, STRAIGHT_SHIFT_FIELDS, TIFF_VIEW_DEFAULTS, TILE_VIEW_DEFAULTS
+from src.image_io import fit_image_size
 from .settings_safety import recover_project_settings
 from .help_center import HelpCenter
 from .parameter_reference import parameter_entry
@@ -42,11 +43,16 @@ from .project_archive import restore_project_archive, save_project_archive
 from .project_archive_dialog import ArchiveProgress
 from .storage_names import readable_name, version_file, version_path
 from .pixel_segmentation_ui import PixelSegmentationDialog, overlay_legend
-from .yolo_preview import add_yolo_status, show_yolo_polygons
 from src.tile_edits import tile_artifact_path
 
 _PREVIEW_TEXT = {
     'Edit selected tile…': ('Редактировать выбранный тайл…', 'עריכת האריח הנבחר…'),
+    'Saved pixels': ('Пиксели файла', 'פיקסלים מהקובץ'),
+    'Automatic': ('Авто', 'אוטומטי'),
+    'Measurement settings': ('Настройки измерений', 'הגדרות מדידה'),
+    'Measure objects': ('Измерить объекты', 'מדידת עצמים'),
+    'Choose a prepared dataset to measure objects.': (
+        'Выберите подготовленный набор, чтобы измерить объекты.', 'בחרו מערך מוכן למדידת עצמים.'),
     'View at source resolution…': ('Просмотр в исходном разрешении…', 'תצוגה ברזולוציית המקור…'),
     'Exact ownership · white pixels belong to the selected tile': (
         'Точная принадлежность · белые пиксели принадлежат выбранному тайлу',
@@ -69,11 +75,17 @@ _PREVIEW_TEXT = {
     'Saved preview. Recalculate after changing the channel, plane or filters.': (
         'Сохранённый предпросмотр. После смены канала, плоскости или фильтров пересчитайте его.',
         'תצוגה מקדימה שמורה. חשבו אותה מחדש לאחר שינוי הערוץ, המישור או המסננים.'),
+    'Calculate the preview to apply the selected display resolution.': (
+        'Рассчитайте предпросмотр, чтобы применить выбранное разрешение просмотра.',
+        'חשבו תצוגה מקדימה כדי להחיל את רזולוציית התצוגה שנבחרה.'),
     'Channel {channel}, plane {plane}': (
         'Канал {channel}, плоскость {plane}', 'ערוץ {channel}, מישור {plane}'),
 }
 register_translations({key: text[0] for key, text in _PREVIEW_TEXT.items()},
                       hebrew={key: text[1] for key, text in _PREVIEW_TEXT.items()})
+
+_PREVIEW_QUALITY_KEY = 'workspaces/preparation/display_resolution'
+_TILE_QUALITY_KEY = 'workspaces/tiles/display_resolution'
 
 register_translations({
     'Overview predates the active edits. Choose Rebuild overview.': 'Карта создана до активных правок. Нажмите «Обновить карту».',
@@ -113,6 +125,22 @@ register_translations({}, hebrew={
     'Active edit: {version}. Recalculate measurements after changing it.': 'העריכה הפעילה היא {version}. חשבו מחדש את המדידות לאחר שינוי.',
     'Tile edits changed during measurement. Recalculate the features.': 'עריכות האריחים השתנו במהלך המדידה. חשבו מחדש את התכונות.',
     'Tile saved for measurement. Recalculate the features.': 'האריח נשמר למדידה. חשבו מחדש את התכונות.',
+})
+
+register_translations({
+    'Project': 'Проект',
+    'Project saved': 'Проект сохранён',
+    'Edit tile…': 'Править тайл…',
+    'Tile mask': 'Маска тайла',
+    'Show hidden panels or reset the layout for this stage.':
+        'Вернуть скрытые панели или восстановить расположение панелей этого этапа.',
+}, hebrew={
+    'Project': 'פרויקט',
+    'Project saved': 'הפרויקט נשמר',
+    'Edit tile…': 'עריכת אריח…',
+    'Tile mask': 'מסכת אריח',
+    'Show hidden panels or reset the layout for this stage.':
+        'הצגת לוחות מוסתרים או איפוס פריסת הלוחות בשלב זה.',
 })
 
 register_translations({
@@ -171,7 +199,9 @@ _STAGES = {
     "validate": tr("Проверка набора"), "pipeline": tr("Обработка"),
 }
 _PAGE_TITLES = ("Исходники", "Подготовка", "Тайлы", "Segmentation", "Object labeling", "Model training", "Результаты")
+_PAGE_ICONS = ('open', 'levels', 'grid', 'contour', 'edit', 'model', 'chart')
 _PAGE_HELP = ("sources", "preparation", "tiles", "segmentation", "manual_types", "model_evaluation", "results")
+_MINIMUM_WINDOW_SIZE = (1050, 710)
 # Keep saved dock identities from the former Results review page.
 _PAGE_WORKSPACE = ('sources', 'preparation', 'tiles', 'segmentation', 'results', None, None)
 _STATUS = {
@@ -241,7 +271,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._cancel_requested = False
         self._close_requested = False
         self._refreshing = False
-        self._dark = False
+        self._dark = self.preferences.value('appearance/dark', False, type=bool)
         self._ui_scale = 1.0
         self._scale_timer = QtCore.QTimer(self, singleShot=True, interval=100)
         self._scale_timer.timeout.connect(self._update_interface_scale)
@@ -277,7 +307,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._has_preparation_cache = False
         self._quick_preview_task = None
         self._quick_preview_key = None
-        self.setMinimumSize(1050, 710)
+        self.setMinimumSize(*_MINIMUM_WINDOW_SIZE)
         self.resize(1380, 960)
         self._build_ui()
         self._apply_theme()
@@ -316,10 +346,10 @@ class MainWindow(QtWidgets.QMainWindow):
             'open_channel_composite': 'compare', 'open_preparation_resolution': 'enlarge',
             'edit_selected_tile': 'edit',
             'open_source_viewer': 'enlarge', 'prepare_sources': 'run', 'extract_features': 'run',
-            'detect_and_review': 'run', 'open_pixel_segmentation': 'edit', 'open_result_tile': 'enlarge',
+            'open_pixel_segmentation': 'edit', 'open_result_tile': 'enlarge',
             'edit_result_mask': 'edit',
             'use_saved_tile_edit': 'open', 'restore_prepared_tile': 'undo', 'open_detailed_map': 'enlarge',
-            'finish_review': 'apply', 'import_labels': 'open', 'check_labels': 'apply',
+            'finish_review': 'apply',
         }.get(getattr(callback, '__name__', ''))
         if icon:
             button.setProperty('workflowIcon', icon)
@@ -350,7 +380,6 @@ class MainWindow(QtWidgets.QMainWindow):
                      analysis_class=self.analytics.table.class_filter.currentData(),
                      tile_filter=self.tile_filter.currentData(), tile_tab=self.tile_tabs.currentIndex(),
                      gallery=self.object_gallery.filter_state(), review_tab=self.review_tabs.currentIndex(),
-                     labels_mode=self.labels_mode.currentData(),
                      manual_calibration=self._manual_calibration,
                      preview_tab=self.preview_tabs.currentIndex(),
                      preview_source=self.preview_source_combo.currentData(),
@@ -391,7 +420,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self.results_table.class_filter.setCurrentIndex(max(0, self.results_table.class_filter.findData(state["result_class"])))
         self.object_gallery.set_filter_state(state["gallery"])
         self.review_tabs.setCurrentIndex(state["review_tab"])
-        self.labels_mode.setCurrentIndex(max(0, self.labels_mode.findData(state["labels_mode"])))
         self.preview_tabs.setCurrentIndex(state["preview_tab"])
         if state["object"]:
             self.results_table.select_object(state["object"].get("Tile_Name"), state["object"].get("Object_ID"))
@@ -486,22 +514,48 @@ class MainWindow(QtWidgets.QMainWindow):
     def _build_ui(self):
         central = QtWidgets.QWidget()
         outer = QtWidgets.QVBoxLayout(central)
-        outer.setContentsMargins(18, 14, 18, 14)
-        outer.setSpacing(12)
-        top = QtWidgets.QHBoxLayout()
+        outer.setContentsMargins(15, 10, 15, 6)
+        outer.setSpacing(10)
+        header = QtWidgets.QFrame()
+        header.setObjectName('workspaceHeader')
+        top = QtWidgets.QHBoxLayout(header)
+        top.setContentsMargins(6, 2, 6, 10)
+        top.setSpacing(8)
+        mark = QtWidgets.QLabel()
+        mark.setPixmap(self.windowIcon().pixmap(34, 34))
+        top.addWidget(mark)
+        identity = QtWidgets.QVBoxLayout()
+        identity.setSpacing(0)
         brand = QtWidgets.QLabel("SoLoData")
         brand.setObjectName("brand")
-        top.addWidget(brand)
+        identity.addWidget(brand)
         self.project_name = QtWidgets.QLabel()
-        self.project_name.setObjectName("muted")
-        top.addWidget(self.project_name, 1)
-        top.addWidget(self._button(tr("Новый проект"), self.new_project))
-        top.addWidget(self._button(tr("Открыть"), self.open_project))
+        self.project_name.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self.project_name.setObjectName("projectName")
+        self.project_name.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
+        identity.addWidget(self.project_name)
+        for label in (brand, self.project_name):
+            label.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
+            label.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight if self.language == 'he'
+                               else QtCore.Qt.AlignmentFlag.AlignLeft)
+        top.addLayout(identity, 1)
+
+        self.project_menu_button = QtWidgets.QToolButton()
+        self.project_menu_button.setObjectName('projectMenu')
+        self.project_menu_button.setText(tr('Project'))
+        self.project_menu_button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.project_menu_button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        project_menu = QtWidgets.QMenu(self.project_menu_button)
+        project_menu.addAction(tr("Новый проект"), self.new_project)
+        project_menu.addAction(tr("Открыть") + '…', self.open_project)
+        self.project_save_action = project_menu.addAction(tr("Сохранить"), self.save_project)
+        project_menu.addSeparator()
+        self.archive_action = project_menu.addAction(tr('Save project to archive…'), self.save_project_to_archive)
+        self.archive_action.setObjectName('archiveProject')
+        self.project_menu_button.setMenu(project_menu)
+        top.addWidget(self.project_menu_button)
         self.save_button = self._button(tr("Сохранить"), self.save_project)
         top.addWidget(self.save_button)
-        self.archive_button = self._button(tr('Save project to archive…'), self.save_project_to_archive)
-        attach_help(self.archive_button, 'database')
-        top.addWidget(self.archive_button)
         top.addWidget(self._button(tr('Settings…'), self.open_settings))
         self.theme_button = self._button(tr("Тёмная тема"), self.toggle_theme, job_sensitive=False)
         top.addWidget(self.theme_button)
@@ -530,7 +584,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.language_combo.currentIndexChanged.connect(self._language_changed)
         top.addWidget(self.language_combo)
         top.addWidget(help_label("language"))
-        outer.addLayout(top)
+        outer.addWidget(header)
 
         self.settings_feedback = QtWidgets.QFrame()
         feedback_layout = QtWidgets.QHBoxLayout(self.settings_feedback)
@@ -552,20 +606,21 @@ class MainWindow(QtWidgets.QMainWindow):
         outer.addWidget(self.settings_feedback)
         self.settings_feedback.hide()
 
-        self.body = QtWidgets.QSplitter(QtCore.Qt.Orientation.Horizontal)
+        body = QtWidgets.QHBoxLayout()
+        body.setSpacing(14)
         self.sidebar = QtWidgets.QListWidget()
         self.sidebar.setObjectName("sidebar")
-        self.sidebar.setMinimumWidth(155)
-        self.sidebar.setMaximumWidth(190)
+        self.sidebar.setIconSize(QtCore.QSize(18, 18))
         self.sidebar.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        for number, label in enumerate(_PAGE_TITLES, 1):
-            self.sidebar.addItem(f"{number:02d}   {tr(label)}")
-        self.sidebar.setSpacing(7)
+        for label in _PAGE_TITLES:
+            self.sidebar.addItem(tr(label))
+        self.sidebar.setSpacing(3)
         self.sidebar.currentRowChanged.connect(self._change_page)
-        self.body.addWidget(self.sidebar)
+        body.addWidget(self.sidebar)
         content = QtWidgets.QWidget()
         content_layout = QtWidgets.QVBoxLayout(content)
-        content_layout.setContentsMargins(16, 0, 0, 0)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setSpacing(6)
         heading = QtWidgets.QHBoxLayout()
         self.page_title = QtWidgets.QLabel(tr("Исходники"))
         self.page_title.setObjectName("pageTitle")
@@ -576,12 +631,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self.panels_menu = QtWidgets.QMenu(self.panels_button)
         self.panels_menu.aboutToShow.connect(self._populate_panels_menu)
         self.panels_button.setMenu(self.panels_menu)
-        self.panels_button.setToolTip(tr("Drag panel headers to rearrange them; double-click a header to detach or dock it."))
-        heading.addWidget(self.panels_button)
+        self.panels_button.setToolTip(tr('Show hidden panels or reset the layout for this stage.'))
         dataset_label = QtWidgets.QLabel(tr("Набор:"))
+        dataset_label.setObjectName("muted")
         heading.addWidget(dataset_label)
         self.dataset_combo = QtWidgets.QComboBox()
-        self.dataset_combo.setMinimumWidth(250)
+        self.dataset_combo.setMinimumWidth(205)
+        self.dataset_combo.setMaximumWidth(380)
+        self.dataset_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.dataset_combo.setMinimumContentsLength(21)
         self.dataset_combo.setPlaceholderText(tr("No prepared datasets"))
         attach_help(self.dataset_combo, "dataset")
         self.dataset_combo.currentIndexChanged.connect(self._dataset_changed)
@@ -591,7 +649,9 @@ class MainWindow(QtWidgets.QMainWindow):
         open_tiles = self._button(tr("Открыть тайлы…"), self.connect_dataset)
         attach_help(open_tiles, "open_tiles")
         heading.addWidget(open_tiles)
-        self._dataset_heading = (dataset_label, self.dataset_combo, dataset_help, open_tiles)
+        self.open_tiles_in_header = open_tiles
+        self._dataset_heading = (dataset_label, self.dataset_combo, dataset_help)
+        heading.addWidget(self.panels_button)
         content_layout.addLayout(heading)
         self.dataset_status = self._note(tr("Добавьте TIFF или подключите готовую нарезку"))
         content_layout.addWidget(self.dataset_status)
@@ -613,36 +673,48 @@ class MainWindow(QtWidgets.QMainWindow):
                 ('Export ML bundle', self.export_ml, 'ml_bundle')):
             self.analytics.actions.addWidget(attach_help(self._button(tr(label),callback),key))
         content_layout.addWidget(self.pages, 1)
-        self.body.addWidget(content)
-        self.body.setStretchFactor(1, 1)
-        outer.addWidget(self.body, 1)
+        body.addWidget(content, 1)
+        outer.addLayout(body, 1)
 
-        job_line = QtWidgets.QHBoxLayout()
+        footer = QtWidgets.QFrame()
+        footer.setObjectName('workspaceFooter')
+        job_line = QtWidgets.QHBoxLayout(footer)
+        job_line.setContentsMargins(6, 5, 6, 0)
         self.job_status = QtWidgets.QLabel(tr("Готов к работе"))
-        self.job_status.setMinimumWidth(300)
+        self.job_status.setObjectName('jobStatus')
+        self.job_status.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
         job_line.addWidget(self.job_status, 1)
+        self.save_feedback = self._note(tr('Project saved'))
+        self.save_feedback.hide()
+        job_line.addWidget(self.save_feedback)
+        self._save_feedback_timer = QtCore.QTimer(self.save_feedback, singleShot=True, interval=4500)
+        self._save_feedback_timer.timeout.connect(self.save_feedback.hide)
         self.progress = QtWidgets.QProgressBar()
         self.progress.setMaximumWidth(330)
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
+        self.progress.hide()
         job_line.addWidget(self.progress)
         self.cancel_button = QtWidgets.QPushButton(tr("Остановить"))
         self.cancel_button.setEnabled(False)
+        self.cancel_button.hide()
         self.cancel_button.clicked.connect(self.cancel_job)
         job_line.addWidget(self.cancel_button)
         self.elapsed_label = QtWidgets.QLabel("")
         self.elapsed_label.setObjectName("muted")
         job_line.addWidget(self.elapsed_label)
         self.show_log = QtWidgets.QCheckBox(tr("Журнал"))
-        self.show_log.setChecked(True)
+        self.show_log.setChecked(self.preferences.value('main/log-visible', False, type=bool))
         job_line.addWidget(self.show_log)
-        outer.addLayout(job_line)
+        outer.addWidget(footer)
         self.log = QtWidgets.QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setMaximumHeight(140)
         self.log.setMinimumHeight(65)
         self.log.document().setMaximumBlockCount(1800)
+        self.log.setVisible(self.show_log.isChecked())
         self.show_log.toggled.connect(self.log.setVisible)
+        self.show_log.toggled.connect(lambda visible: self.preferences.setValue('main/log-visible', visible))
         outer.addWidget(self.log)
         self.setCentralWidget(central)
         self.sidebar.setCurrentRow(0)
@@ -694,7 +766,6 @@ class MainWindow(QtWidgets.QMainWindow):
             viewer.view.setLayoutDirection(ltr)
         self.log.setLayoutDirection(ltr)
         self.exclude_specs.setLayoutDirection(ltr)
-        self.labels_path.setLayoutDirection(ltr)
 
     def show_help(self, key="getting_started"):
         values = self.collect_settings()
@@ -796,6 +867,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 field.style().unpolish(field)
                 field.style().polish(field)
         self.save_button.setEnabled(not issues and not self._busy)
+        self.project_save_action.setEnabled(self.save_button.isEnabled())
         if issues:
             self._active_setting_issue = issues[0]['field']
             key = self._active_setting_issue
@@ -1124,9 +1196,10 @@ class MainWindow(QtWidgets.QMainWindow):
         scroll.setWidget(panel)
         scroll.setMinimumWidth(330)
         self.preview_tabs = QtWidgets.QTabWidget()
-        self.input_preview = ImageViewer(empty_text=tr("Предпросмотр выбранного TIFF"))
-        self.filtered_preview = ImageViewer(empty_text=tr("Здесь появится отфильтрованное изображение"))
-        self.protective_preview = ImageViewer(empty_text=tr("Здесь появится защитная маска"))
+        maximum = max(TIFF_VIEW_DEFAULTS['preview_sides'])
+        self.input_preview = ImageViewer(empty_text=tr("Предпросмотр выбранного TIFF"), maximum=maximum)
+        self.filtered_preview = ImageViewer(empty_text=tr("Здесь появится отфильтрованное изображение"), maximum=maximum)
+        self.protective_preview = ImageViewer(empty_text=tr("Здесь появится защитная маска"), maximum=maximum)
         self.preview_tabs.addTab(self.input_preview, tr("Исходный канал"))
         self.preview_tabs.addTab(self.filtered_preview, tr("Фильтрация"))
         self.preview_tabs.addTab(self.protective_preview, tr("Защитная маска"))
@@ -1135,14 +1208,14 @@ class MainWindow(QtWidgets.QMainWindow):
             view.set_view_help(key)
             view.resolution_action = lambda i=index: self.open_preparation_resolution(i)
             self.preview_tabs.setTabToolTip(index, view.view.toolTip())
-        self.preview_comparison = add_comparison(self.preview_tabs, 0, 1, 'preparation')
+        self.preview_comparison = add_comparison(self.preview_tabs, 0, 1, 'preparation', selectable_indices=(0, 1, 2))
         self._has_preparation_cache = False
         self._quick_preview_key = None
         saved_split = self.preferences.value('workspaces/preparation/comparison')
         if isinstance(saved_split, QtCore.QByteArray):
             self.preview_comparison.restoreState(saved_split)
         workspace.after_reset = lambda: self.preview_comparison.setSizes([1, 1])
-        settings_dock = workspace.add_panel("settings", "Processing settings", scroll)
+        workspace.add_panel("settings", "Processing settings", scroll)
         images = QtWidgets.QWidget()
         images_layout = QtWidgets.QVBoxLayout(images)
         images_layout.setContentsMargins(0, 0, 0, 0)
@@ -1152,14 +1225,28 @@ class MainWindow(QtWidgets.QMainWindow):
         preview_actions.addWidget(self._button(tr("Предпросмотр выбранного TIFF"), self.preview_source))
         images_layout.addLayout(preview_actions)
         resolution_row = QtWidgets.QHBoxLayout()
+        quality_label = QtWidgets.QLabel(tr('Display resolution'))
+        self.preparation_quality = QtWidgets.QComboBox()
+        for size in TIFF_VIEW_DEFAULTS['preview_sides']:
+            self.preparation_quality.addItem(tr('Up to {size} px', size=size), size)
+        default_side = TIFF_VIEW_DEFAULTS['preview_side']
+        try:
+            saved_side = self.preferences.value(_PREVIEW_QUALITY_KEY, default_side, type=int)
+        except (TypeError, ValueError):
+            saved_side = default_side
+        self.preparation_quality.setCurrentIndex(max(0, self.preparation_quality.findData(saved_side)))
+        quality_label.setBuddy(self.preparation_quality)
+        self.preparation_quality.setAccessibleName(quality_label.text())
+        self.preparation_quality.currentIndexChanged.connect(self._preparation_quality_changed)
+        resolution_row.addWidget(quality_label)
+        resolution_row.addWidget(attach_help(self.preparation_quality, 'prep_resolution'))
         resolution_row.addStretch()
         self.preparation_resolution = self._button(tr('View at source resolution…'), self.open_preparation_resolution)
         resolution_row.addWidget(attach_help(self.preparation_resolution, 'prep_resolution'))
         images_layout.addLayout(resolution_row)
         images_layout.addWidget(self.preview_tabs, 1)
-        images_dock = workspace.add_panel("images", "Image previews", images, QtCore.Qt.DockWidgetArea.RightDockWidgetArea)
-        workspace.resizeDocks([settings_dock, images_dock], [355, 750], QtCore.Qt.Orientation.Horizontal)
-        workspace.finish_layout()
+        workspace.add_panel("images", "Image previews", images, QtCore.Qt.DockWidgetArea.RightDockWidgetArea)
+        workspace.finish_layout(default_widths={'settings': 355, 'images': 750})
         layout.addWidget(workspace, 1)
         layout.addWidget(self._note(tr('Preview processes the whole selected TIFF before reducing it for display. It can take time; unchanged completed previews are reused.')))
         actions = QtWidgets.QHBoxLayout()
@@ -1206,35 +1293,59 @@ class MainWindow(QtWidgets.QMainWindow):
         list_layout.addWidget(self.tile_list, 1)
         list_panel.setMinimumWidth(175)
         self.tile_tabs = QtWidgets.QTabWidget()
+        self.tile_tabs.tabBar().setObjectName('tileViewTabs')
+        self.tile_tabs.setDocumentMode(True)
+        self.tile_tabs.setElideMode(QtCore.Qt.TextElideMode.ElideRight)
+        self.tile_tabs.setUsesScrollButtons(False)
         self.overview_view = ImageViewer(empty_text=tr("Обзорная карта ещё не открыта"))
         self.overview_view.clicked.connect(self._overview_clicked)
         self.model_view = ImageViewer(empty_text=tr("Выберите тайл из списка или нажмите на карту"), full_when_safe=True)
         self.native_view = ImageViewer(empty_text=tr("Native-фрагмент сохраняет исходный пространственный масштаб"), full_when_safe=True)
         self.model_view.tile_saved.connect(self._tile_edit_saved)
         self.native_view.tile_saved.connect(self._tile_edit_saved)
-        self.ownership_view = ImageViewer(empty_text=tr("Маска принадлежности пикселей тайлу"), full_when_safe=True)
+        self.ownership_view = ImageViewer(empty_text=tr("Маска принадлежности пикселей тайлу"),
+                                          full_when_safe=True, binary=True)
         self.ownership_view.view.setBackgroundBrush(QtGui.QColor('#34454d'))
         self.ownership_view.view.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform, False)
-        self.polygon_view = ImageViewer(empty_text=tr("Полигонная разметка выбранного тайла"), full_when_safe=True)
-        self.polygon_status = add_yolo_status(self.polygon_view)
-        for viewer, title in ((self.overview_view, tr("Карта")), (self.model_view, tr("Модельный")),
-                              (self.native_view, "Native"), (self.ownership_view, tr("Принадлежность")),
-                              (self.polygon_view, tr("Полигоны"))):
+        self._tile_views = (self.overview_view, self.model_view, self.native_view, self.ownership_view)
+        for viewer, title in zip(self._tile_views, (tr('Карта'), tr('Model'), 'Native', tr('Tile mask'))):
             self.tile_tabs.addTab(viewer, title)
-        for index, key in enumerate(('tile_overview', 'tile_model', 'tile_native', 'tile_ownership', 'tile_polygons')):
+        for index, key in enumerate(('tile_overview', 'tile_model', 'tile_native', 'tile_ownership')):
             viewer = self.tile_tabs.widget(index)
             viewer.set_view_help(key)
             self.tile_tabs.setTabToolTip(index, viewer.view.toolTip())
         self.overview_view.resolution_action = self.open_detailed_map
-        self.edit_selected_tile_button = self._button(tr('Edit selected tile…'), self.edit_selected_tile, job_sensitive=False)
+        self.edit_selected_tile_button = self._button(tr('Edit tile…'), self.edit_selected_tile, job_sensitive=False)
+        self.edit_selected_tile_button.setAccessibleName(tr('Edit selected tile…'))
         self.edit_selected_tile_button.setEnabled(False)
         self.native_view.loaded.connect(lambda *_: self.edit_selected_tile_button.setEnabled(
             self.native_view._tile_editor is not None and self.process is None))
         self.native_view.failed.connect(lambda *_: self.edit_selected_tile_button.setEnabled(False))
-        self.tile_tabs.setCornerWidget(attach_help(self.edit_selected_tile_button, 'tile_editor'))
-        list_dock = workspace.add_panel("browser", "Tile browser", list_panel)
-        image_dock = workspace.add_panel("images", "Tile images", self.tile_tabs, QtCore.Qt.DockWidgetArea.RightDockWidgetArea)
-        workspace.resizeDocks([list_dock, image_dock], [210, 900], QtCore.Qt.Orientation.Horizontal)
+        images = QtWidgets.QWidget()
+        image_layout = QtWidgets.QVBoxLayout(images)
+        image_layout.setContentsMargins(0, 0, 0, 0)
+        view_controls = QtWidgets.QHBoxLayout()
+        quality_label = QtWidgets.QLabel(tr('Display resolution'))
+        self.tile_quality = QtWidgets.QComboBox()
+        self.tile_quality.addItem(tr('Automatic'), 'auto')
+        for size in TIFF_VIEW_DEFAULTS['preview_sides']:
+            self.tile_quality.addItem(tr('Up to {size} px', size=size), size)
+        self.tile_quality.addItem(tr('Saved pixels'), 'saved')
+        stored = str(self.preferences.value(_TILE_QUALITY_KEY, TILE_VIEW_DEFAULTS['mode']))
+        selected = int(stored) if stored.isdecimal() else stored
+        self.tile_quality.setCurrentIndex(max(0, self.tile_quality.findData(selected)))
+        self.tile_quality.setAccessibleName(quality_label.text())
+        quality_label.setBuddy(self.tile_quality)
+        self.tile_quality.currentIndexChanged.connect(self._tile_quality_changed)
+        self._tile_quality_changed()
+        view_controls.addWidget(quality_label)
+        view_controls.addWidget(attach_help(self.tile_quality, 'tile_resolution'))
+        view_controls.addStretch()
+        view_controls.addWidget(attach_help(self.edit_selected_tile_button, 'tile_editor'))
+        image_layout.addLayout(view_controls)
+        image_layout.addWidget(self.tile_tabs, 1)
+        workspace.add_panel("browser", "Tile browser", list_panel)
+        workspace.add_panel("images", "Tile images", images, QtCore.Qt.DockWidgetArea.RightDockWidgetArea)
         self.tile_splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Vertical)
         self.tile_splitter.setChildrenCollapsible(False)
         self.tile_splitter.setHandleWidth(9)
@@ -1254,23 +1365,23 @@ class MainWindow(QtWidgets.QMainWindow):
         actions.addWidget(self._button(tr("Исключить"), lambda: self.change_exclusion(True)))
         actions.addWidget(self._button(tr("Вернуть"), lambda: self.change_exclusion(False)))
         controls_layout.addLayout(actions)
-        map_actions = QtWidgets.QHBoxLayout()
         self.use_saved_edit_button = self._button(tr('Use saved edit…'), self.use_saved_tile_edit)
         self.restore_tile_button = self._button(tr('Restore prepared tile'), self.restore_prepared_tile)
         for button in (self.use_saved_edit_button, self.restore_tile_button):
             attach_help(button, 'tile_editor')
-            map_actions.addWidget(button)
-        map_actions.addStretch()
         self.check_black_button = self._button(tr('Check black tiles'),self.check_black_tiles)
         attach_help(self.check_black_button,'black_tiles')
-        map_actions.addWidget(self.check_black_button)
         wall_review = self._button(tr('Review by working area'), self.open_wall_review)
-        map_actions.addWidget(attach_help(wall_review, 'wall_review'))
-        map_actions.addWidget(self._button(tr("Обновить карту"), self.rebuild_overview))
+        attach_help(wall_review, 'wall_review')
         self.detailed_map_button = self._button(tr("Detailed boundary map…"), self.open_detailed_map)
         attach_help(self.detailed_map_button, "detailed_map")
-        map_actions.addWidget(self.detailed_map_button)
-        map_actions.addWidget(self._button(tr("Проверка завершена"), self.finish_review, True))
+        map_actions = QtWidgets.QGridLayout()
+        for index, button in enumerate((
+            self.use_saved_edit_button, self.restore_tile_button, self.check_black_button,
+            wall_review, self._button(tr("Обновить карту"), self.rebuild_overview), self.detailed_map_button,
+            self._button(tr("Проверка завершена"), self.finish_review, True),
+        )):
+            map_actions.addWidget(button, index // 3, index % 3)
         controls_layout.addLayout(map_actions)
         controls_scroll = QtWidgets.QScrollArea()
         controls_scroll.setWidgetResizable(True)
@@ -1280,7 +1391,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tile_splitter.addWidget(controls_scroll)
         self.tile_splitter.setStretchFactor(0, 1)
         self.tile_splitter.setStretchFactor(1, 0)
-        default_sizes = [650, max(145, controls_panel.sizeHint().height() + 12)]
+        default_sizes = [650, 155]
         self.tile_splitter.setSizes(default_sizes)
         saved_split = self.preferences.value('workspaces/tiles/vertical_split')
         if isinstance(saved_split, QtCore.QByteArray):
@@ -1291,10 +1402,20 @@ class MainWindow(QtWidgets.QMainWindow):
                 stored_scale = 1
             if 1 <= stored_scale <= 2:
                 self._resize_tile_actions(self._ui_scale / stored_scale)
-        workspace.after_reset = lambda: self.tile_splitter.setSizes(
-            [650, max(round(145 * self._ui_scale), controls_panel.sizeHint().height() + 12)])
-        workspace.finish_layout()
+        workspace.after_reset = lambda: self.tile_splitter.setSizes([650, round(155 * self._ui_scale)])
+        workspace.finish_layout(default_widths={'browser': 225, 'images': 890})
         return page
+
+    def _tile_quality_changed(self, *_):
+        selected = self.tile_quality.currentData()
+        self.preferences.setValue(_TILE_QUALITY_KEY, selected)
+        if selected == 'saved':
+            maximum = math.isqrt(MAX_NATIVE_VIEW_PIXELS)
+        else:
+            maximum = TIFF_VIEW_DEFAULTS['preview_side'] if selected == 'auto' else selected
+        for viewer in self._tile_views:
+            full_when_safe = selected == 'saved' or (selected == 'auto' and viewer is not self.overview_view)
+            viewer.set_preview_resolution(maximum, full_when_safe=full_when_safe)
 
     def _labels_page(self):
         page = QtWidgets.QWidget()
@@ -1304,23 +1425,9 @@ class MainWindow(QtWidgets.QMainWindow):
         settings_panel = QtWidgets.QWidget()
         settings_layout = QtWidgets.QVBoxLayout(settings_panel)
         intro = QtWidgets.QHBoxLayout()
-        intro.addWidget(self._note(tr("Choose a prepared dataset, then choose how to find objects.")), 1)
+        intro.addWidget(self._note(tr('Choose a prepared dataset to measure objects.')), 1)
         intro.addWidget(self._button(tr("Segmentation guide"), lambda: self.show_help("segmentation"), job_sensitive=False))
         layout.addLayout(intro)
-        annotations = QtWidgets.QGroupBox(tr("1. YOLO annotations (optional)"))
-        annotation_layout = QtWidgets.QVBoxLayout(annotations)
-        actions = QtWidgets.QVBoxLayout()
-        actions.addWidget(attach_help(self._button(tr("Импортировать папку разметки"), self.import_labels), 'import_yolo'))
-        actions.addWidget(attach_help(self._button(tr("Проверить разметку"), self.check_labels), 'check_yolo'))
-        annotation_layout.addLayout(actions)
-        annotation_layout.addWidget(attach_help(self._button(tr("Open saved annotations"), self.open_labels_folder), 'open_yolo'))
-        self.labels_path = self._note(tr("Разметка ещё не подключена"))
-        annotation_layout.addWidget(self.labels_path)
-        self.labels_report = QtWidgets.QPlainTextEdit()
-        self.labels_report.setReadOnly(True)
-        self.labels_report.setFixedHeight(90)
-        annotation_layout.addWidget(attach_help(self.labels_report, 'check_yolo'))
-        settings_layout.addWidget(annotations)
         from . import training_text
         training_editor = self._button(tr('Training annotation editor…'), self.open_training_editor)
         settings_layout.addWidget(attach_help(training_editor, 'training_annotations'))
@@ -1330,7 +1437,6 @@ class MainWindow(QtWidgets.QMainWindow):
             self.segmentation_review.comparison.restoreState(saved_split)
         workspace.after_reset = lambda: self.segmentation_review.comparison.setSizes([1, 1])
         self.segmentation_review.editor_defaults = self._editor_profile['mask']
-        self.labels_view = self.segmentation_review.polygons_view
         self.segmentation_review.merge_requested.connect(self.merge_segmented_objects)
         self.segmentation_review.correct_requested.connect(self.correct_segmented_objects)
         self.segmentation_review.batch_edit_requested.connect(
@@ -1339,14 +1445,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.segmentation_review.add_requested.connect(self.add_segmented_object)
         self.segmentation_review.undo_requested.connect(self.undo_segment_merge)
         self.segmentation_review.labeling_requested.connect(lambda:self.sidebar.setCurrentRow(4))
-        measurement = QtWidgets.QGroupBox(tr("2. Object selection and measurement"))
+        measurement = QtWidgets.QGroupBox(tr('Measurement settings'))
         form = QtWidgets.QFormLayout(measurement)
         form.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapLongRows)
-        self.labels_mode = QtWidgets.QComboBox()
-        self.labels_mode.addItem(tr("Только имеющаяся разметка"), "annotations_only")
-        self.labels_mode.addItem(tr("Требовать разметку всех активных тайлов"), "require_annotations")
-        self.labels_mode.addItem(tr("Для отсутствующей разметки выделять объекты автоматически"), "auto")
-        self._form_row(form, tr("Режим измерений"), self.labels_mode, "labels_mode")
         for key, title, lo, hi, value, decimal in (
             ("min_clean_threshold", tr("Порог очистки объекта"), 0, 255, 25, False),
             ("tier2_threshold_factor", tr("Локальная доля Otsu"), .01, 2, .7, True),
@@ -1354,24 +1455,24 @@ class MainWindow(QtWidgets.QMainWindow):
         ):
             self._form_row(form, title, self._spin(key, lo, hi, value, decimal), key)
         settings_layout.addWidget(measurement)
-        results = QtWidgets.QGroupBox(tr("3. Run and review"))
-        result_layout = QtWidgets.QVBoxLayout(results)
-        result_layout.addWidget(attach_help(self._button(tr("Measure using selected mode"), self.extract_features, True), 'measure_objects'))
-        self.detect_objects_button = self._button(tr("Measure with automatic fallback"), self.detect_and_review)
-        result_layout.addWidget(attach_help(self.detect_objects_button, 'detect_fallback'))
-        result_layout.addWidget(attach_help(self._button(tr("Open object labeling"), lambda: self.sidebar.setCurrentRow(4)), 'open_measurements'))
+        settings_layout.addWidget(attach_help(self._button(tr("Open object labeling"), lambda: self.sidebar.setCurrentRow(4)), 'open_measurements'))
         pixel_model = self._button(tr('Pixel segmentation…'), self.open_pixel_segmentation)
-        result_layout.addWidget(attach_help(pixel_model, 'pixel_segmentation'))
-        result_layout.addWidget(help_label('pixel_segmentation'))
-        settings_layout.addWidget(results)
+        settings_layout.addWidget(attach_help(pixel_model, 'pixel_segmentation'))
+        settings_layout.addWidget(help_label('pixel_segmentation'))
         settings_layout.addStretch()
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(settings_panel)
-        settings_dock = workspace.add_panel("settings", "Segmentation settings", scroll)
-        image_dock = workspace.add_panel("image", "Segmentation preview", self.segmentation_review, QtCore.Qt.DockWidgetArea.RightDockWidgetArea)
-        workspace.resizeDocks([settings_dock, image_dock], [330, 850], QtCore.Qt.Orientation.Horizontal)
-        workspace.finish_layout()
+        dock_content = QtWidgets.QWidget()
+        dock_content.setMinimumWidth(280)
+        dock_layout = QtWidgets.QVBoxLayout(dock_content)
+        dock_layout.setContentsMargins(0, 0, 0, 0)
+        dock_layout.addWidget(scroll, 1)
+        self.detect_objects_button = self._button(tr('Measure objects'), self.extract_features, True)
+        dock_layout.addWidget(attach_help(self.detect_objects_button, 'measure_objects'))
+        workspace.add_panel("settings", "Segmentation settings", dock_content)
+        workspace.add_panel("image", "Segmentation preview", self.segmentation_review, QtCore.Qt.DockWidgetArea.RightDockWidgetArea)
+        workspace.finish_layout(default_widths={'settings': 335, 'image': 845})
         layout.addWidget(workspace, 1)
         return page
 
@@ -1498,6 +1599,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.panels_button.setVisible(key in self._workspaces)
             for widget in self._dataset_heading:
                 widget.setVisible(_PAGE_HELP[row] != 'model_evaluation')
+            self.open_tiles_in_header.setVisible(row not in (0, 5))
+            self.dataset_status.setVisible(row not in (0, 5))
             if row == 1:
                 self._request_quick_preview()
             if row == 6:
@@ -1510,33 +1613,48 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _apply_theme(self):
         if self._dark:
-            bg, surface, text, muted, border, accent, alt = "#122024", "#1c2c31", "#e7f2f1", "#a4b8bc", "#354b51", "#43bda8", "#22343a"
+            bg, surface, text, muted = '#171d26', '#1f2732', '#eef1f5', '#afbac9'
+            border, accent, alt = '#3b4655', '#77d6c5', '#293341'
+            selection, selection_hover, selected_nav, canvas = '#246c62', '#2a786d', '#203a3a', '#11151c'
         else:
-            bg, surface, text, muted, border, accent, alt = "#f2f7f7", "#ffffff", "#183336", "#587478", "#d3e1e0", "#167d70", "#f0f6f5"
-        selection = "#197b6e" if self._dark else accent
+            bg, surface, text, muted = '#f3f5f8', '#ffffff', '#172334', '#536479'
+            border, accent, alt = '#d5dce6', '#116c62', '#eaf0f5'
+            selection, selection_hover, selected_nav, canvas = '#116c62', '#095b53', '#e3f3ef', '#262b34'
         stylesheet = f"""
             QWidget {{ background: {bg}; color: {text}; font-family: '{self._font_family}'; font-size: 13px; }}
-            QLabel#brand {{ font-size: 25px; font-weight: 700; color: {accent}; padding-right: 14px; }}
-            QLabel#pageTitle {{ font-size: 24px; font-weight: 600; }}
-            QLabel#muted {{ color: {muted}; }}
+            QFrame#workspaceHeader {{ border-bottom: 1px solid {border}; }}
+            QFrame#workspaceFooter {{ border-top: 1px solid {border}; }}
+            QLabel#brand {{ font-size: 20px; font-weight: 700; }}
+            QLabel#projectName, QLabel#imageViewReadout, QLabel#muted {{ color: {muted}; }}
+            QLabel#pageTitle {{ font-size: 25px; font-weight: 700; }}
+            QLabel#jobStatus {{ font-weight: 600; }}
             QLabel#helpBadge {{ color: {accent}; background: {surface}; border: 1px solid {border}; border-radius: 10px; font-weight: 700; }}
             QLabel#sectionTitle {{ font-size: 15px; font-weight: 600; }}
-            QPushButton {{ background: {surface}; border: 1px solid {border}; border-radius: 7px; padding: 8px 12px; }}
-            QPushButton:hover {{ border-color: {accent}; }}
+            QPushButton {{ background: {surface}; border: 1px solid {border}; border-radius: 6px; padding: 6px 11px; }}
+            QPushButton:enabled:hover, QToolButton:enabled:hover {{ background: {alt}; border-color: {accent}; }}
             QPushButton#imageComparisonMode:checked {{ background: {alt}; border-color: {accent}; }}
             QPushButton:disabled {{ color: {muted}; background: {alt}; }}
             QPushButton[primary=true] {{ background: {selection}; color: white; border-color: {selection}; font-weight: 600; }}
+            QPushButton[primary=true]:enabled:hover {{ background: {selection_hover}; border-color: {selection_hover}; }}
             QPushButton[primary=true]:disabled {{ background: {border}; color: {muted}; border-color: {border}; }}
             QSpinBox[invalidSetting=true], QDoubleSpinBox[invalidSetting=true], QCheckBox[invalidSetting=true] {{ border: 2px solid #c54d42; }}
             QFrame[noticeKind=error] {{ border: 1px solid #c54d42; border-radius: 6px; }}
             QFrame[noticeKind=recovered] {{ border: 1px solid {accent}; border-radius: 6px; }}
-            QToolButton {{ background: {surface}; border: 1px solid {border}; border-radius: 5px; padding: 6px 9px; }}
+            QToolButton {{ background: {surface}; border: 1px solid {border}; border-radius: 6px; padding: 5px 8px; }}
+            QToolButton[annotationTool=true]:checked {{ background: {selected_nav}; border-color: {accent}; color: {accent}; }}
+            QPushButton:focus, QToolButton:focus, QLineEdit:focus, QComboBox:focus {{ border-color: {accent}; }}
+            QMenu {{ background: {surface}; border: 1px solid {border}; padding: 4px; }}
+            QMenu::item {{ padding: 6px 22px; }}
+            QMenu::item:selected {{ color: {accent}; background: {selected_nav}; }}
+            QMenu::separator {{ height: 1px; background: {border}; margin: 4px 7px; }}
             QWidget#imageActions QToolButton {{ padding: 3px 4px; }}
             QWidget#imageActions QToolButton:hover {{ border-color: {accent}; }}
-            QWidget#imageActions QToolButton:checked {{ background: {alt}; border-color: {accent}; }}
+            QWidget#imageActions QToolButton:checked {{ background: {selected_nav}; border-color: {accent}; }}
+            QWidget#dockTitle {{ background: {alt}; border-bottom: 1px solid {border}; }}
+            QLabel#dockTitleText {{ background: transparent; font-weight: 600; }}
             QDockWidget::title {{ background: {alt}; border: 1px solid {border}; padding: 7px 9px; font-weight: 600; }}
             QDockWidget {{ border: 1px solid {border}; }}
-            QMainWindow::separator {{ background: {border}; width: 9px; height: 9px; }}
+            QMainWindow::separator {{ background: {border}; width: 5px; height: 5px; }}
             QMainWindow::separator:hover {{ background: {accent}; }}
             QSplitter::handle {{ background: {border}; }}
             QSplitter::handle:hover {{ background: {accent}; }}
@@ -1546,25 +1664,42 @@ class MainWindow(QtWidgets.QMainWindow):
             QSpinBox::down-button, QDoubleSpinBox::down-button {{ subcontrol-origin: border; subcontrol-position: bottom right; width: 26px; border-left: 1px solid {border}; background: {alt}; }}
             QAbstractItemView {{ background: {surface}; alternate-background-color: {alt}; border: 1px solid {border}; border-radius: 6px; selection-background-color: {selection}; selection-color: white; }}
             QHeaderView::section {{ background: {alt}; color: {text}; border: none; border-bottom: 1px solid {border}; padding: 8px; font-weight: 600; }}
-            QListWidget#sidebar {{ background: {bg}; border: none; padding-top: 6px; }}
-            QListWidget#sidebar::item {{ padding: 14px 8px; border-radius: 7px; }}
-            QListWidget#sidebar::item:selected {{ background: {selection}; color: white; }}
-            QGraphicsView {{ background: {surface}; border: 1px solid {border}; border-radius: 6px; }}
+            QListWidget#sidebar {{ background: {surface}; border: 1px solid {border}; border-radius: 8px; padding: 5px; outline: none; }}
+            QListWidget#sidebar::item {{ padding: 10px 7px; border: 1px solid transparent; border-radius: 5px; }}
+            QListWidget#sidebar::item:hover {{ background: {alt}; }}
+            QListWidget#sidebar::item:selected {{ background: {selected_nav}; border-color: {accent}; color: {accent}; }}
+            QListWidget#sidebar::item:focus {{ border-color: {accent}; }}
+            QGraphicsView {{ background: {surface}; border: 1px solid {border}; border-radius: 5px; }}
+            QGraphicsView#imageCanvas {{ background: {canvas}; }}
             QPlainTextEdit {{ background: {surface}; border: 1px solid {border}; border-radius: 6px; padding: 8px; }}
-            QGroupBox {{ border: 1px solid {border}; border-radius: 7px; margin-top: 12px; padding-top: 18px; }}
-            QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 5px; }}
+            QGroupBox {{ border: 1px solid {border}; border-radius: 6px; margin-top: 11px; padding-top: 13px; }}
+            QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 5px; font-weight: 600; }}
             QTabWidget::pane {{ border: none; padding-top: 8px; }}
             QTabBar::tab {{ padding: 8px 12px; border-bottom: 2px solid {border}; }}
+            QTabBar#segmentationViewTabs::tab {{ padding: 7px 4px; }}
             QTabBar::tab:selected {{ border-bottom-color: {accent}; color: {accent}; font-weight: 600; }}
-            QProgressBar {{ background: {surface}; border: 1px solid {border}; border-radius: 5px; text-align: center; min-height: 22px; }}
-            QProgressBar::chunk {{ background: {selection}; border-radius: 4px; }}
+            QTabBar#tileViewTabs::tab {{ padding: 6px 9px; margin: 0 3px; background: {surface}; border: 1px solid {border}; border-radius: 5px; }}
+            QTabBar#tileViewTabs::tab:hover {{ border-color: {accent}; }}
+            QTabBar#tileViewTabs::tab:selected {{ background: {selected_nav}; border-color: {accent}; }}
+            QProgressBar {{ background: {surface}; border: 1px solid {border}; border-radius: 5px; text-align: center; min-height: 18px; }}
+            QProgressBar::chunk {{ background: {selected_nav}; border-radius: 4px; }}
             QScrollArea {{ border: none; }}
             QToolTip {{ color: {text}; background: {surface}; border: 1px solid {border}; }}
         """
         stylesheet += table_stylesheet(self._dark)
         self.setStyleSheet(re.sub(r'(\d+)px', lambda match: f'{round(int(match[1]) * self._ui_scale)}px', stylesheet))
-        self.sidebar.setMinimumWidth(round(155 * self._ui_scale))
-        self.sidebar.setMaximumWidth(round(190 * self._ui_scale))
+        self.sidebar.ensurePolished()
+        label_width = max(self.sidebar.fontMetrics().horizontalAdvance(tr(label)) for label in _PAGE_TITLES)
+        self.sidebar.setFixedWidth(max(round(156 * self._ui_scale), label_width + round(77 * self._ui_scale)))
+        icon_size = round(17 * self._ui_scale)
+        self.sidebar.setIconSize(QtCore.QSize(icon_size, icon_size))
+        for row, icon in enumerate(_PAGE_ICONS):
+            self.sidebar.item(row).setIcon(tool_icon(self.sidebar, icon))
+        self.project_menu_button.ensurePolished()
+        self.project_menu_button.setIcon(tool_icon(self.project_menu_button, 'open'))
+        for workspace in self._workspaces.values():
+            for dock in workspace.panels.values():
+                dock.titleBarWidget().refresh_icons()
         for button in self.findChildren(QtWidgets.QPushButton):
             icon = button.property('workflowIcon')
             if icon:
@@ -1575,7 +1710,9 @@ class MainWindow(QtWidgets.QMainWindow):
     def _update_interface_scale(self):
         choice = str(self.preferences.value('appearance/scale', 'auto'))
         if choice in ('100', '125', '150', '175', '200'):
-            scale = int(choice) / 100
+            minimum_width, minimum_height = _MINIMUM_WINDOW_SIZE
+            available = min(self.width() / minimum_width, self.height() / minimum_height)
+            scale = min(int(choice) / 100, max(1.0, math.floor(available * 20) / 20))
         else:
             available = min(self.width() / 1440, self.height() / 880)
             scale = min(1.8, max(1.0, math.floor(available * 10) / 10))
@@ -1594,6 +1731,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def toggle_theme(self):
         self._dark = not self._dark
+        self.preferences.setValue('appearance/dark', self._dark)
         self._apply_theme()
 
     def _log(self, message):
@@ -1642,7 +1780,7 @@ class MainWindow(QtWidgets.QMainWindow):
         }
         self.setWindowTitle(f"{tr(self.project.name)} — SoLoData")
         self.project_name.setText(tr(self.project.name))
-        self.project_name.setToolTip(str(self.project.path))
+        self.project_name.setToolTip(f"{tr(self.project.name)}\n{self.project.path}")
         self.source_table.setRowCount(len(self.project.sources))
         for row, source in enumerate(self.project.sources):
             checked = QtWidgets.QTableWidgetItem()
@@ -1759,6 +1897,8 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             self._persist_settings()
             self._log(tr("Проект сохранён: ") + str(self.project.path))
+            self.save_feedback.show()
+            self._save_feedback_timer.start()
         except Exception as exc:
             self._error(exc)
 
@@ -1900,6 +2040,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.whole_tiff_button.setEnabled(source_id is not None)
             self.combine_channels_button.setEnabled(source_id is not None)
             self.preparation_resolution.setEnabled(source_id is not None and self.process is None)
+            self.preparation_quality.setEnabled(source_id is not None and self.process is None)
 
     def _reset_preparation_previews(self):
         self._has_preparation_cache = False
@@ -1936,7 +2077,8 @@ class MainWindow(QtWidgets.QMainWindow):
         calibration = source.get('calibration', {})
         pixel_um = settings.get('pixel_size_um') if self._calibration_mode == 'manual' else (
             calibration.get('pixel_size_um') if calibration.get('status') == 'valid' else None)
-        return source['id'], source['path'], settings['channel'], settings['plane'], pixel_um
+        return (source['id'], source['path'], settings['channel'], settings['plane'], pixel_um,
+                self.preparation_quality.currentData())
 
     def _request_quick_preview(self):
         if (not hasattr(self, 'preparation_preview_note') or not self.isVisible() or self.sidebar.currentRow() != 1
@@ -1947,7 +2089,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self._quick_preview_key = key
         self.input_preview.clear(tr('Loading preview…'))
-        task = ReadTiffViewTask(key[1], key[2], key[3])
+        task = ReadTiffViewTask(key[1], key[2], key[3], maximum=key[5])
         self._quick_preview_task = task
         task.signals.ready.connect(self._show_quick_preview)
         task.signals.failed.connect(self._quick_preview_failed)
@@ -1964,10 +2106,11 @@ class MainWindow(QtWidgets.QMainWindow):
     def _show_quick_preview(self, result):
         key = self._finish_quick_preview()
         if key is not None:
-            pixels, (width, height), step = result
+            pixels, (width, height) = result
             caption = tr('Overview · {width} × {height} source px · channel {channel}, plane {plane}',
                          width=width, height=height, channel=key[2], plane=key[3])
-            self.input_preview.set_grayscale_pixels(pixels, caption, ruler_scale=(step, step, key[4]))
+            dh, dw = pixels.shape
+            self.input_preview.set_grayscale_pixels(pixels, caption, ruler_scale=(width / dw, height / dh, key[4]))
 
     def _quick_preview_failed(self, error):
         if self._finish_quick_preview() is not None:
@@ -2035,7 +2178,32 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         source = self.project.sources[row]
         self._native_preview_request = None
-        self.start_job("preview", source_ids=[source["id"]], source_id=source["id"], settings=self.collect_settings())
+        size = self.preparation_quality.currentData()
+        self.start_job('preview', source_id=source['id'], settings=self.collect_settings(), display_limit=size,
+                       native_resolution=size > TIFF_VIEW_DEFAULTS['preview_side'])
+
+    def _preparation_quality_changed(self, *_):
+        size = self.preparation_quality.currentData()
+        self.preferences.setValue(_PREVIEW_QUALITY_KEY, size)
+        if not self._has_preparation_cache:
+            self._request_quick_preview()
+            return
+        source = next((item for item in self.project.sources if item['id'] == self._preview_source_id), None)
+        if source is None or self.process is not None:
+            return
+        cached = source.get('last_preview') or {}
+        if not self._preview_resolution_matches(cached):
+            self._native_preview_request = None
+            self.start_job('preview', source_id=source['id'], display_limit=size, display_only=True,
+                           native_resolution=size > TIFF_VIEW_DEFAULTS['preview_side'])
+
+    def _preview_resolution_matches(self, cached):
+        try:
+            height, width = cached['source_shape']
+            dh, dw = cached['display_shape']
+            return (dw, dh) == fit_image_size(width, height, self.preparation_quality.currentData())
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            return False
 
     def open_source_viewer(self):
         source = next((s for s in self.project.sources if s['id'] == self._preview_source_id), None)
@@ -2080,7 +2248,9 @@ class MainWindow(QtWidgets.QMainWindow):
                                   pixel_um=pixel_um, title=tr('Source channel'))
             show_centered_window(viewer)
         elif not self._open_processed_resolution(source, index):
-            if self.start_job('preview', source_id=source['id'], settings=settings, native_resolution=True):
+            if self.start_job('preview', source_id=source['id'], settings=settings, native_resolution=True,
+                              display_limit=self.preparation_quality.currentData(),
+                              display_only=self._has_preparation_cache and bool(cached.get('settings'))):
                 self._native_preview_request = source['id'], index
 
     def _open_processed_resolution(self, source, index):
@@ -2118,9 +2288,8 @@ class MainWindow(QtWidgets.QMainWindow):
         previous_id = self.project.active_dataset_id
         self.project.active_dataset_id = dataset["id"] if dataset else None
         if dataset:
-            state = status_name(dataset.get("status", ""), dataset.get("status", tr("Подключён")))
             reviewed = tr("Проверен") if dataset.get("reviewed") else tr("Нужна проверка тайлов")
-            self.dataset_status.setText(f"{state} · {reviewed} · {dataset.get('name', '')}")
+            self.dataset_status.setText(reviewed)
             self.dataset_status.setToolTip(dataset.get('path', ''))
         else:
             self.dataset_status.setText(tr("Create a tile dataset on Preparation, or open a folder prepared earlier."))
@@ -2132,7 +2301,6 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._log(tr("Не удалось обновить набор: ") + str(exc))
         try:
             self.refresh_tiles()
-            self.check_labels(quiet=True)
             self.refresh_results(quiet=True)
             if self.sidebar.currentRow() == 2 and not self._dataset_error:
                 QtCore.QTimer.singleShot(0,self._check_black_tiles_automatically)
@@ -2148,10 +2316,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.edit_selected_tile_button.setEnabled(False)
         self.tile_actions.setEnabled(True)
         self.tile_details.setText(tr("На карте выбор определяется точной маской принадлежности пикселей."))
-        for viewer in (self.overview_view, self.model_view, self.native_view,
-                       self.ownership_view, self.polygon_view, self.labels_view):
+        for viewer in self._tile_views:
             viewer.clear()
-        self.polygon_status.hide()
         if not dataset:
             self.tile_list.clear()
             self.tile_summary.setText(tr("Подключите или подготовьте набор, чтобы проверить тайлы"))
@@ -2194,7 +2360,8 @@ class MainWindow(QtWidgets.QMainWindow):
         marker = image.with_suffix('.edits.json')
         recorded = json.loads(marker.read_text(encoding='utf-8')) if marker.is_file() else {}
         caption = tr("Обзорная карта · нажмите на область для выбора тайла")
-        caption += '\n' + tr('EXCLUDED labels mark excluded tiles; Restore returns a selected tile to measurement.')
+        if any(record['excluded'] for record in self._tile_records):
+            caption += '\n' + tr('EXCLUDED labels mark excluded tiles; Restore returns a selected tile to measurement.')
         # This caption compares saved version identities. Scientific operations
         # still verify file hashes before using a version for measurement.
         if recorded != active_tile_edits(dataset['path']):
@@ -2245,7 +2412,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.tile_list.setCurrentItem(item)
 
     def _tile_selected(self, item, previous=None, *, preserve_view=False):
-        """Open the distinct model, native, ownership and annotation views for a tile."""
+        """Open the model, native and ownership views for a tile."""
         if item is None:
             return
         dataset = self.selected_dataset()
@@ -2294,7 +2461,6 @@ class MainWindow(QtWidgets.QMainWindow):
             self.ownership_view.clear(tr('No saved ownership mask for this tile.'))
         if not preserve_view:
             self.segmentation_review.select_tile(record['id'])
-        self._show_polygons(model, record, preserve_view=preserve_view)
 
     def _tile_edit_context(self, dataset, record, space):
         if record.get('valid_mask'):
@@ -2376,12 +2542,6 @@ class MainWindow(QtWidgets.QMainWindow):
         dataset, record = self.selected_dataset(), self._selected_tile
         if dataset and record and record.get('edit_reference'):
             self.start_job('tile_edit', dataset_id=dataset['id'], tile_id=record['id'], restore=True)
-
-    def _show_polygons(self, model, record, *, preserve_view=False):
-        dataset = self.selected_dataset()
-        self.polygon_view.set_image(model, ruler_scale=tile_ruler_scale(dataset, record, 'model'),
-                                    preserve_view=preserve_view)
-        show_yolo_polygons(self.polygon_view, self.polygon_status, dataset, record)
 
     def _overview_clicked(self, x, y):
         dataset = self.selected_dataset()
@@ -2492,57 +2652,10 @@ class MainWindow(QtWidgets.QMainWindow):
             except Exception as exc:
                 self._error(exc)
 
-    def import_labels(self):
-        dataset = self._require_dataset()
-        if dataset is None:
-            return
-        path = QtWidgets.QFileDialog.getExistingDirectory(self, tr("Папка с TXT в формате YOLO segmentation"))
-        if path:
-            self.start_job("import_labels", dataset_id=dataset["id"], labels_source=path)
-
-    def check_labels(self, checked=False, quiet=False):
-        dataset = self.selected_dataset()
-        if dataset is None:
-            self.labels_path.setText(tr("Разметка ещё не подключена"))
-            self.labels_report.setPlainText(tr("Подготовьте или подключите набор."))
-            return
-        self.labels_path.setText(dataset.get("labels_dir") or tr("Разметка ещё не импортирована"))
-        if self._dataset_error:
-            self.labels_report.setPlainText(self._dataset_error)
-            return
-        try:
-            report = self.service.inspect_labels(self.project, dataset["id"])
-            names = {"active_tiles": tr("Активных тайлов"), "tiles": tr("Активных тайлов"), "total": tr("Всего"), "annotated": tr("С разметкой"),
-                     "empty": tr("Пустых TXT"), "missing": tr("Без TXT"), "invalid": tr("Некорректных TXT"),
-                     "orphan": tr("Неизвестные имена"), "errors": tr("Ошибки"), "objects": tr("Полигонов"),
-                     "valid": tr("Корректных TXT"), "extra": tr("Лишних TXT"), "orphan_names": tr("Неизвестные имена"),
-                     "missing_names": tr("Отсутствующие TXT"), "empty_names": tr("Пустые TXT"), "annotated_names": tr("Размеченные TXT")}
-            lines = []
-            for key, value in report.items():
-                if key in ("missing_names", "empty_names", "annotated_names"):
-                    continue
-                if isinstance(value, list):
-                    lines.append(f"{names.get(key, key)}: {len(value)}")
-                    if key in ("errors", "invalid"):
-                        lines.extend("  " + _display(item) for item in value[:20])
-                else:
-                    lines.append(f"{names.get(key, key)}: {_display(value)}")
-            self.labels_report.setPlainText("\n".join(lines))
-            if not quiet:
-                self._log(tr("Проверка разметки завершена"))
-        except Exception as exc:
-            self.labels_report.setPlainText(tr("Ошибка проверки: ") + str(exc))
-            if not quiet:
-                self._error(exc)
-
     def extract_features(self):
         dataset = self._require_dataset()
         if dataset:
-            self.start_job("extract", dataset_id=dataset["id"], labels_mode=self.labels_mode.currentData(), settings=self.collect_settings())
-
-    def detect_and_review(self):
-        self.labels_mode.setCurrentIndex(self.labels_mode.findData("auto"))
-        self.extract_features()
+            self.start_job('extract', dataset_id=dataset['id'], labels_mode='auto', settings=self.collect_settings())
 
     def refresh_results(self, checked=False, quiet=False, *, preferred_tile=None, select_first=True):
         """Expose measurements and manual labels only while their inputs still match."""
@@ -3029,11 +3142,6 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             self._error(tr("Папка ещё не создана."))
 
-    def open_labels_folder(self):
-        dataset = self._require_dataset(allow_unavailable=True)
-        if dataset:
-            self._open_folder(dataset.get("labels_dir"))
-
     def open_results_folder(self):
         dataset = self._require_dataset(allow_unavailable=True)
         if dataset:
@@ -3108,8 +3216,9 @@ class MainWindow(QtWidgets.QMainWindow):
             # Corrections use the saved measurement's settings, independently
             # of an unfinished draft for a future extraction.
             independent = action in ('add_sources','merge_objects','undo_object_merge','correct_objects','delete_objects','add_object','exclude_black','publish_training_annotations')
-            self._job_settings_draft = self.collect_settings() if independent else None
-            if action not in ('model_evaluation', 'object_prediction', 'train_pixel_segmentation', 'apply_pixel_segmentation'):
+            display_only = action == 'preview' and kwargs.get('display_only')
+            self._job_settings_draft = self.collect_settings() if independent or display_only else None
+            if not display_only and action not in ('model_evaluation', 'object_prediction', 'train_pixel_segmentation', 'apply_pixel_segmentation'):
                 options = self.project.settings if independent else kwargs.get("settings", self.collect_settings())
                 self.project.settings = PipelineSettings.from_dict(options).to_dict()
                 self.project._extra_fields['calibration_mode'] = self._calibration_mode
@@ -3160,7 +3269,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.model_evaluation.set_busy(busy)
         for button in self._job_buttons:
             button.setEnabled(not busy)
+        self.project_menu_button.setEnabled(not busy)
         self.preparation_resolution.setEnabled(not busy and self._preview_source_id is not None)
+        self.preparation_quality.setEnabled(not busy and self._preview_source_id is not None)
         self.combine_channels_button.setEnabled(not busy and self._preview_source_id is not None)
         self.edit_selected_tile_button.setEnabled(not busy and not self.native_view._loading
                                                    and self.native_view._tile_editor is not None)
@@ -3178,12 +3289,13 @@ class MainWindow(QtWidgets.QMainWindow):
         for field in self._settings_fields.values():
             field.setEnabled(not busy)
         self._update_filter_controls()
-        self.labels_mode.setEnabled(not busy)
         self.restore_defaults_action.setEnabled(not busy)
         self.restore_saved_action.setEnabled(not busy)
         self.database_action.setEnabled(not busy)
         self.settings_feedback_restore.setEnabled(not busy)
         self._refresh_settings_validation()
+        self.progress.setVisible(busy)
+        self.cancel_button.setVisible(busy)
         self.cancel_button.setEnabled(busy and not self._cancel_requested)
 
     def _read_stdout(self):
@@ -3282,7 +3394,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 caption += ' · ' + tr('Channel {channel}, plane {plane}', channel=settings['channel'], plane=settings['plane'])
         self._has_preparation_cache = True
         self._quick_preview_key = None
-        self.preparation_preview_note.setText(tr('Saved preview. Recalculate after changing the channel, plane or filters.'))
+        self.preparation_preview_note.setText(tr('Saved preview. Recalculate after changing the channel, plane or filters.'
+                                                 if self._preview_resolution_matches(paths) else
+                                                 'Calculate the preview to apply the selected display resolution.'))
         for key, viewer in (('input_path', self.input_preview), ('filtered_path', self.filtered_preview),
                             ('mask_path', self.protective_preview)):
             filename = result.get(key) or paths.get(key)
@@ -3480,8 +3594,6 @@ class MainWindow(QtWidgets.QMainWindow):
             elif succeeded and self._job_action == 'add_sources':
                 self._log(tr('Добавлено исходников: {v0}', v0=result.get('summary', {}).get('added', 0)))
             elif succeeded and self._job_action == "extract":
-                self.sidebar.setCurrentRow(3)
-            elif succeeded and self._job_action == "import_labels":
                 self.sidebar.setCurrentRow(3)
             elif succeeded and self._job_action == "pick_tile":
                 self._select_tile_id(result.get("summary", {}).get("tile_id"))

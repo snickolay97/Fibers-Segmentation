@@ -5,24 +5,37 @@ import os
 from pathlib import Path
 import tempfile
 
+from src.default_settings import TILE_VIEW_DEFAULTS
 from .qt import QtCore, QtGui, QtWidgets, Signal, show_centered_window
 from .table_style import configure_table
 from .i18n import tr, get_language, register_translations
 from .help import attach_help, help_label, image_help_button, install_image_help
 from .image_comparison import compare_with_file
-from .image_controls import DrawingCursor, ImageActionStrip, describe, tool_icon
+from .image_controls import DrawingCursor, ImageActionStrip, describe
 from .image_export import export_from_viewer
 from .image_levels import ImageLevelsDialog, display_image, grayscale_image
 from .image_polygon import ImagePolygon
 from .image_ruler import ImageRuler
 from .object_labels import CANONICAL_MANUAL_CLASSES
+from .view_help_topics import IMAGE_VIEW_READOUT_HELP
 
 
 _IMAGE_POOL = QtCore.QThreadPool()
 _IMAGE_POOL.setMaxThreadCount(1)
-MAX_NATIVE_VIEW_PIXELS = 32_000_000
+MAX_NATIVE_VIEW_PIXELS = TILE_VIEW_DEFAULTS['native_pixels']
+_DPR_CHANGE = getattr(QtCore.QEvent.Type, 'DevicePixelRatioChange', None)
 register_translations({'Enlarge image…': 'Открыть изображение в окне…', 'Close image': 'Закрыть'},
                       hebrew={'Enlarge image…': 'פתיחת תמונה בחלון…', 'Close image': 'סגירה'})
+_READOUT_FORMAT = '{width} × {height} px · {percent}'
+_READOUT_HELP = IMAGE_VIEW_READOUT_HELP[0]
+register_translations({
+    _READOUT_FORMAT: '{width} × {height} пкс · {percent}',
+    'Preview {frame}': 'Предпросмотр {frame}',
+    _READOUT_HELP: IMAGE_VIEW_READOUT_HELP[1],
+}, hebrew={
+    'Preview {frame}': 'תצוגה מקדימה {frame}',
+    _READOUT_HELP: IMAGE_VIEW_READOUT_HELP[2],
+})
 
 
 def image_pool():
@@ -38,10 +51,11 @@ class _ImageSignals(QtCore.QObject):
 class _ImageTask(QtCore.QRunnable):
     """Decode pixels off the GUI thread and return a detached QImage."""
 
-    def __init__(self, token, filename, maximum=2400, *, full_when_safe=False):
+    def __init__(self, token, filename, maximum=2400, *, full_when_safe=False, binary=False):
         super().__init__()
         self.token, self.filename, self.maximum = token, filename, maximum
         self.full_when_safe = full_when_safe
+        self.binary = binary
         self.signals = _ImageSignals()
         self.cancelled = False
 
@@ -65,11 +79,13 @@ class _ImageTask(QtCore.QRunnable):
                         import cv2
                         scale = self.maximum / max(original_size)
                         size = tuple(max(1, round(length * scale)) for length in original_size)
-                        pixels = cv2.resize(pixels, size, interpolation=cv2.INTER_AREA)
+                        interpolation = cv2.INTER_NEAREST if self.binary else cv2.INTER_AREA
+                        pixels = cv2.resize(pixels, size, interpolation=interpolation)
                     image = grayscale_image(pixels)
                 else:
                     if self.maximum is not None:
-                        source.thumbnail((self.maximum, self.maximum), Image.Resampling.LANCZOS)
+                        resampling = Image.Resampling.NEAREST if self.binary else Image.Resampling.LANCZOS
+                        source.thumbnail((self.maximum, self.maximum), resampling)
                     rgb = source.convert("RGB")
                     width, height = rgb.size
                     image = QtGui.QImage(
@@ -99,12 +115,14 @@ class _ExpandedImageDialog(QtWidgets.QDialog):
         self.caption = QtWidgets.QLabel(owner.caption.text())
         self.caption.setWordWrap(True)
         self.caption.setObjectName('muted')
+        self.view_readout = owner._make_view_readout(self)
         controls = owner._image_actions(self, self.view, expanded=True)
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(12, 12, 12, 12)
         layout.addWidget(self.view, 1)
         caption_row = QtWidgets.QHBoxLayout()
         caption_row.addWidget(self.caption, 1)
+        caption_row.addWidget(self.view_readout)
         if owner._object_highlight is not None:
             highlight = QtWidgets.QCheckBox(owner._text('Highlight object'))
             highlight.setChecked(owner.highlight_toggle.isChecked())
@@ -149,10 +167,7 @@ class _ExpandedImageDialog(QtWidgets.QDialog):
         scene = self.view.scene()
         owner = self.parent()
         if self.auto_fit and scene is not None and owner._pixmap_item is not None:
-            bounds = owner._pixmap_item.boundingRect()
-            self.view.fitInView(bounds, QtCore.Qt.AspectRatioMode.KeepAspectRatio)
-            owner._update_pan_bounds(self.view)
-            self.view.centerOn(bounds.center())
+            owner._fit_view(self.view, owner._pixmap_item.boundingRect())
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -180,10 +195,11 @@ class ImageViewer(QtWidgets.QWidget):
     display_levels_changed = Signal(object)
 
     def __init__(self, parent=None, empty_text="Select an image to preview", *, maximum=2400, full_when_safe=False,
-                 show_contour_readout=True):
+                 show_contour_readout=True, binary=False):
         super().__init__(parent)
         self._preview_maximum = maximum
         self._full_when_safe = full_when_safe
+        self._binary = binary
         self.resolution_action = None
         self.language = get_language()
         self._empty_message = empty_text
@@ -206,6 +222,7 @@ class ImageViewer(QtWidgets.QWidget):
         self._object_highlight_items = []
         self._fullscreen_dialog = None
         self._host_window = None
+        self._comparison_pan = False
         self._levels_dialog = None
         self._comparison_window = None
         self._base_image = None
@@ -225,12 +242,14 @@ class ImageViewer(QtWidgets.QWidget):
         self._measurement_cursors = {}
         self.ruler.changed.connect(self._sync_measurement_cursor)
         self.polygon.changed.connect(self._sync_measurement_cursor)
-        self.view.setMinimumSize(230, 160)
+        self.view.setMinimumSize(230, 96)
         self.caption = QtWidgets.QLabel(self._text(empty_text))
         self.caption.setWordWrap(True)
         self.caption.setObjectName("muted")
+        self.view_readout = self._make_view_readout(self)
         caption_row = QtWidgets.QHBoxLayout()
         caption_row.addWidget(self.caption, 1)
+        caption_row.addWidget(self.view_readout)
         self.highlight_toggle = QtWidgets.QCheckBox(self._text('Highlight object'))
         attach_help(self.highlight_toggle, 'result_tile')
         self.highlight_toggle.setChecked(True)
@@ -259,6 +278,7 @@ class ImageViewer(QtWidgets.QWidget):
         self.view.installEventFilter(self)
 
     def _configure_view(self, view):
+        view.setObjectName('imageCanvas')
         view.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
         view.setRenderHints(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
         view.setDragMode(QtWidgets.QGraphicsView.DragMode.ScrollHandDrag)
@@ -269,6 +289,35 @@ class ImageViewer(QtWidgets.QWidget):
         view.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         view.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         attach_help(view, 'image_viewer')
+
+    @staticmethod
+    def _make_view_readout(parent):
+        readout = QtWidgets.QLabel(parent)
+        readout.setObjectName('imageViewReadout')
+        readout.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        readout.setAlignment(QtCore.Qt.AlignmentFlag.AlignTrailing | QtCore.Qt.AlignmentFlag.AlignVCenter)
+        readout.hide()
+        return readout
+
+    def _update_view_readout(self, view):
+        readout = view.parentWidget().view_readout
+        if self._pixmap_item is None or self._loading:
+            readout.hide()
+            return
+        pixmap = self._pixmap_item.pixmap()
+        factor = view.transform().m11() * view.devicePixelRatioF() / pixmap.devicePixelRatioF()
+        zoom = 100 * factor
+        locale = QtCore.QLocale(self.language)
+        percent = locale.toString(zoom, 'f', 0 if zoom >= 1 else 2) + locale.percent()
+        frame = self._text(_READOUT_FORMAT, width=pixmap.width(), height=pixmap.height(), percent=percent)
+        if self.language == 'he':
+            frame = '\u2066' + frame + '\u2069'
+        if (pixmap.width(), pixmap.height()) != self._original_size:
+            frame = self._text('Preview {frame}', frame=frame)
+        if readout.text() != frame:
+            readout.setText(frame)
+        readout.setToolTip(self._text(_READOUT_HELP))
+        readout.show()
 
     def _image_actions(self, parent, view, *, expanded=False):
         def button(attribute, title, icon, help_key, callback):
@@ -314,7 +363,6 @@ class ImageViewer(QtWidgets.QWidget):
         strip = ImageActionStrip(controls, parent)
         strip.setEnabled(self._pixmap_item is not None and not self._loading)
         self._translate_actions(parent, strip)
-        self._action_icons(strip)
         return strip
 
     def set_view_help(self, key):
@@ -342,24 +390,33 @@ class ImageViewer(QtWidgets.QWidget):
         parent.save_file_action.setText(self._text('Export saved file…'))
         parent.save_file_action.setEnabled(bool(self._export_source))
 
-    @staticmethod
-    def _action_icons(strip):
-        for button in strip.buttons:
-            icon = button.property('imageIcon')
-            if icon:
-                button.setIcon(tool_icon(button, icon))
-
-    def changeEvent(self, event):
-        super().changeEvent(event)
-        if event.type() in (QtCore.QEvent.Type.PaletteChange, QtCore.QEvent.Type.StyleChange) and hasattr(self, '_actions'):
-            self._action_icons(self._actions)
-
     def _update_pan_bounds(self, view):
         item = getattr(self, '_pixmap_item', None)
         if item is None:
             return
-        # Limit scrolling to the image bounds so Fit needs no extra pan space.
-        view.setSceneRect(item.boundingRect())
+        bounds = item.boundingRect()
+        if view is self.view and self._comparison_pan:
+            # Allow the pane to center on any image point at the current zoom.
+            # The inner scrollbars are hidden inside the comparison panes.
+            transform = view.transform()
+            dx = view.viewport().width() / (2 * transform.m11())
+            dy = view.viewport().height() / (2 * transform.m22())
+            bounds.adjust(-dx, -dy, dx, dy)
+        view.setSceneRect(bounds)
+
+    def set_comparison_pan(self, enabled):
+        """Allow hand panning within comparison panes at any zoom."""
+        if self._comparison_pan == enabled:
+            return
+        view = self.view
+        center = view.mapToScene(view.viewport().rect().center())
+        self._comparison_pan = enabled
+        policy = QtCore.Qt.ScrollBarPolicy
+        scrollbars = policy.ScrollBarAlwaysOff if enabled else policy.ScrollBarAsNeeded
+        view.setHorizontalScrollBarPolicy(scrollbars)
+        view.setVerticalScrollBarPolicy(scrollbars)
+        self._update_pan_bounds(view)
+        view.centerOn(center)
 
     @classmethod
     def open_image_window(cls, filename, parent=None, *, language=None, caption=None,
@@ -466,6 +523,7 @@ class ImageViewer(QtWidgets.QWidget):
             view.scale(1 / view.devicePixelRatioF(), 1 / view.devicePixelRatioF())
             self._update_pan_bounds(view)
             view.centerOn(center)
+            self._update_view_readout(view)
 
     def open_levels(self, parent):
         if self._base_image is None or self._loading:
@@ -496,6 +554,9 @@ class ImageViewer(QtWidgets.QWidget):
     def _refresh_display(self):
         if self._pixmap_item is not None and self._base_image is not None:
             self._pixmap_item.setPixmap(QtGui.QPixmap.fromImage(display_image(self._base_image, self._levels)))
+            self._update_view_readout(self.view)
+            if self._fullscreen_dialog is not None:
+                self._update_view_readout(self._fullscreen_dialog.view)
 
     def export_frame(self):
         if self._pixmap_item is None or self._loading:
@@ -642,6 +703,7 @@ class ImageViewer(QtWidgets.QWidget):
             self.caption.setText(self._text('Could not open image: {message}', message=self._error))
         elif self._pixmap_item is None:
             self.caption.setText(self._text(self._empty_message))
+        self._update_view_readout(self.view)
         self._draw_polygons()
 
     @property
@@ -705,6 +767,7 @@ class ImageViewer(QtWidgets.QWidget):
         self._tile_editor = None
         self._empty_message, self._loading, self._error = message, False, None
         self.caption.setText(self._text(message))
+        self._update_view_readout(self.view)
         self.ruler.changed.emit()
 
     def set_image(self, filename, caption=None, *, tile_editor=None, ruler_scale=None, preserve_view=False):
@@ -743,13 +806,26 @@ class ImageViewer(QtWidgets.QWidget):
         self._overlay_items = []
         self._loading, self._error = True, None
         self.caption.setText(self._text("Loading preview…"))
+        self._update_view_readout(self.view)
         self.ruler.changed.emit()
         task = _ImageTask(self._token, str(filename), maximum=self._preview_maximum,
-                          full_when_safe=self._full_when_safe)
+                          full_when_safe=self._full_when_safe, binary=self._binary)
         task.signals.ready.connect(self._image_ready)
         task.signals.failed.connect(self._image_failed)
         self._tasks[self._token] = (task, caption)
         image_pool().start(task)
+
+    def set_preview_resolution(self, maximum, *, full_when_safe=False):
+        """Reload the current file on a different preview grid."""
+        if (maximum, full_when_safe) == (self._preview_maximum, self._full_when_safe):
+            return
+        self._preview_maximum, self._full_when_safe = maximum, full_when_safe
+        if self._filename:
+            _, caption = self._tasks.get(self._token, (None, self.caption.text()))
+            levels = self._levels
+            self.set_image(self._filename, caption, tile_editor=self._tile_editor,
+                           ruler_scale=self.ruler.scale, preserve_view=True)
+            self._levels = levels
 
     def set_grayscale_pixels(self, pixels, caption, ruler_scale=None):
         """Display a grayscale buffer without an intermediate file."""
@@ -768,8 +844,11 @@ class ImageViewer(QtWidgets.QWidget):
         if token != self._token:
             return
         replace_in_place = self._pixmap_item is not None and original_size == self._original_size
+        old_bounds = self._pixmap_item.boundingRect() if replace_in_place else QtCore.QRectF()
+        view = self.view
+        center = view.mapToScene(view.viewport().rect().center())
         self._base_image = image
-        pixmap = QtGui.QPixmap.fromImage(display_image(image))
+        pixmap = QtGui.QPixmap.fromImage(display_image(image, self._levels))
         if replace_in_place:
             self._pixmap_item.setPixmap(pixmap)
         else:
@@ -777,14 +856,26 @@ class ImageViewer(QtWidgets.QWidget):
             self._pixmap_item = self.scene.addPixmap(pixmap)
         self._loading, self._error = False, None
         self._original_size = original_size
-        self.scene.setSceneRect(self._pixmap_item.boundingRect())
+        bounds = self._pixmap_item.boundingRect()
+        self.scene.setSceneRect(bounds)
+        if not self._auto_fit and old_bounds != bounds and not old_bounds.isEmpty() and not bounds.isEmpty():
+            # Pan and zoom refer to the same file coordinates at either resolution.
+            x_ratio, y_ratio = bounds.width() / old_bounds.width(), bounds.height() / old_bounds.height()
+            view.scale(1 / x_ratio, 1 / y_ratio)
+            self._update_pan_bounds(view)
+            view.centerOn(center.x() * x_ratio, center.y() * y_ratio)
         self._draw_polygons()
-        self.caption.setText(caption or f"{Path(self._filename).name}  ·  {original_size[0]} × {original_size[1]} px")
+        if not caption:
+            caption = Path(self._filename).name
+            if caption and (pixmap.width(), pixmap.height()) != original_size:
+                caption += f' · {original_size[0]} × {original_size[1]} px'
+        self.caption.setText(caption)
         self._actions.setEnabled(True)
         original_available = self.resolution_action or (self._preview_maximum is not None and self._filename)
         self.original_button.setProperty('imageActionTitle', 'Original resolution…'
                                          if original_available else 'Actual pixels · 1:1')
         self._translate_actions(self, self._actions)
+        self._update_view_readout(self.view)
         self.ruler.changed.emit()
         if not replace_in_place or self._auto_fit:
             self.fit()
@@ -800,6 +891,7 @@ class ImageViewer(QtWidgets.QWidget):
         self._pixmap_item = None
         self._loading, self._error = False, message
         self.caption.setText(self._text("Could not open image: {message}", message=message))
+        self._update_view_readout(self.view)
         self.ruler.changed.emit()
         self.failed.emit(message)
 
@@ -896,6 +988,17 @@ class ImageViewer(QtWidgets.QWidget):
         self._apply_auto_fit()
         self._queue_auto_fit()
 
+    def focus_region(self, region):
+        """Fit a scene region and keep that view when the pane is resized."""
+        self._keep_manual_transform()
+        self._fit_view(self.view, region)
+
+    def _fit_view(self, view, region):
+        view.fitInView(region, QtCore.Qt.AspectRatioMode.KeepAspectRatio)
+        self._update_pan_bounds(view)
+        view.centerOn(region.center())
+        self._update_view_readout(view)
+
     def _queue_auto_fit(self):
         # Let Qt finish assigning the viewport its new size before fitting.
         timer = getattr(self, '_fit_timer', None)
@@ -912,9 +1015,7 @@ class ImageViewer(QtWidgets.QWidget):
             return
         try:
             if view.isVisible():
-                view.fitInView(item.boundingRect(), QtCore.Qt.AspectRatioMode.KeepAspectRatio)
-                self._update_pan_bounds(view)
-                view.centerOn(item.boundingRect().center())
+                self._fit_view(view, item.boundingRect())
                 self._fit_pending = False
         except RuntimeError:
             pass
@@ -951,6 +1052,7 @@ class ImageViewer(QtWidgets.QWidget):
                 view.scale(factor, factor)
                 self._update_pan_bounds(view)
                 view.centerOn(view.mapToScene(center) + before - view.mapToScene(anchor))
+                self._update_view_readout(view)
 
     def _stop_middle_pan(self):
         pan, self._middle_pan = self._middle_pan, None
@@ -1018,6 +1120,8 @@ class ImageViewer(QtWidgets.QWidget):
                     and event.type() in (QtCore.QEvent.Type.ShortcutOverride, QtCore.QEvent.Type.KeyPress)
                     and ruler.handle_key(event)):
                 return True
+            if watched in (embedded, fullscreen) and event.type() == _DPR_CHANGE:
+                self._update_view_readout(watched)
             if fullscreen is not None and watched is fullscreen.viewport():
                 view = fullscreen
         except RuntimeError:

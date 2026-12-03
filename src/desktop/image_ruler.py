@@ -321,6 +321,7 @@ class _RulerButton(QtWidgets.QToolButton):
             ('Clear ruler', ruler.clear, 'close'),
         ):
             action = self.menu().addAction(tool_icon(self, icon), label, callback)
+            action.setProperty('imageIcon', icon)
             self.actions_by_key[label] = action
         measurement_cursor_menu(self, ruler)
         self.toggled.connect(ruler.set_active)

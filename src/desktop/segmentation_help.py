@@ -1,9 +1,14 @@
 """Equivalent instructions for reviewing masks, union corrections and analysis."""
 
 SEGMENT = (
-    'In Segmentation, choose a tile directly in the preview. Native and Model show its images; Objects shows exact measured masks with object IDs; YOLO polygons shows the imported search regions. Run measurement first. It returns to Segmentation so you can inspect how each tile became objects. Open object labeling continues to the manual class gallery.',
-    'В «Сегментации» выберите тайл прямо в панели просмотра. Native и «Модель» показывают изображения, «Объекты» — точные измеренные маски с номерами, «Полигоны YOLO» — импортированные области поиска. Сначала запустите измерение. После расчёта откроется «Сегментация» для проверки разделения тайла на объекты. Кнопка «Открыть разметку объектов» переводит к назначению классов.',
-    'בפילוח בחרו אריח ישירות בחלונית התצוגה. מקור ומודל מציגים את התמונות; אובייקטים מציג מסכות מדידה מדויקות עם מספרים; מצולעי YOLO מציג את אזורי החיפוש שיובאו. הפעילו מדידה תחילה. לאחר החישוב נפתח שוב הפילוח לבדיקת חלוקת האריח לאובייקטים. פתיחת תיוג אובייקטים מעבירה לגלריה לשיוך סוגים.'
+    'In Segmentation, use the Tile field or arrows to choose a tile. Native shows the source-scale image when available and Model shows the model grid. Objects shows exact measured masks with object IDs.',
+    'В «Сегментации» выберите тайл в поле «Тайл» или стрелками. Native показывает изображение в исходном масштабе, если оно доступно. «Модель» показывает сетку модели, а «Объекты» — точные измеренные маски с номерами.',
+    'בפילוח בחרו אריח בשדה אריח או בחצים. מקור מציג את התמונה בקנה המידה המקורי אם היא זמינה, ומודל מציג את רשת המודל. אובייקטים מציג מסכות מדידה מדויקות ומספרי עצמים.'
+)
+REVIEW_PANEL = (
+    'Check masks in the Measured masks list or click them in Objects. All and Clear work on the active tile. Turn Show object IDs off to inspect the masks without number labels. Scroll the Edit masks section for drawing, merging, connecting, editing separately, deleting and undoing. Trace new object opens Objects so you can draw a contour directly on the tile. Open object labeling at the bottom opens the gallery for manual classification.',
+    'Отмечайте маски в списке «Измеренные маски» или щёлкайте по ним во вкладке «Объекты». Команды «Все» и «Сброс» действуют на активном тайле. Снимите флажок «Показать номера объектов», чтобы рассмотреть маски без номеров. Прокрутите раздел «Правка масок» для обводки, объединения, соединения, раздельного редактирования, удаления и отмены. Кнопка «Обвести новый объект» открывает вкладку «Объекты» для рисования контура прямо на снимке тайла. Кнопка «Открыть разметку объектов» внизу открывает галерею для ручного назначения классов.',
+    'סמנו מסכות ברשימת מסכות מדידה או לחצו עליהן באובייקטים. הכול וניקוי פועלים באריח הפעיל. בטלו הצגת מספרי אובייקטים כדי לבדוק את המסכות בלי תוויות מספריות. גללו את עריכת מסכות כדי לשרטט, לאחד, לחבר, לערוך בנפרד, למחוק ולבטל. שרטוט עצם חדש פותח את אובייקטים כדי לסמן מתאר ישירות בתמונת האריח. פתיחת תיוג אובייקטים בתחתית פותחת את הגלריה לסיווג ידני.'
 )
 LABELING = (
     'On Object labeling, inspect the saved object crops and use the six type buttons or keys 1–6. Open the object’s tile to inspect its exact highlighted mask. Model training is the next page. The last Results page contains charts, the feature table, and CSV, Excel and ML exports.',
@@ -21,20 +26,20 @@ FINAL = (
     'בדף האחרון, תוצאות, בחרו תרשימים או טבלת תכונות. התרשימים משתמשים בכל האובייקטים שנמדדו ועדכניים במערך הנבחר, גם ללא סיווג. ייצוא שורות גלויות משתמש במסנני הטבלה בדף זה; ייצוא מלא ו־Excel כוללים את כל השורות העדכניות. חבילת ML כוללת רק אובייקטים עם סוגים ידניים שנבדקו.'
 )
 COMPARE = (
-    'Choose Compare side by side to see Native on the left and Objects on the right. Drag the divider to resize the views. The position is saved with the workspace layout. Each image has its own zoom and pan. When a mask edit finishes, Objects reloads the measurement overlays while the unchanged tile image stays in place. A saved pixel edit replaces the tile image and requires a fresh measurement before its masks can be shown.',
-    'Откройте «Сравнить рядом», чтобы слева видеть Native, а справа — «Объекты». Перетащите разделитель, чтобы изменить размеры панелей. Положение сохраняется вместе с компоновкой. Масштаб и прокрутка настраиваются отдельно. После правки маски обновляются измеренные маски поверх тайла, а само изображение остаётся на месте. Сохранение правки пикселей заменяет изображение тайла и требует нового измерения для просмотра масок.',
-    'בחרו השוואה זו לצד זו כדי להציג את המקור משמאל ואת האובייקטים מימין. גררו את המחיצה כדי לשנות את גודל החלוניות. המיקום נשמר עם פריסת סביבת העבודה. לכל תמונה יש הגדלה והזזה עצמאיות. לאחר עריכת מסכה שכבות המדידה מתעדכנות ותמונת האריח הקיימת נשארת במקום. שמירת עריכת פיקסלים מחליפה את תמונת האריח ודורשת מדידה חדשה להצגת המסכות.',
+    'Open Compare to see Native on the left and Objects on the right. Drag the divider to resize the views. The position is saved with the workspace layout. Each image has its own zoom and pan. When a mask edit finishes, Objects reloads the measurement overlays while the unchanged tile image stays in place. A saved pixel edit replaces the tile image and requires a fresh measurement before its masks can be shown.',
+    'Откройте «Сравнить», чтобы слева видеть Native, а справа — «Объекты». Перетащите разделитель, чтобы изменить размеры панелей. Положение сохраняется вместе с компоновкой. Масштаб и прокрутка настраиваются отдельно. После правки маски обновляются измеренные маски поверх тайла, а само изображение остаётся на месте. Сохранение правки пикселей заменяет изображение тайла и требует нового измерения для просмотра масок.',
+    'פתחו השוואה כדי להציג את המקור משמאל ואת האובייקטים מימין. גררו את המחיצה כדי לשנות את גודל החלוניות. המיקום נשמר עם פריסת סביבת העבודה. לכל תמונה יש הגדלה והזזה עצמאיות. לאחר עריכת מסכה שכבות המדידה מתעדכנות ותמונת האריח הקיימת נשארת במקום. שמירת עריכת פיקסלים מחליפה את תמונת האריח ודורשת מדידה חדשה להצגת המסכות.',
 )
 MERGE = (
     (
-        'To correct a split, open Objects, click each part or check its ID in the list, then choose Merge selected parts. At least two different objects from one active tile are required. The gold preview identifies the selection. Each click toggles that part; Clear selection removes all checks.',
-        'Чтобы исправить разделение, откройте «Объекты», щёлкните по каждой части или отметьте её номер в списке и нажмите «Объединить выбранные части». Нужны минимум два разных объекта одного активного тайла. Выбранные части подсвечены золотым. Повторный щелчок снимает выбор части; «Снять выбор» убирает все галочки.',
-        'לתיקון פיצול פתחו אובייקטים, לחצו על כל חלק או סמנו את מספרו ברשימה ובחרו איחוד החלקים שנבחרו. נדרשים לפחות שני אובייקטים שונים מאריח פעיל אחד. הבחירה מודגשת בזהב. לחיצה חוזרת מבטלת בחירת חלק; ניקוי הבחירה מסיר את כל הסימונים.'
+        'To correct a split, open Objects, click each part or check its ID in the list, then choose Merge masks. At least two different objects from one active tile are required. The gold preview identifies the selection. Click a part again to deselect it, or choose Clear to remove all checks.',
+        'Чтобы исправить разделение, откройте «Объекты», щёлкните по каждой части или отметьте её номер в списке и нажмите «Объединить маски». Нужны минимум два разных объекта одного активного тайла. Выбранные части подсвечены золотым. Щёлкните по части повторно, чтобы снять её выбор, или нажмите «Сброс», чтобы убрать все галочки.',
+        'לתיקון פיצול פתחו אובייקטים, לחצו על כל חלק או סמנו את מספרו ברשימה ובחרו איחוד מסכות. נדרשים לפחות שני אובייקטים שונים מאריח פעיל אחד. הבחירה מודגשת בזהב. לחצו שוב על חלק כדי לבטל את בחירתו, או בחרו ניקוי כדי להסיר את כל הסימונים.'
     ),
     (
-        'Merging takes the pixelwise union of the exact saved masks. It adds no pixels in gaps and does not change tile intensities or YOLO files. Overlapping pixels count once: masks of 110 and 90 pixels sharing 20 pixels give Area=180 px². All six predictors are recomputed from the union; calibrated area uses the saved measurement calibration. Disconnected parts can remain one reviewed object with multiple components, so Euler number and skeleton endpoints can reflect those gaps.',
-        'Объединение берёт поэлементное объединение точных сохранённых масок. Пиксели в промежутках не добавляются; яркости тайла и TXT YOLO сохраняются. Общие пиксели считаются один раз: маски 110 и 90 пикселей с пересечением 20 пикселей дают Area=180 px². Все шесть признаков пересчитываются по общей маске; физическая площадь использует калибровку сохранённого измерения. Несвязанные части остаются одним проверенным объектом с несколькими компонентами, поэтому число Эйлера и концы скелета могут отражать разрывы.',
-        'האיחוד הוא איחוד פיקסלי של המסכות המדויקות השמורות. לא מתווספים פיקסלים ברווחים, ועוצמות האריח וקובצי YOLO אינם משתנים. פיקסלים חופפים נספרים פעם אחת: מסכות של 110 ו־90 פיקסלים עם 20 פיקסלים משותפים נותנות Area=180 px². כל שש התכונות מחושבות מחדש מהאיחוד; השטח המכויל משתמש בכיול המדידה השמורה. חלקים מנותקים נשארים אובייקט אחד שנבדק עם כמה רכיבים, ולכן מספר אוילר וקצות השלד יכולים לשקף את הפערים.'
+        'Merging takes the pixelwise union of the exact saved masks. It adds no pixels in gaps and does not change tile intensities or saved annotation files. Overlapping pixels count once: masks of 110 and 90 pixels sharing 20 pixels give Area=180 px². All six predictors are recomputed from the union; calibrated area uses the saved measurement calibration. Disconnected parts can remain one reviewed object with multiple components, so Euler number and skeleton endpoints can reflect those gaps.',
+        'Объединение берёт поэлементное объединение точных сохранённых масок. Пиксели в промежутках не добавляются; яркости тайла и сохранённая разметка остаются в проекте. Общие пиксели считаются один раз: маски 110 и 90 пикселей с пересечением 20 пикселей дают Area=180 px². Все шесть признаков пересчитываются по общей маске; физическая площадь использует калибровку сохранённого измерения. Несвязанные части остаются одним проверенным объектом с несколькими компонентами, поэтому число Эйлера и концы скелета могут отражать разрывы.',
+        'האיחוד הוא איחוד פיקסלי של המסכות המדויקות השמורות. לא מתווספים פיקסלים ברווחים, ועוצמות האריח וקובצי התיוג אינם משתנים. פיקסלים חופפים נספרים פעם אחת: מסכות של 110 ו־90 פיקסלים עם 20 פיקסלים משותפים נותנות Area=180 px². כל שש התכונות מחושבות מחדש מהאיחוד; השטח המכויל משתמש בכיול המדידה השמורה. חלקים מנותקים נשארים אובייקט אחד שנבדק עם כמה רכיבים, ולכן מספר אוילר וקצות השלד יכולים לשקף את הפערים.'
     ),
     (
         'A merge publishes another Measurement version with masks, crops, CSV and a source-object record. Previous measurements remain intact. Unchanged objects retain their manual types; the new merged ID starts unclassified and needs review on Object labeling. Undo last mask change reactivates the complete parent measurement, including its manual types; the merged version stays on disk. Further full measurement runs start fresh segmentation. Stale measurements or older results without exact binary masks require recalculation before merging.',
@@ -54,19 +59,19 @@ def install(topics, register, russian, hebrew):
     manual['title'] = register('Object labeling', 'Разметка объектов', 'תיוג אובייקטים')
     manual['paragraphs'] = (register(*LABELING), register(*LABELING_FILTERS)) + tuple(relabel(p) for p in manual['paragraphs'])
     segment = topics['segmentation']
-    segment['paragraphs'] = (register(*SEGMENT), register(*COMPARE)) + tuple(
+    segment['paragraphs'] = (register(*SEGMENT), register(*REVIEW_PANEL), register(*COMPARE)) + tuple(
         relabel(p) if 'Results gallery' in p else p for p in segment['paragraphs'][1:]) + tuple(register(*p) for p in MERGE)
     topics['results']['paragraphs'] = (register(*FINAL),) + tuple(
         relabel(p) if "Open object's tile" in p or 'Results → Open' in p else p for p in topics['results']['paragraphs'])
     topics['segmentation_review'] = dict(title=register('Tile images and measured masks','Изображения тайлов и измеренные маски','תמונות אריחים ומסכות מדידה'),
-        paragraphs=(register(*SEGMENT), register(*COMPARE)) + tuple(register(*p) for p in MERGE),parameters=())
+        paragraphs=(register(*SEGMENT), register(*REVIEW_PANEL), register(*COMPARE)) + tuple(register(*p) for p in MERGE),parameters=())
     topics['merge_objects'] = dict(title=register('Merge split objects','Объединение разделённых объектов','איחוד אובייקטים שפוצלו'),
         paragraphs=tuple(register(*p) for p in MERGE),parameters=())
 
 
 FIRST_STEPS = (
-    ('In Segmentation, measure using YOLO files or automatic fallback. Inspect Objects on the selected native tile. Merge any parts you have verified belong to one object.',
-     'В «Сегментации» запустите измерение по YOLO или с автопоиском. Проверьте вкладку «Объекты» на выбранном native-тайле. Объедините части, которые после проверки относятся к одному объекту.',
-     'בפילוח הפעילו מדידה לפי YOLO או זיהוי אוטומטי כשחסרים קבצים. בדקו אובייקטים על אריח המקור הנבחר. אחדו חלקים שבדקתם ושייכים לאותו אובייקט.'),
+    ('In Segmentation, click Measure objects. Inspect Objects on the selected native tile. Merge any parts you have verified belong to one object.',
+     'В «Сегментации» нажмите «Измерить объекты». Проверьте вкладку «Объекты» на выбранном native-тайле. Объедините части, которые после проверки относятся к одному объекту.',
+     'בפילוח לחצו על מדידת עצמים. בדקו אובייקטים על אריח המקור הנבחר. אחדו את החלקים שבדקתם ושייכים לאותו אובייקט.'),
     LABELING, FINAL,
 )

@@ -1,6 +1,7 @@
 """Movable, detachable stage panels with a recoverable saved layout."""
 from .qt import BINDING, QtCore, QtGui, QtWidgets
 from .i18n import register_translations, tr
+from .image_controls import tool_icon
 
 register_translations({
     'Panels': 'Панели',
@@ -40,22 +41,21 @@ class _PanelTitle(QtWidgets.QWidget):
 
     def __init__(self, dock):
         super().__init__(dock)
+        self.setObjectName('dockTitle')
         self.dock = dock
         row = QtWidgets.QHBoxLayout(self)
         row.setContentsMargins(7, 2, 3, 2)
         label = QtWidgets.QLabel(dock.windowTitle())
+        label.setObjectName('dockTitleText')
         label.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         row.addWidget(label, 1)
         self.dock_button = QtWidgets.QToolButton()
-        self.dock_button.setIcon(self.style().standardIcon(QtWidgets.QStyle.StandardPixmap.SP_TitleBarNormalButton))
         self.dock_button.setToolTip(tr('Detach or return panel'))
         self.dock_button.clicked.connect(self.toggle_floating)
         self.maximize_button = QtWidgets.QToolButton()
-        self.maximize_button.setIcon(self.style().standardIcon(QtWidgets.QStyle.StandardPixmap.SP_TitleBarMaxButton))
         self.maximize_button.setToolTip(tr('Maximize or restore window'))
         self.maximize_button.clicked.connect(self.toggle_maximized)
         self.close_button = QtWidgets.QToolButton()
-        self.close_button.setIcon(self.style().standardIcon(QtWidgets.QStyle.StandardPixmap.SP_TitleBarCloseButton))
         self.close_button.setToolTip(tr('Close'))
         self.close_button.clicked.connect(dock.close)
         for button in (self.dock_button, self.maximize_button, self.close_button):
@@ -65,6 +65,14 @@ class _PanelTitle(QtWidgets.QWidget):
             row.addWidget(button)
         self.maximize_button.hide()
         dock.topLevelChanged.connect(self.maximize_button.setVisible)
+        self.refresh_icons()
+
+    def refresh_icons(self):
+        for button, icon in ((self.dock_button, 'dock'), (self.maximize_button, 'enlarge'),
+                             (self.close_button, 'close')):
+            button.ensurePolished()
+            button.setIcon(tool_icon(button, icon))
+            button.setAccessibleName(button.toolTip())
 
     def toggle_floating(self):
         if self.dock.isFloating():
@@ -87,6 +95,11 @@ class _PanelTitle(QtWidgets.QWidget):
             self.dock._drag_start = event.globalPosition().toPoint()
             self.dock._drag_moved = False
         event.ignore()  # Let QDockWidget handle its usual client-title drag.
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == QtCore.Qt.MouseButton.LeftButton and not self.dock.isFloating():
+            self.dock._drag_start = None
+        event.ignore()
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == QtCore.Qt.MouseButton.LeftButton:
@@ -134,18 +147,19 @@ class _PanelDock(QtWidgets.QDockWidget):
     def _floating_changed(self, floating):
         self._help_shortcut.setEnabled(floating)
         if floating:
+            if self._drag_start is not None and QtWidgets.QApplication.mouseButtons() & QtCore.Qt.MouseButton.LeftButton:
+                self._drag_moved = True
+                self._drag_timer.start()
             QtCore.QTimer.singleShot(0, self._configure_float_window)
         else:
             self._cancel_native_window_state()
-            self._drag_timer.stop()
-            self._drag_start = None
-            self.workspace.hide_drop_preview()
+            self._cancel_drag()
 
     def _configure_float_window(self):
         if not self.isFloating():
             return
         # Do not replace a native frame in the middle of the detach gesture.
-        if QtWidgets.QApplication.mouseButtons() & QtCore.Qt.MouseButton.LeftButton:
+        if self._drag_timer.isActive() or QtWidgets.QApplication.mouseButtons() & QtCore.Qt.MouseButton.LeftButton:
             QtCore.QTimer.singleShot(50, self._configure_float_window)
             return
         flags = (QtCore.Qt.WindowType.Tool | QtCore.Qt.WindowType.WindowTitleHint
@@ -207,15 +221,25 @@ class _PanelDock(QtWidgets.QDockWidget):
         self.showMaximized() if maximized else self.showNormal()
 
     def hideEvent(self, event):
-        # Closing a panel or switching stages must end the current gesture.
-        # A delayed release must not dock and reopen a now-hidden panel.
         if getattr(self, '_drag_timer', None) is not None:
             self._cancel_native_window_state()
-            self._drag_timer.stop()
-            self._drag_start = None
-            self._drag_moved = False
-            self.workspace.hide_drop_preview()
+            # Qt briefly hides the dock when changing its window during a
+            # drag. Check whether it stayed hidden after that transition.
+            if self._drag_start is not None and self.workspace._active:
+                QtCore.QTimer.singleShot(0, self._cancel_if_hidden)
+            else:
+                self._cancel_drag()
         super().hideEvent(event)
+
+    def _cancel_if_hidden(self):
+        if self.isHidden() or not self.workspace._active:
+            self._cancel_drag()
+
+    def _cancel_drag(self):
+        self._drag_timer.stop()
+        self._drag_start = None
+        self._drag_moved = False
+        self.workspace.hide_drop_preview()
 
     def event(self, event):
         if event.type() == QtCore.QEvent.Type.WindowStateChange:
@@ -273,9 +297,8 @@ class _PanelDock(QtWidgets.QDockWidget):
 
     def _track_drag(self):
         """Track drag and release when the panel floats above the workspace."""
-        if not self.isFloating() or self._drag_start is None:
-            self._drag_timer.stop()
-            self.workspace.hide_drop_preview()
+        if not self.isFloating() or self.isHidden() or self._drag_start is None:
+            self._cancel_drag()
             return
         point = QtGui.QCursor.pos()
         self._drag_moved |= (point - self._drag_start).manhattanLength() >= QtWidgets.QApplication.startDragDistance()
@@ -298,6 +321,8 @@ class DockWorkspace(QtWidgets.QMainWindow):
         self.name, self.preferences = name, preferences
         self.panels = {}
         self._default_state = None
+        self._default_widths = {}
+        self._initial_widths_pending = False
         self._suspended_state = None
         self._suspended_floating = []
         self._active = False
@@ -383,17 +408,32 @@ class DockWorkspace(QtWidgets.QMainWindow):
         self.save_layout()
         return True
 
-    def finish_layout(self):
+    def finish_layout(self, *, default_widths=None):
         """Capture the reset layout before applying the user's saved positions."""
+        self._default_widths = default_widths or {}
         self._default_state = self.saveState(1)
         saved = self.preferences.value('workspaces/' + self.name)
         if isinstance(saved, QtCore.QByteArray):
             self.restoreState(saved, 1)
+        else:
+            self._initial_widths_pending = bool(self._default_widths)
         # Prevent restored floating docks appearing on an inactive stage.
         self.deactivate()
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._initial_widths_pending:
+            self._initial_widths_pending = False
+            # The first dock layout needs the final stage geometry.
+            QtCore.QTimer.singleShot(0, self._apply_default_widths)
+
+    def _apply_default_widths(self):
+        if self._default_widths:
+            self.resizeDocks([self.panels[key] for key in self._default_widths],
+                             list(self._default_widths.values()), QtCore.Qt.Orientation.Horizontal)
+
     def save_layout(self):
-        if self._default_state is not None:
+        if self._default_state is not None and not self._initial_widths_pending:
             self.preferences.setValue('workspaces/' + self.name,
                                       self._suspended_state if self._suspended_state is not None else self.saveState(1))
 
@@ -423,6 +463,7 @@ class DockWorkspace(QtWidgets.QMainWindow):
             self.restoreState(self._default_state, 1)
             for dock in self.panels.values():
                 dock.show()
+            self._apply_default_widths()
             callback = getattr(self, 'after_reset', None)
             if callback is not None:
                 callback()

@@ -67,6 +67,9 @@ register_translations({
     'Channel': 'Канал', 'Plane': 'Плоскость', 'Width': 'Ширина', 'Height': 'Высота',
     'Open native region': 'Открыть область в исходном разрешении',
     'Select object / Pan': 'Выбор объекта / Перемещение',
+    'Select / Pan': 'Выбор / Перемещение',
+    'More tools': 'Другие инструменты',
+    'Annotation tools': 'Инструменты разметки',
     'Exclude pixels from training': 'Исключить пиксели из обучения',
     'Clear pixel exclusion': 'Снять исключение пикселей',
     'SAM positive point': 'SAM: положительная точка', 'SAM negative point': 'SAM: отрицательная точка',
@@ -78,8 +81,8 @@ register_translations({
     'Save draft / reviewed annotations': 'Сохранить разметку / черновик',
     'Reopen annotations…': 'Открыть сохранённую разметку…', 'Export reviewed set…': 'Экспорт проверенного набора…',
     'Publish reviewed masks to measurements': 'Передать проверенные маски в измерения',
-    'Choose a TIFF or native tile and open a bounded region. YOLO and measurements are optional.':
-        'Выберите TIFF или native-тайл и откройте ограниченную область. YOLO и предварительные измерения не требуются.',
+    'Choose a TIFF or native tile and open a bounded region.':
+        'Выберите TIFF или native-тайл и откройте ограниченную область.',
     'Choose a native region with each side at most 4096 pixels.': 'Выберите область в исходном разрешении со сторонами до 4096 пикселей.',
     'Restore the excluded tile before annotating it.': 'Верните исключённый тайл перед разметкой.',
     'This native PNG exceeds 32 MP. Annotate a TIFF region instead.': 'Native PNG превышает 32 MP. Размечайте область исходного TIFF.',

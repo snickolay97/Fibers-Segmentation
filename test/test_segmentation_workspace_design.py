@@ -1,0 +1,119 @@
+"""Keep tile review readable in compact and translated workspaces."""
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+from src.desktop.i18n import get_language, set_language
+from src.desktop.main_window import MainWindow
+from src.desktop.project import Project
+from src.desktop.qt import BINDING, QtCore, QtWidgets
+from src.desktop.segmentation_review import SegmentationReview
+
+if BINDING == 'PyQt6':
+    from PyQt6.QtTest import QTest
+else:
+    from PySide6.QtTest import QTest
+
+
+class SegmentationWorkspaceDesignTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_mask_list_and_labeling_stay_visible_in_a_compact_preview_pane(self):
+        self.addCleanup(set_language, get_language())
+        for language in ('en', 'ru', 'he'):
+            with self.subTest(language=language):
+                set_language(language)
+                review = SegmentationReview()
+                try:
+                    review.resize(650, 490)
+                    review.list.addItems([f'#{index} · 450 px²' for index in range(30)])
+                    review.show()
+                    self.app.processEvents()
+                    seventh_row = review.list.visualItemRect(review.list.item(6))
+                    self.assertTrue(review.list.viewport().rect().contains(seventh_row))
+                    button = review.label_button
+                    bounds = button.rect().translated(button.mapTo(review, button.rect().topLeft()))
+                    self.assertTrue(review.rect().contains(bounds))
+                    self.assertFalse(button.visibleRegion().isEmpty())
+                    self.assertGreater(review.tabs.width(), review.list.width())
+                finally:
+                    review.close()
+                    review.deleteLater()
+
+    def test_comparison_and_labeling_are_reachable_with_settings_dock_open(self):
+        self.addCleanup(set_language, get_language())
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            preferences = QtCore.QSettings(str(path / 'preferences.ini'), QtCore.QSettings.Format.IniFormat)
+            window = MainWindow(Project.create(path / 'project.json'), language='ru', preferences=preferences)
+            try:
+                window.sidebar.setCurrentRow(3)
+                window.show()
+                window.show_log.setChecked(False)
+                window.resize(1050, 710)
+                self.app.processEvents()
+                for language in ('en', 'ru', 'he'):
+                    with self.subTest(language=language):
+                        window.set_language(language, persist=False)
+                        self.app.processEvents()
+                        review = window.segmentation_review
+                        tab_bar = review.tabs.tabBar()
+                        comparison_tab = tab_bar.tabRect(review.tabs.indexOf(review.comparison))
+                        self.assertTrue(tab_bar.rect().contains(comparison_tab))
+                        QTest.mouseClick(tab_bar, QtCore.Qt.MouseButton.LeftButton, pos=comparison_tab.center())
+                        self.assertIs(review.tabs.currentWidget(), review.comparison)
+                        button = review.label_button
+                        self.assertTrue(button.visibleRegion().contains(button.rect()))
+                window.segmentation_review.label_button.click()
+                self.assertEqual(window.sidebar.currentRow(), 4)
+            finally:
+                window.close()
+                window.deleteLater()
+                self.app.processEvents()
+
+    def test_mask_actions_fit_and_can_be_scrolled_into_view_at_large_scales(self):
+        self.addCleanup(set_language, get_language())
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            preferences = QtCore.QSettings(str(path / 'preferences.ini'), QtCore.QSettings.Format.IniFormat)
+            window = MainWindow(Project.create(path / 'project.json'), language='en', preferences=preferences)
+            try:
+                window.show()
+                window.sidebar.setCurrentRow(3)
+                for language in ('en', 'ru', 'he'):
+                    window.set_language(language, persist=False)
+                    for scale, width, height in ((100, 1050, 710), (150, 1600, 1100), (200, 2120, 1450)):
+                        with self.subTest(language=language, scale=scale):
+                            preferences.setValue('appearance/scale', str(scale))
+                            window.resize(width, height)
+                            window._update_interface_scale()
+                            QTest.qWait(30)
+                            self.assertEqual(window._ui_scale, scale / 100)
+                            review = window.segmentation_review
+                            edits = next(scroll for scroll in review.findChildren(QtWidgets.QScrollArea)
+                                         if scroll.isAncestorOf(review.merge_button))
+                            for button in edits.findChildren(QtWidgets.QPushButton):
+                                self.assertLessEqual(button.sizeHint().width(), button.width(), button.text())
+                                self.assertLessEqual(button.sizeHint().height(), button.height(), button.text())
+                                edits.ensureWidgetVisible(button, 0, 0)
+                                self.app.processEvents()
+                                viewport = edits.viewport()
+                                bounds = button.rect().translated(button.mapTo(viewport, button.rect().topLeft()))
+                                self.assertTrue(viewport.rect().contains(bounds), (button.text(), bounds, viewport.rect()))
+                            for button in (review.select_all_button, review.clear_button, review.label_button):
+                                self.assertLessEqual(button.sizeHint().width(), button.width(), button.text())
+                                self.assertLessEqual(button.sizeHint().height(), button.height(), button.text())
+                            if scale >= 150:
+                                self.assertGreater(review.tabs.width(), review.list.width())
+                review = window.segmentation_review
+                QTest.mouseClick(review.label_button, QtCore.Qt.MouseButton.LeftButton)
+                self.assertEqual(window.sidebar.currentRow(), 4)
+            finally:
+                window.close()
+                window.deleteLater()
+                self.app.processEvents()

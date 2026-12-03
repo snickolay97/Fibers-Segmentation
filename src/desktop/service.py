@@ -1,6 +1,7 @@
 """Project operations used by both the desktop UI and isolated workers."""
 from pathlib import Path
 from datetime import datetime, timezone
+from contextlib import ExitStack
 import csv
 import hashlib
 import json
@@ -11,7 +12,7 @@ import uuid
 
 from src.desktop.project import atomic_json, timestamp
 from src.desktop.i18n import register_translations, tr
-from src.default_settings import FACTORY_DEFAULTS, STRAIGHT_SHIFT_FIELDS
+from src.default_settings import FACTORY_DEFAULTS, STRAIGHT_SHIFT_FIELDS, TIFF_VIEW_DEFAULTS
 from .storage_names import next_measurement_path, readable_name, unused_file, new_version, version_path
 from .source_options import source_options
 
@@ -19,10 +20,16 @@ register_translations({
     'Tile edits changed during measurement. Recalculate the features.': 'Правки тайлов изменились во время измерения. Пересчитайте признаки.',
     'Tile file {name} is missing from both {path} and its excluded_tiles folder. Restore the complete dataset folder.':
         'Файл тайла {name} отсутствует и в {path}, и в подпапке excluded_tiles. Восстановите папку набора целиком.',
+    'The saved preview no longer matches this TIFF. Calculate the selected TIFF preview again.':
+        'Сохранённый предпросмотр больше не соответствует этому TIFF. Рассчитайте предпросмотр для выбранного TIFF заново.',
+    'Select a supported display resolution.': 'Выберите доступное разрешение просмотра.',
 }, hebrew={
     'Tile edits changed during measurement. Recalculate the features.': 'עריכות האריחים השתנו במהלך המדידה. חשבו מחדש את התכונות.',
     'Tile file {name} is missing from both {path} and its excluded_tiles folder. Restore the complete dataset folder.':
         'קובץ האריח {name} חסר גם בתיקייה {path} וגם בתיקיית המשנה excluded_tiles. שחזרו את תיקיית המערך בשלמותה.',
+    'The saved preview no longer matches this TIFF. Calculate the selected TIFF preview again.':
+        'התצוגה השמורה כבר אינה תואמת ל־TIFF הזה. חשבו מחדש תצוגה מקדימה ל־TIFF הנבחר.',
+    'Select a supported display resolution.': 'בחרו רזולוציית תצוגה נתמכת.',
 })
 
 
@@ -597,10 +604,33 @@ def overview(project, dataset_id, full_resolution=False, progress=None, cancelle
     return dict(status='completed', path=str(result), full_resolution=bool(full_resolution))
 
 
+def _native_preview_layers(cached, root, shape, opened):
+    """Open a compatible pair of managed native preview artifacts."""
+    import tifffile
+    from src.image_io import _close_mapping
+
+    paths, layers = {}, []
+    for key in ('native_filtered_path', 'native_mask_path'):
+        try:
+            path = Path(cached[key]).resolve()
+            if root not in path.parents or not path.is_file():
+                return {}, ()
+            pixels = tifffile.memmap(path, mode='r')
+            opened.callback(_close_mapping, pixels)
+            if pixels.shape != shape or pixels.dtype.name != 'uint8':
+                return {}, ()
+        except (KeyError, TypeError, OSError, RuntimeError, ValueError):
+            return {}, ()
+        paths[key] = str(path)
+        layers.append(pixels)
+    return paths, layers
+
+
 def preview(project, source_id=None, source_ids=None, settings=None, progress=None, cancelled=None,
-            native_resolution=False):
+            native_resolution=False, display_limit=TIFF_VIEW_DEFAULTS['preview_side'], display_only=False):
     """Filter the whole selected plane and publish three display-size previews."""
-    from src.image_io import inspect_tiff, load_tiff_channel
+    from src.app_settings import PipelineSettings
+    from src.image_io import fit_image_size, inspect_tiff, load_tiff_channel
     from src.block1_preprocessor import GlobalPreprocessor
     from src.partition_geometry import checked_imwrite
     import cv2
@@ -610,52 +640,75 @@ def preview(project, source_id=None, source_ids=None, settings=None, progress=No
     source = next((s for s in project.sources if s['id'] == selected_id), None)
     if source is None:
         raise ValueError(tr('Выберите TIFF для предпросмотра.'))
-    options, calibration = source_options(project, settings or project.settings, source=source)
+    if type(display_limit) is not int or display_limit not in TIFF_VIEW_DEFAULTS['preview_sides']:
+        raise ValueError(tr('Select a supported display resolution.'))
+    cached = source.get('last_preview') or {}
+    stale_message = 'The saved preview no longer matches this TIFF. Calculate the selected TIFF preview again.'
+    if display_only:
+        if not isinstance(cached.get('settings'), dict):
+            raise ValueError(tr(stale_message))
+        options = PipelineSettings.from_dict(cached['settings']).validate()
+        calibration = cached.get('calibration') or {}
+    else:
+        options, calibration = source_options(project, settings or project.settings, source=source)
     signature = source_signature(source['path'])
     key, compatible_keys = _settings_fingerprints(signature, options.to_dict(), preview_version=2)
-    cached = source.get('last_preview', {})
+    matching = cached.get('key') in compatible_keys
+    if display_only and not matching:
+        raise ValueError(tr(stale_message))
+    info = inspect_tiff(source['path'])
+    height, width = info['height'], info['width']
+    size = fit_image_size(width, height, display_limit)
+    root = (Path(project.workspace) / 'previews').resolve()
     required = ['input_path', 'filtered_path', 'mask_path']
     if native_resolution:
         required += ['native_filtered_path', 'native_mask_path']
-    if cached.get('key') in compatible_keys and all(Path(cached.get(k, '')).is_file() for k in required):
-        return dict(cached, reused=True)
-    _event(progress, 'preview', tr('Reading and filtering the whole TIFF at source resolution'))
-    _raw, image = load_tiff_channel(source['path'], channel=options.channel, plane=options.plane)
-    filtered, mask = GlobalPreprocessor(settings=options, progress=progress, cancelled=cancelled).process(image)
-    _check_cancel(cancelled)
-    if source_signature(source['path']) != signature:
-        raise ValueError(tr('The source changed during import. Import it again.'))
-    parent = Path(project.workspace) / 'previews' / readable_name(Path(source['path']).stem)
+    if matching and cached.get('display_shape') == [size[1], size[0]]:
+        try:
+            paths = [Path(cached[key]).resolve() for key in required]
+            if all(root in path.parents and path.is_file() for path in paths):
+                return dict(cached, reused=True)
+        except (KeyError, TypeError, OSError, RuntimeError, ValueError):
+            pass
+    parent = root / readable_name(Path(source['path']).stem)
     parent.mkdir(parents=True, exist_ok=True)
     folder = version_path(parent, 'Preview')
-    height, width = image.shape
-    # Resize only after filtering so the displayed result reflects the same
-    # image domain used by preparation. Preserve binary mask values on resize.
-    factor = min(1, 2400 / max(height, width))
-    size = (max(1, round(width*factor)), max(1, round(height*factor)))
-    with tempfile.TemporaryDirectory(prefix='.preview_', dir=parent) as temporary:
+    with tempfile.TemporaryDirectory(prefix='.preview_', dir=parent) as temporary, ExitStack() as opened:
         staged = Path(temporary)
+        native_paths, native_layers = _native_preview_layers(cached if matching else {}, root,
+                                                            (height, width), opened)
+        if not native_layers:
+            _event(progress, 'preview', tr('Reading and filtering the whole TIFF at source resolution'))
+        _raw, image = load_tiff_channel(source['path'], channel=options.channel, plane=options.plane)
+        del _raw
+        filtered, mask = (native_layers or
+                          GlobalPreprocessor(settings=options, progress=progress, cancelled=cancelled).process(image))
+        _check_cancel(cancelled)
+        # Filter on the source grid before resizing any display layer.
         for name, array in [('before_filters', image), ('after_filters', filtered), ('protective_mask', mask)]:
             _check_cancel(cancelled)
             display = cv2.resize(array, size, interpolation=cv2.INTER_AREA if name != 'protective_mask' else cv2.INTER_NEAREST)
             checked_imwrite(staged / (name + '.png'), display)
         report = dict(status='completed', key=key, source_id=source['id'], source_name=source['name'],
-                      source_shape=[height,width], display_shape=[size[1],size[0]],
+                      source_shape=[height, width], display_shape=[size[1], size[0]],
                       input_path=str(folder/'before_filters.png'), filtered_path=str(folder/'after_filters.png'),
                       mask_path=str(folder/'protective_mask.png'), approximate=False,
                       settings=options.to_dict(), calibration=calibration)
-        if native_resolution:
+        report.update(native_paths)
+        if native_resolution and not native_paths:
             # Keep native products mappable so opening a region does not decode
             # the entire processed image again.
-            for key, name, array in (('native_filtered_path', 'filtered_native.tif', filtered),
-                                     ('native_mask_path', 'mask_native.tif', mask)):
+            for path_key, name, array in (('native_filtered_path', 'filtered_native.tif', filtered),
+                                          ('native_mask_path', 'mask_native.tif', mask)):
                 _check_cancel(cancelled)
                 tifffile.imwrite(staged / name, array, photometric='minisblack', metadata={'axes': 'YX'})
-                report[key] = str(folder / name)
+                report[path_key] = str(folder / name)
         atomic_json(staged / 'preview.json', report)
         _check_cancel(cancelled)
+        if source_signature(source['path']) != signature:
+            raise ValueError(tr('The source changed during import. Import it again.'))
         os.rename(staged, folder)
-    source.update(calibration=inspect_tiff(source['path'])['calibration'], last_preview=report)
+    source.update(calibration=info['calibration'], last_preview=report)
     project.add_history('preview_complete', source_id=source['id'], folder=str(folder))
     return report
 
@@ -718,7 +771,7 @@ def execute_action(project, request, progress=None, cancelled=None):
         'prepare': ('source_ids', 'settings'),
         'add_sources': ('paths',),
         'extract': ('dataset_id', 'labels_mode', 'settings'),
-        'preview': ('source_id', 'source_ids', 'settings', 'native_resolution'),
+        'preview': ('source_id', 'source_ids', 'settings', 'native_resolution', 'display_limit', 'display_only'),
         'connect': ('dataset_path',),
         'import_labels': ('dataset_id', 'labels_source'),
         'overview': ('dataset_id', 'full_resolution'),

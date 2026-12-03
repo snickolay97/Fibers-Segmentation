@@ -36,7 +36,6 @@ TEXT = {
     'Native': ('Native', 'מקור'),
     'Model': ('Модель', 'מודל'),
     'Objects': ('Объекты', 'אובייקטים'),
-    'YOLO polygons': ('Полигоны YOLO', 'מצולעי YOLO'),
     'Current measurements are required for merging.': ('Для объединения нужны актуальные измерения.', 'נדרשות מדידות עדכניות לאיחוד.'),
     'Merging objects': ('Объединение объектов', 'איחוד אובייקטים'),
     'Restoring previous segmentation': ('Возврат предыдущей сегментации', 'שחזור הפילוח הקודם'),

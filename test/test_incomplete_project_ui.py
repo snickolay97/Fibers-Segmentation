@@ -70,7 +70,9 @@ class IncompleteProjectUiTests(unittest.TestCase):
         self.assertIn(path, self.window.dataset_status.text())
         self.assertIn(path, self.window.tile_summary.text())
         self.assertIn(path, self.window.results_summary.text())
-        self.assertIn(path, self.window.labels_report.toPlainText())
+        with patch.object(self.window, '_error') as report:
+            self.window.detect_objects_button.click()
+        self.assertIn(path, report.call_args.args[0])
         with patch('src.black_tiles.black_scan_needed') as scan, patch.object(self.window, 'start_job') as start:
             for page in (2, 3, 2):
                 self.window.sidebar.setCurrentRow(page)

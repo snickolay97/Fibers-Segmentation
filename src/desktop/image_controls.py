@@ -123,6 +123,24 @@ def tool_icon(widget, name):
         line((12, 11), (12, 17))
     elif name == 'run':
         line((7, 4), (20, 12), (7, 20), (7, 4))
+    elif name == 'grid':
+        painter.drawRect(3, 3, 18, 18)
+        line((12, 3), (12, 21))
+        line((3, 12), (21, 12))
+    elif name == 'dock':
+        painter.drawRect(3, 7, 14, 14)
+        line((7, 4), (20, 4), (20, 17))
+        line((4, 11), (16, 11))
+    elif name == 'model':
+        painter.drawEllipse(10, 3, 4, 4)
+        painter.drawEllipse(3, 17, 4, 4)
+        painter.drawEllipse(17, 17, 4, 4)
+        line((12, 7), (12, 12), (5, 12), (5, 17))
+        line((12, 12), (19, 12), (19, 17))
+    elif name == 'chart':
+        line((4, 4), (4, 20), (21, 20))
+        for x, y in ((8, 14), (13, 9), (18, 5)):
+            line((x, 17), (x, y))
     elif name == 'delete':
         line((4, 6), (20, 6))
         line((9, 6), (9, 3), (15, 3), (15, 6))
@@ -195,7 +213,45 @@ class ImageActionStrip(QtWidgets.QWidget):
             button.setMaximumWidth(180 if has_label else 96 + growth * 3)
 
     def minimumSizeHint(self):
-        return QtCore.QSize(0, self.grid.minimumSize().height())
+        if self.isVisible():
+            height = self.grid.minimumSize().height()
+        else:
+            # A hidden tab may never have received its real width. Its stale
+            # arrangement must not impose several toolbar rows on every tab.
+            height = max((max(button.minimumHeight(), button.minimumSizeHint().height())
+                          for button in self.buttons if not button.isHidden()), default=0)
+        return QtCore.QSize(0, height)
+
+    def sizeHint(self):
+        return QtCore.QSize(self.grid.sizeHint().width(), self.minimumSizeHint().height())
+
+    def refresh_icons(self):
+        for button in self.buttons:
+            button.ensurePolished()
+            glyph = button.property('imageIcon')
+            if glyph:
+                button.setIcon(tool_icon(button, glyph))
+            if menu := button.menu():
+                for action in menu.actions():
+                    glyph = action.property('imageIcon')
+                    if glyph:
+                        action.setIcon(tool_icon(button, glyph))
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if (hasattr(self, 'buttons')
+                and event.type() in (QtCore.QEvent.Type.PaletteChange, QtCore.QEvent.Type.StyleChange)):
+            self.refresh_icons()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._arrange()
+        self.refresh_icons()
+        self.updateGeometry()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self.updateGeometry()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

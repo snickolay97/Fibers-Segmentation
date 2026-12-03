@@ -241,7 +241,8 @@ class ProjectArchiveTests(unittest.TestCase):
         window = MainWindow(self.project, preferences=prefs, language='en')
         self.addCleanup(window.close)
         self.addCleanup(image_pool().waitForDone, 10000)
-        self.assertEqual(window.archive_button.text(), 'Save project to archive…')
+        self.assertIn(window.archive_action, window.project_menu_button.menu().actions())
+        self.assertEqual(window.archive_action.text(), 'Save project to archive…')
         original_tiles = service.tile_records(dataset)
         model = original_tiles[0]
         native = tile_artifact_path(dataset['path'], model, 'native_filename')
@@ -251,7 +252,7 @@ class ProjectArchiveTests(unittest.TestCase):
         with (patch.object(QtWidgets.QFileDialog, 'getSaveFileName', return_value=(str(self.archive), '')),
               patch.object(QtWidgets.QMessageBox, 'information') as info,
               patch.object(window, '_error') as report):
-            window.archive_button.click()
+            window.archive_action.trigger()
             report.assert_not_called()
             info.assert_called_once()
         self.assertTrue(self.archive.is_file())

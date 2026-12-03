@@ -85,6 +85,22 @@ class WholePreviewTests(unittest.TestCase):
             self.assertEqual(step, 1)
             np.testing.assert_array_equal(pixels, expected[y:y+20, x:x+20])
 
+    def test_display_resolution_changes_reuse_native_processing(self):
+        source, image = self.source(shape=(2510, 2700))
+        mask = (image > 200).astype(np.uint8) * 255
+        with patch('src.block1_preprocessor.GlobalPreprocessor.process', return_value=(image, mask)) as process:
+            large = service.preview(self.project, source_id=source['id'], display_limit=4000, native_resolution=True)
+            small = service.preview(self.project, source_id=source['id'], display_limit=2400, display_only=True)
+            again = service.preview(self.project, source_id=source['id'], display_limit=2400)
+        self.assertEqual(process.call_count, 1)
+        self.assertEqual(large['display_shape'], list(image.shape))
+        self.assertEqual(max(small['display_shape']), 2400)
+        self.assertEqual(small['settings'], large['settings'])
+        self.assertEqual(small['native_mask_path'], large['native_mask_path'])
+        self.assertTrue(again['reused'])
+        displayed_mask = cv2.imread(small['mask_path'], cv2.IMREAD_GRAYSCALE)
+        self.assertEqual(set(np.unique(displayed_mask)), {0, 255})
+
     def test_per_source_scales_and_explicit_manual_override(self):
         first,_=self.source('first',.4)
         second,_=self.source('second',.7)

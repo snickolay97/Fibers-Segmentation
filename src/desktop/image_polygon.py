@@ -28,9 +28,9 @@ _TEXT = {
     'Close contour': ('Замкнуть контур', 'סגירת המתאר'),
     'Undo contour edit': ('Отменить правку контура', 'ביטול עריכת מתאר'),
     'Clear contour': ('Очистить контур', 'ניקוי המתאר'),
-    'YOLO outline color…': ('Цвет контуров YOLO…', 'צבע מתארי YOLO…'),
-    'YOLO outline width…': ('Толщина контуров YOLO…', 'עובי מתארי YOLO…'),
-    'Use YOLO class colors': ('Использовать цвета классов YOLO', 'שימוש בצבעי מחלקות YOLO'),
+    'Displayed outline color…': ('Цвет контуров изображения…', 'צבע המתארים בתמונה…'),
+    'Displayed outline width…': ('Толщина контуров изображения…', 'עובי המתארים בתמונה…'),
+    'Restore outline colors': ('Восстановить цвета контуров', 'שחזור צבעי המתארים'),
     'Click to add vertices. Hold Shift for a horizontal or vertical segment. Enter closes the contour.': (
         'Щёлкайте, чтобы добавить вершины. Удерживайте Shift для горизонтального или вертикального отрезка. Enter замыкает контур.',
         'לחצו להוספת קודקודים. החזיקו Shift לקבלת מקטע אופקי או אנכי. Enter סוגר את המתאר.'),
@@ -392,7 +392,7 @@ class ImagePolygon(QtCore.QObject):
 
     def change_color(self, parent, *, displayed=False):
         old = (self.displayed_color or self.color) if displayed else self.color
-        title = 'YOLO outline color…' if displayed else 'Line color…'
+        title = 'Displayed outline color…' if displayed else 'Line color…'
         color = choose_line_color(parent, old, self.viewer.language, title)
         if color.isValid():
             if displayed:
@@ -706,14 +706,15 @@ class _PolygonButton(QtWidgets.QToolButton):
             ('Line width…', lambda: polygon.change_width(self)),
             ('Save contour…', lambda: polygon.save_dialog(self)),
             ('Load contour…', lambda: polygon.load_dialog(self)),
-            ('YOLO outline color…', lambda: polygon.change_color(self, displayed=True)),
-            ('YOLO outline width…', lambda: polygon.change_width(self, displayed=True)),
-            ('Use YOLO class colors', polygon.restore_class_colors),
+            ('Displayed outline color…', lambda: polygon.change_color(self, displayed=True)),
+            ('Displayed outline width…', lambda: polygon.change_width(self, displayed=True)),
+            ('Restore outline colors', polygon.restore_class_colors),
         ):
             action = menu.addAction(key, callback)
             action.setIconVisibleInMenu(True)
             self.actions_by_key[key] = action
         self.setMenu(menu)
+        menu.aboutToShow.connect(self._sync_icons)
         fill_action = menu.addAction(tr('Fill enclosed area', language=polygon.viewer.language))
         fill_action.setCheckable(True)
         fill_action.triggered.connect(polygon.set_fill)
@@ -728,8 +729,8 @@ class _PolygonButton(QtWidgets.QToolButton):
     def _sync_icons(self):
         for key, icon in _contour_icons(self.palette().color(QtGui.QPalette.ColorRole.ButtonText)).items():
             self.actions_by_key[key].setIcon(icon)
-        for key, icon in (('Line color…', 'edit'), ('Line width…', 'levels'), ('YOLO outline color…', 'edit'),
-                          ('YOLO outline width…', 'levels'), ('Use YOLO class colors', 'undo'),
+        for key, icon in (('Line color…', 'edit'), ('Line width…', 'levels'), ('Displayed outline color…', 'edit'),
+                          ('Displayed outline width…', 'levels'), ('Restore outline colors', 'undo'),
                           ('Save contour…', 'save'), ('Load contour…', 'open'), ('Fill enclosed area', 'contour')):
             self.actions_by_key[key].setIcon(tool_icon(self, icon))
 
@@ -765,7 +766,7 @@ class _PolygonButton(QtWidgets.QToolButton):
         self.actions_by_key['Clear contour'].setEnabled(bool(polygon.points))
         self.actions_by_key['Save contour…'].setEnabled(len(polygon.points) >= 2)
         self.actions_by_key['Fill enclosed area'].setChecked(polygon.fill_enabled)
-        for key in ('YOLO outline color…', 'YOLO outline width…', 'Use YOLO class colors'):
+        for key in ('Displayed outline color…', 'Displayed outline width…', 'Restore outline colors'):
             self.actions_by_key[key].setEnabled(bool(polygon.viewer._polygons))
 
 

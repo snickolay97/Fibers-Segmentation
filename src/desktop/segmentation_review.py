@@ -8,7 +8,7 @@ import numpy as np
 
 from . import mask_correction_text, segmentation_text
 from .help import attach_help
-from .i18n import tr
+from .i18n import register_translations, tr
 from .image_comparison import add_comparison
 from .image_controls import size_action, tool_icon
 from .image_ruler import tile_ruler_scale
@@ -16,9 +16,25 @@ from .object_merging import exact_objects
 from .qt import QtCore, QtGui, QtWidgets, Signal
 from .result_tile import resolve_tile_image
 from .widgets import ImageViewer, image_pool
-from .yolo_preview import add_yolo_status, show_yolo_polygons
 from src.partition_geometry import dataset_path
 from src.tile_edits import tile_artifact_path
+
+
+_WORKSPACE_TEXT = {
+    'Measured masks': ('Измеренные маски', 'מסכות מדידה'),
+    'Edit masks': ('Правка масок', 'עריכת מסכות'),
+    'All': ('Все', 'הכול'),
+    'Clear': ('Сброс', 'ניקוי'),
+    'Merge masks': ('Объединить маски', 'איחוד מסכות'),
+    'Edit / connect': ('Править / соединить', 'עריכה / חיבור'),
+    'Trace new object': ('Обвести новый объект', 'שרטוט עצם חדש'),
+    'Compare': ('Сравнить', 'השוואה'),
+    'Source-scale image, if available': ('Изображение в исходном масштабе, если доступно', 'תמונה בקנה המידה המקורי, אם זמינה'),
+    'Image on the model pixel grid': ('Изображение на пиксельной сетке модели', 'תמונה ברשת הפיקסלים של המודל'),
+    'Exact masks from the current measurement': ('Точные маски текущего измерения', 'מסכות מדויקות מהמדידה הנוכחית'),
+}
+register_translations({key: value[0] for key, value in _WORKSPACE_TEXT.items()},
+                      hebrew={key: value[1] for key, value in _WORKSPACE_TEXT.items()})
 
 
 class _MasksTask(QtCore.QRunnable):
@@ -35,6 +51,45 @@ class _MasksTask(QtCore.QRunnable):
             self.signals.ready.emit(self.token, exact_objects(self.dataset, self.tile, self.rows), '')
         except Exception as error:
             self.signals.ready.emit(self.token, [], str(error))
+
+
+class _MaskActionButton(QtWidgets.QPushButton):
+    """Keep the full, translated action visible inside a narrow inspector."""
+
+    def __init__(self, caption):
+        self._caption = caption
+        super().__init__(caption)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._wrap_caption()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() in (QtCore.QEvent.Type.FontChange, QtCore.QEvent.Type.StyleChange):
+            self._wrap_caption()
+
+    def _wrap_caption(self):
+        option = QtWidgets.QStyleOptionButton()
+        self.initStyleOption(option)
+        contents = self.style().subElementRect(QtWidgets.QStyle.SubElement.SE_PushButtonContents, option, self)
+        width = max(1, contents.width() - self.iconSize().width() - 8)
+        text = QtGui.QTextLayout(self._caption, self.font())
+        text_options = QtGui.QTextOption()
+        text_options.setWrapMode(QtGui.QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        text.setTextOption(text_options)
+        lines = []
+        text.beginLayout()
+        while (line := text.createLine()).isValid():
+            line.setLineWidth(width)
+            start = line.textStart()
+            lines.append(self._caption[start:start + line.textLength()].strip())
+        text.endLayout()
+        caption = '\n'.join(lines)
+        if self.text() != caption:
+            self.setText(caption)
+        self.setMinimumHeight(self.sizeHint().height())
 
 
 class SegmentationReview(QtWidgets.QWidget):
@@ -56,9 +111,17 @@ class SegmentationReview(QtWidgets.QWidget):
         self._current, self._can_undo = False, False
         self.editor_defaults = None
         self._preview_dataset_id, self._measurement_pixel_um = None, None
-        layout = QtWidgets.QVBoxLayout(self); layout.setContentsMargins(0,0,0,0)
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(5)
         controls = QtWidgets.QHBoxLayout()
-        self.tiles = QtWidgets.QComboBox(); self.tiles.setMinimumWidth(150)
+        controls.setSpacing(5)
+        tile_label = QtWidgets.QLabel(tr('Tile'))
+        controls.addWidget(tile_label)
+        self.tiles = QtWidgets.QComboBox()
+        self.tiles.setMinimumWidth(150)
+        self.tiles.setAccessibleName(tile_label.text())
+        tile_label.setBuddy(self.tiles)
         self.tiles.setEditable(True)
         self.tiles.setInsertPolicy(QtWidgets.QComboBox.InsertPolicy.NoInsert)
         self.tiles.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -66,7 +129,7 @@ class SegmentationReview(QtWidgets.QWidget):
         self.tiles.completer().setCaseSensitivity(QtCore.Qt.CaseSensitivity.CaseInsensitive)
         attach_help(self.tiles, 'segmentation_review')
         controls.addWidget(self.tiles, 1)
-        for offset, text in [(-1,'‹'), (1,'›')]:
+        for offset in (-1, 1):
             button = QtWidgets.QToolButton()
             button.setObjectName('previousTile' if offset < 0 else 'nextTile')
             button.setArrowType(QtCore.Qt.ArrowType.LeftArrow if offset < 0 else QtCore.Qt.ArrowType.RightArrow)
@@ -77,85 +140,109 @@ class SegmentationReview(QtWidgets.QWidget):
             button.setAccessibleName(button.toolTip())
             button.clicked.connect(lambda checked=False, step=offset:self._step(step))
             controls.addWidget(button)
+        self.ids = QtWidgets.QCheckBox(tr('Show object IDs'))
+        self.ids.setChecked(True)
+        self.ids.toggled.connect(self._draw)
+        controls.addWidget(self.ids)
         layout.addLayout(controls)
         splitter = QtWidgets.QSplitter()
+        splitter.setChildrenCollapsible(False)
         self.tabs = QtWidgets.QTabWidget()
-        self.native_view = ImageViewer(); self.model_view = ImageViewer()
-        self.objects_view = ImageViewer(); self.polygons_view = ImageViewer()
-        self.polygons_status = add_yolo_status(self.polygons_view)
+        self.tabs.tabBar().setObjectName('segmentationViewTabs')
+        self.tabs.setDocumentMode(True)
+        self.tabs.setElideMode(QtCore.Qt.TextElideMode.ElideRight)
+        self.tabs.setUsesScrollButtons(False)
+        # A hidden image tab can have a taller caption or toolbar than the
+        # current view. Give the active view the height available in the dock.
+        self.tabs.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Ignored)
+        self.native_view = ImageViewer()
+        self.model_view = ImageViewer()
+        self.objects_view = ImageViewer()
         for viewer, title in [(self.native_view,'Native'), (self.model_view,'Model'),
-                              (self.objects_view,'Objects'), (self.polygons_view,'YOLO polygons')]:
+                              (self.objects_view,'Objects')]:
             self.tabs.addTab(viewer, tr(title))
-        self.tabs.setCurrentIndex(2)
-        self.comparison = add_comparison(self.tabs, 0, 2, 'segmentation_review')
+        object_index = self.tabs.indexOf(self.objects_view)
+        self.tabs.setCurrentIndex(object_index)
+        self.comparison = add_comparison(self.tabs, 0, object_index, 'segmentation_review')
+        self._objects_page = self.tabs.widget(object_index)
+        compare_index = self.tabs.indexOf(self.comparison)
+        self.tabs.setTabText(compare_index, tr('Compare'))
+        self.tabs.setTabToolTip(compare_index, tr('Compare side by side'))
+        for index, hint in enumerate(('Source-scale image, if available', 'Image on the model pixel grid',
+                                      'Exact masks from the current measurement')):
+            self.tabs.setTabToolTip(index, tr(hint))
         splitter.addWidget(self.tabs)
-        parts = QtWidgets.QWidget(); parts.setMinimumWidth(225)
-        part_layout = QtWidgets.QVBoxLayout(parts); part_layout.setContentsMargins(4,0,0,0)
-        hint = QtWidgets.QLabel(tr('Select parts on the image or check them in the list.')); hint.setWordWrap(True)
-        part_layout.addWidget(hint)
-        self.ids = QtWidgets.QCheckBox(tr('Show object IDs')); self.ids.setChecked(True)
-        self.ids.toggled.connect(self._draw); part_layout.addWidget(self.ids)
+
+        inspector = QtWidgets.QWidget()
+        panel = QtWidgets.QVBoxLayout(inspector)
+        panel.setContentsMargins(8, 2, 4, 2)
+        panel.setSpacing(5)
+        masks_heading = self._section_title('Measured masks')
+        panel.addWidget(masks_heading)
+        self.count = QtWidgets.QLabel()
+        self.count.setObjectName('muted')
+        self.count.setWordWrap(True)
+        panel.addWidget(self.count)
         self.list = QtWidgets.QListWidget()
-        self.list.setMaximumSize(260, 145)
-        attach_help(self.list, 'segmentation_review'); part_layout.addWidget(self.list, 1)
-        self.count = QtWidgets.QLabel(); part_layout.addWidget(self.count)
-        self.select_all_button = QtWidgets.QPushButton(tr('Select all masks'))
-        self.select_all_button.clicked.connect(self.select_all_masks)
-        attach_help(self.select_all_button, 'mask_correction'); part_layout.addWidget(self.select_all_button)
+        self.list.setMinimumHeight(110)
+        self.list.setAccessibleName(masks_heading.text())
+        self.list.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        panel.addWidget(attach_help(self.list, 'segmentation_review'), 2)
+        self.select_all_button = self._mask_action('Select all masks', 'apply', self.select_all_masks,
+                                                   'mask_correction', compact='All', wrap=False)
         self.select_all_shortcut = QtGui.QShortcut(QtGui.QKeySequence.StandardKey.SelectAll, self)
         self.select_all_shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.select_all_shortcut.activated.connect(self.select_all_masks)
-        self.clear_button = QtWidgets.QPushButton(tr('Clear selection'))
-        self.clear_button.clicked.connect(lambda:self.select_ids([])); part_layout.addWidget(self.clear_button)
-        self.draw_button = QtWidgets.QPushButton(tr('Draw missing object'))
-        self.draw_button.clicked.connect(self._draw_missing)
-        attach_help(self.draw_button,'manual_object'); part_layout.addWidget(self.draw_button)
-        self.add_button = QtWidgets.QPushButton(tr('Create object from contour'))
-        self.add_button.clicked.connect(self._add_contour)
-        attach_help(self.add_button,'manual_object'); part_layout.addWidget(self.add_button)
+        self.clear_button = self._mask_action('Clear selection', 'close', lambda: self.select_ids([]),
+                                             'segmentation_review', compact='Clear', wrap=False)
+        selection = QtWidgets.QHBoxLayout()
+        selection.addWidget(self.select_all_button, 1)
+        selection.addWidget(self.clear_button, 1)
+        panel.addLayout(selection)
+
+        panel.addWidget(self._section_title('Edit masks'))
+        edit_panel = QtWidgets.QWidget()
+        edits = QtWidgets.QVBoxLayout(edit_panel)
+        edits.setContentsMargins(0, 0, 4, 0)
+        edits.setSpacing(4)
+        self.merge_button = self._mask_action('Merge selected parts', 'merge', self._merge, 'merge_objects',
+                                              compact='Merge masks', primary=True)
+        self.correct_button = self._mask_action('Connect ends / Edit mask', 'edit', self._correct, 'mask_correction',
+                                                compact='Edit / connect')
+        self.batch_edit_button = self._mask_action('Edit masks separately', 'edit',
+                                                   lambda: self._correct(keep_separate=True), 'mask_correction')
+        self.draw_button = self._mask_action('Draw missing object', 'contour', self._draw_missing, 'manual_object',
+                                             compact='Trace new object')
+        self.add_button = self._mask_action('Create object from contour', 'apply', self._add_contour, 'manual_object')
         self.objects_view.polygon.changed.connect(self._update_actions)
-        self.merge_button = QtWidgets.QPushButton(tr('Merge selected parts')); self.merge_button.setProperty('primary', True)
-        self.merge_button.clicked.connect(self._merge)
-        attach_help(self.merge_button, 'merge_objects'); part_layout.addWidget(self.merge_button)
-        self.correct_button = QtWidgets.QPushButton(tr('Connect ends / Edit mask'))
-        self.correct_button.clicked.connect(self._correct)
-        attach_help(self.correct_button,'mask_correction'); part_layout.addWidget(self.correct_button)
-        self.batch_edit_button = QtWidgets.QPushButton(tr('Edit masks separately'))
-        self.batch_edit_button.clicked.connect(lambda: self._correct(keep_separate=True))
-        attach_help(self.batch_edit_button, 'mask_correction'); part_layout.addWidget(self.batch_edit_button)
-        self.delete_button = QtWidgets.QPushButton(tr('Delete selected masks'))
-        self.delete_button.clicked.connect(self._delete)
-        attach_help(self.delete_button,'delete_masks'); part_layout.addWidget(self.delete_button)
-        self.undo_button = QtWidgets.QPushButton(tr('Undo last mask change'))
-        self.undo_button.clicked.connect(lambda:self.undo_requested.emit(self.dataset['measurement_signature']))
-        attach_help(self.undo_button, 'merge_objects'); part_layout.addWidget(self.undo_button)
-        self.label_button = QtWidgets.QPushButton(tr('Open object labeling'))
-        self.label_button.clicked.connect(self.labeling_requested); part_layout.addWidget(self.label_button)
-        self._action_buttons = (self.select_all_button, self.clear_button, self.merge_button, self.correct_button,
-                                self.batch_edit_button, self.delete_button, self.undo_button, self.label_button,
-                                self.draw_button, self.add_button)
-        icons = ('apply', 'close', 'merge', 'edit', 'edit', 'delete', 'undo', 'open', 'contour', 'apply')
-        for button, icon in zip(self._action_buttons, icons):
-            button.setIcon(tool_icon(button, icon))
-            # Long translations wrap at spaces instead of clipping the action.
-            lines, line = [], ''
-            for word in button.text().split():
-                candidate = (line+' '+word).strip()
-                if line and button.fontMetrics().horizontalAdvance(candidate) > 150:
-                    lines.append(line); line = word
-                else:
-                    line = candidate
-            lines.append(line); button.setText('\n'.join(lines))
+        self.delete_button = self._mask_action('Delete selected masks', 'delete', self._delete, 'delete_masks')
+        self.undo_button = self._mask_action('Undo last mask change', 'undo',
+                                             lambda: self.undo_requested.emit(self.dataset['measurement_signature']),
+                                             'merge_objects')
+        edit_buttons = (self.merge_button, self.correct_button, self.draw_button, self.add_button,
+                        self.batch_edit_button, self.delete_button, self.undo_button)
+        for button in edit_buttons:
+            edits.addWidget(button)
+        edits.addStretch()
         actions = QtWidgets.QScrollArea()
         actions.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
         actions.setWidgetResizable(True)
-        actions.setWidget(parts)
-        actions.setMinimumWidth(240)
-        splitter.addWidget(actions)
+        actions.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        actions.setMinimumWidth(218)
+        actions.setMinimumHeight(64)
+        actions.setWidget(edit_panel)
+        panel.addWidget(actions, 1)
+        self.label_button = self._mask_action('Open object labeling', 'open', self.labeling_requested,
+                                              'manual_types')
+        panel.addWidget(self.label_button)
+        splitter.addWidget(inspector)
         splitter.setStretchFactor(0, 1)
-        splitter.setSizes([750, 240])
-        layout.addWidget(splitter,1)
-        self.status = QtWidgets.QLabel(); self.status.setWordWrap(True); layout.addWidget(self.status)
+        splitter.setSizes([750, 250])
+        layout.addWidget(splitter, 1)
+        self.status = QtWidgets.QLabel()
+        self.status.setObjectName('muted')
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
         self.tiles.currentIndexChanged.connect(self._tile_changed)
         self.list.itemChanged.connect(self._selection_changed)
         self.objects_view.loaded.connect(self._draw)
@@ -163,9 +250,26 @@ class SegmentationReview(QtWidgets.QWidget):
         self.objects_view.clicked.connect(self._clicked)
         self.set_context(None, [], [], False)
 
+    @staticmethod
+    def _section_title(title):
+        label = QtWidgets.QLabel(tr(title))
+        label.setObjectName('sectionTitle')
+        return label
+
+    @staticmethod
+    def _mask_action(title, icon, callback, help_key, *, compact=None, primary=False, wrap=True):
+        button_type = _MaskActionButton if wrap else QtWidgets.QPushButton
+        button = button_type(tr(compact or title))
+        button.setAccessibleName(tr(title))
+        button.setProperty('primary', primary)
+        button.setProperty('workflowIcon', icon)
+        button.setIcon(tool_icon(button, icon))
+        button.clicked.connect(callback)
+        return attach_help(button, help_key)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        for button in self._action_buttons:
+        for button in (self.select_all_button, self.clear_button):
             size_action(button, self.width())
 
     def set_busy(self, busy):
@@ -240,9 +344,8 @@ class SegmentationReview(QtWidgets.QWidget):
             self.list.clear()
         self._selection_changed()
         if not self.dataset or not self.record:
-            for viewer in (self.native_view, self.model_view, self.objects_view, self.polygons_view):
+            for viewer in (self.native_view, self.model_view, self.objects_view):
                 viewer.clear()
-            self.polygons_status.hide()
             self.status.setText(tr('Select a tile')); return
         try:
             path, space = resolve_tile_image(self.dataset, self.record); self._native = space == 'native'
@@ -254,13 +357,11 @@ class SegmentationReview(QtWidgets.QWidget):
                 (self.native_view, path, tr('Native') if self._native else tr('Model'), native_scale),
                 (self.model_view, model, None, model_scale),
                 (self.objects_view, path, None, measurement_scale),
-                (self.polygons_view, model, None, model_scale),
             ):
                 if str(filename) != viewer.filename or viewer._error:
                     viewer.set_image(filename, caption, ruler_scale=scale, preserve_view=same_tile)
                 else:
                     viewer.set_ruler_scale(*(scale or (None,)))
-            show_yolo_polygons(self.polygons_view, self.polygons_status, self.dataset, self.record)
             if not self._current:
                 self.status.setText(tr('Recalculate measurements to view exact masks and merge parts.')); return
             tile = Path(self.record['filename']).stem
@@ -271,9 +372,8 @@ class SegmentationReview(QtWidgets.QWidget):
             task.signals.ready.connect(self._ready); self._tasks[self._token] = task
             image_pool().start(task)
         except (OSError, ValueError) as error:
-            for viewer in (self.native_view, self.model_view, self.objects_view, self.polygons_view):
+            for viewer in (self.native_view, self.model_view, self.objects_view):
                 viewer.clear()
-            self.polygons_status.hide()
             self.status.setText(str(error))
 
     def _ready(self, token, objects, error):
@@ -291,7 +391,7 @@ class SegmentationReview(QtWidgets.QWidget):
             item.setIcon(QtGui.QIcon(swatch))
             self.list.addItem(item)
         self.list.blockSignals(False)
-        self.status.setText(error or tr('The selected parts become one object using their mask union. Gaps remain unchanged.'))
+        self.status.setText(error or tr('Select parts on the image or check them in the list.'))
         self.select_ids(self._pending_ids)
 
     def _selection_changed(self, *_):
@@ -317,7 +417,7 @@ class SegmentationReview(QtWidgets.QWidget):
         self.undo_button.setEnabled(self._current and self._can_undo and not self._busy)
 
     def _draw_missing(self):
-        self.tabs.setCurrentWidget(self.objects_view)
+        self.tabs.setCurrentWidget(self._objects_page)
         self.objects_view.polygon.start('path')
 
     def _add_contour(self):

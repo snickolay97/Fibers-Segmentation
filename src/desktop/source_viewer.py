@@ -1,13 +1,15 @@
-"""Browse a TIFF overview and read source pixels only for the selected region."""
+"""Browse a TIFF with a navigation map and a configurable detail view."""
 
 from pathlib import Path
 import math
 
-from src.image_io import read_tiff_region, read_tiff_view
+from src.default_settings import TIFF_VIEW_DEFAULTS
+from src.image_io import read_tiff_overview, read_tiff_region, read_tiff_view
 from .help import attach_help, image_help_button, install_image_help
 from .i18n import register_translations, tr
 from .image_controls import size_action, tool_icon
 from .image_levels import display_image, grayscale_image
+from .input_safety import install_parameter_wheel_guard
 from .qt import QtCore, QtGui, QtWidgets, Signal
 from .widgets import ImageViewer, image_pool
 
@@ -25,10 +27,17 @@ _TEXT = {
     'Drag to move through the TIFF. Use the wheel to zoom or click the navigation overview to jump.': (
         'Перетаскивайте изображение для перемещения по TIFF. Используйте колесо для масштаба или щёлкните по карте навигации.',
         'גררו לניווט ב־TIFF. השתמשו בגלגלת לזום או לחצו על מפת הניווט למעבר מהיר.'),
-    'Loading original pixels…': ('Загружаются исходные пиксели…', 'פיקסלי המקור נטענים…'),
-    'Reduced view · zoom in or press 1:1 for original pixels.': (
-        'Уменьшенный вид · приблизьте изображение или нажмите 1:1 для просмотра исходных пикселей.',
-        'תצוגה מוקטנת · הגדילו או לחצו 1:1 להצגת פיקסלי המקור.'),
+    'Display resolution': ('Разрешение просмотра', 'רזולוציית תצוגה'),
+    'Up to {size} px': ('До {size} пкс', 'עד {size} פיקסלים'),
+    'Source pixels': ('Исходные пиксели', 'פיקסלי מקור'),
+    'Loading visible area…': ('Загружается видимая область…', 'האזור הגלוי נטען…'),
+    '{percent} of source scale': ('{percent} от исходного масштаба', '{percent} מקנה המידה המקורי'),
+    'At 100%, one TIFF pixel uses one physical display pixel.': (
+        'При 100% одному пикселю TIFF соответствует один физический пиксель экрана.',
+        'ב־100% כל פיקסל TIFF תואם לפיקסל פיזי אחד במסך.'),
+    'Source region · x={x}, y={y} · {width} × {height} source px · rendered {dw} × {dh} px': (
+        'Участок TIFF · x={x}, y={y} · {width} × {height} исходных пкс · просмотр {dw} × {dh} пкс',
+        'אזור TIFF · x={x}, y={y} · {width} × {height} פיקסלי מקור · תצוגה {dw} × {dh} פיקסלים'),
     'Original pixels · x={x}, y={y} · {width} × {height} px loaded': (
         'Исходные пиксели · x={x}, y={y} · загружено {width} × {height} px',
         'פיקסלי מקור · x={x}, y={y} · נטענו {width} × {height} פיקסלים'),
@@ -49,32 +58,40 @@ class _Signals(QtCore.QObject):
 
 
 class ReadTiffViewTask(QtCore.QRunnable):
-    def __init__(self, filename, channel, plane, center=None):
+    def __init__(self, filename, channel, plane, *, maximum=None):
         super().__init__()
-        self.args = filename, channel, plane, 2000 if center is None else 1200, center
+        self.args = filename, channel, plane
+        self.maximum = maximum
         self.signals = _Signals()
 
     def run(self):
         try:
-            view = read_tiff_view(*self.args, preserve_uint16=True)
+            if self.maximum is None:
+                pixels, size, _ = read_tiff_view(*self.args, 2000, preserve_uint16=True)
+            else:
+                pixels, size = read_tiff_overview(*self.args, self.maximum)
         except BufferError:
             self.signals.failed.emit(tr('This TIFF requires decoding a large series to read a region. Open the file in Windows.'))
-        except (OSError, ValueError, RuntimeError) as error:
+        except (OSError, ValueError, RuntimeError, MemoryError) as error:
             self.signals.failed.emit(str(error))
         else:
-            self.signals.ready.emit(view)
+            self.signals.ready.emit((pixels, size))
 
 
 class _RegionTask(QtCore.QRunnable):
-    def __init__(self, filename, channel, plane, bounds):
+    def __init__(self, filename, channel, plane, bounds, size, binary):
         super().__init__()
         self.args = filename, channel, plane, bounds
+        self.size = size
+        self.binary = binary
         self.signals = _Signals()
 
     def run(self):
         try:
-            pixels = read_tiff_region(*self.args)
-        except (OSError, ValueError, RuntimeError, BufferError) as error:
+            pixels = read_tiff_region(*self.args, size=self.size, binary=self.binary)
+        except BufferError:
+            self.signals.failed.emit(tr('This TIFF requires decoding a large series to read a region. Open the file in Windows.'))
+        except (OSError, ValueError, RuntimeError, MemoryError) as error:
             self.signals.failed.emit(str(error))
         else:
             self.signals.ready.emit(pixels)
@@ -84,14 +101,26 @@ class _TiffImageViewer(ImageViewer):
     viewport_changed = Signal()
 
     def export_frame(self):
-        native = self.native_export()
-        return native if native is not None else super().export_frame()
+        region = self.region_export()
+        return region[0] if region is not None else super().export_frame()
 
     def comparison_frame(self):
-        native = self.native_export()
-        if native is not None:
-            return native, (native.width(), native.height())
-        return super().comparison_frame()
+        region = self.region_export()
+        return region if region is not None else super().comparison_frame()
+
+    def _update_view_readout(self, view):
+        if self._pixmap_item is None:
+            self.view_readout.hide()
+            return
+        source_per_scene_pixel = self.original_size[0] / self._pixmap_item.boundingRect().width()
+        zoom = 100 * view.transform().m11() * view.devicePixelRatioF() / source_per_scene_pixel
+        locale = QtCore.QLocale(self.language)
+        percent = locale.toString(zoom, 'f', 0 if zoom >= 1 else 2) + locale.percent()
+        label = self._text('{percent} of source scale', percent=percent)
+        if self.view_readout.text() != label:
+            self.view_readout.setText(label)
+        self.view_readout.setToolTip(self._text('At 100%, one TIFF pixel uses one physical display pixel.'))
+        self.view_readout.show()
 
     def _zoom_view(self, view, factor, anchor=None):
         super()._zoom_view(view, factor, anchor)
@@ -111,17 +140,30 @@ class SourceViewer(QtWidgets.QDialog):
         super().__init__(parent)
         self.filename, self.channel, self.plane = Path(filename), channel, plane
         self.pixel_um = pixel_um
+        self.binary = binary
         self._task = None
-        self._step = 0
         self._closing = False
         self._patch = self._patch_image = self._patch_bounds = None
-        self._wanted = self._loading_bounds = None
+        self._wanted = self._reading = self._patch_request = None
         self._export_bounds = None
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowFlag(QtCore.Qt.WindowType.WindowMinMaxButtonsHint)
         self.setWindowTitle((title or tr('View whole TIFF…')) + ' — ' + self.filename.name)
         self.resize(1200, 820)
         layout = QtWidgets.QVBoxLayout(self)
+        quality_row = QtWidgets.QHBoxLayout()
+        quality_label = QtWidgets.QLabel(tr('Display resolution'))
+        self.quality_combo = QtWidgets.QComboBox()
+        self.quality_combo.addItem(tr('Source pixels'), None)
+        for size in TIFF_VIEW_DEFAULTS['preview_sides']:
+            self.quality_combo.addItem(tr('Up to {size} px', size=size), size)
+        quality_label.setBuddy(self.quality_combo)
+        self.quality_combo.setAccessibleName(quality_label.text())
+        install_parameter_wheel_guard(self)
+        quality_row.addWidget(quality_label)
+        quality_row.addWidget(attach_help(self.quality_combo, 'source_viewer'))
+        quality_row.addStretch()
+        layout.addLayout(quality_row)
         self.status = QtWidgets.QLabel()
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
@@ -131,9 +173,10 @@ class SourceViewer(QtWidgets.QDialog):
         self.detail = _TiffImageViewer(maximum=None)
         self.detail._host_window = self
         self.detail.resolution_action = self._actual_size
-        self.detail.native_export = self._export_region
+        self.detail.region_export = self._export_region
         self._viewport_timer = QtCore.QTimer(self, singleShot=True, interval=35)
         self._viewport_timer.timeout.connect(self._load_visible_region)
+        self.quality_combo.currentIndexChanged.connect(self._queue_region)
         self.detail.viewport_changed.connect(self._queue_region)
         for scrollbar in (self.detail.view.horizontalScrollBar(), self.detail.view.verticalScrollBar()):
             scrollbar.valueChanged.connect(self._queue_region)
@@ -165,16 +208,16 @@ class SourceViewer(QtWidgets.QDialog):
         attach_help(self, 'source_viewer')
         install_image_help(self, 'source_viewer', self.overview.language)
         self.finished.connect(self._clear)
-        self._read(None)
+        self._read_overview()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         for button in getattr(self, '_action_buttons', ()):
             size_action(button, self.width())
 
-    def _read(self, center):
+    def _read_overview(self):
         self.status.setText(tr('Loading preview…'))
-        self._task = ReadTiffViewTask(self.filename, self.channel, self.plane, center)
+        self._task = ReadTiffViewTask(self.filename, self.channel, self.plane)
         self._task.signals.ready.connect(self._show_view)
         self._task.signals.failed.connect(self._show_error)
         image_pool().start(self._task)
@@ -183,9 +226,8 @@ class SourceViewer(QtWidgets.QDialog):
         self._task = None
         if self._closing:
             return
-        pixels, location, step = result
-        self._step = step
-        width, height = self._source_size = location
+        pixels, self._source_size = result
+        width, height = self._source_size
         self.overview.set_grayscale_pixels(pixels, tr('Navigation overview · reduced'))
         self.detail.set_image_frame(grayscale_image(pixels),
             tr('Drag to move through the TIFF. Use the wheel to zoom or click the navigation overview to jump.'),
@@ -209,13 +251,11 @@ class SourceViewer(QtWidgets.QDialog):
         self.detail._zoom_ceiling = 40 * max(sx, sy)
         view.setTransform(QtGui.QTransform.fromScale(sx / dpr, sy / dpr))
         view.centerOn(anchor)
-        item.hide()
-        self._export_bounds = None
-        self._enable_image_actions(False)
+        self.detail._update_view_readout(view)
         self._queue_region()
 
     def _queue_region(self, *_):
-        if not self._closing and self._step and self.detail._pixmap_item is not None:
+        if not self._closing and self.detail._pixmap_item is not None:
             self._viewport_timer.start()
 
     def _load_visible_region(self):
@@ -231,57 +271,73 @@ class SourceViewer(QtWidgets.QDialog):
             return
         self.overview.set_polygons([dict(points=[(x0/width, y0/height), (x1/width, y0/height),
                                                  (x1/width, y1/height), (x0/width, y1/height)])])
-        # Work in physical display pixels. At 1:1 each source sample has its
-        # own display pixel even when Windows applies a per-monitor DPI scale.
+        # Budget the rendered buffer, not the size of the source rectangle.
+        # At 1:1, the selected display limit must still allow native pixels.
         scale = view.devicePixelRatioF() * min(view.transform().m11() / sx, view.transform().m22() / sy)
-        margin = 48
+        margin = math.ceil(48 / max(scale, .05))
         bounds = max(0, x0-margin), max(0, y0-margin), min(width, x1+margin), min(height, y1+margin)
-        screen = view.viewport().size() * view.devicePixelRatioF()
-        area_limit = max(20_000_000, (screen.width() + 2*margin) * (screen.height() + 2*margin))
-        self._export_bounds = None
-        if scale < .48 or (bounds[2] - bounds[0]) * (bounds[3] - bounds[1]) > area_limit:
-            self._wanted = None
-            self.detail._pixmap_item.show()
-            if self._patch:
-                self._patch.hide()
-            self._enable_image_actions(True)
-            self.status.setText(tr('Reduced view · zoom in or press 1:1 for original pixels.'))
-            return
-        self.detail._pixmap_item.hide()
-        if self._patch_bounds:
-            a, b, c, d = self._patch_bounds
-            if a <= x0 and b <= y0 and c >= x1 and d >= y1:
-                self._wanted = self._patch_bounds
-                self._patch.show()
-                self._export_bounds = x0, y0, x1, y1
-                self._enable_image_actions(True)
-                self._describe_patch()
-                return
-        self._wanted = bounds
-        self._enable_image_actions(False)
-        # Keep the currently loaded pixels visible while the next region loads.
-        if self._patch:
+        rw, rh = bounds[2] - bounds[0], bounds[3] - bounds[1]
+        visible = x0, y0, x1, y1
+        maximum = self.quality_combo.currentData()
+        if scale >= 1 - 1e-6:
+            size = rw, rh
+        else:
+            fraction = math.sqrt(TIFF_VIEW_DEFAULTS['region_pixels'] / (rw * rh))
+            if maximum is not None:
+                fraction = min(fraction, maximum / max(rw, rh))
+            size = (rw, rh) if fraction >= 1 else (max(1, int(rw * fraction)), max(1, int(rh * fraction)))
+        self._wanted = bounds, size, maximum
+        if self._patch_covers(visible):
+            self.detail._pixmap_item.hide()
+            mode = QtCore.Qt.TransformationMode
+            resampling = (mode.SmoothTransformation if scale < 1 - 1e-6 and not self.binary
+                          else mode.FastTransformation)
+            self._patch.setTransformationMode(resampling)
             self._patch.show()
-        self.status.setText(tr('Loading original pixels…'))
+            self._export_bounds = visible
+            self._enable_image_actions(True)
+            self._describe_patch()
+            return
+        self._export_bounds = None
+        self.detail._pixmap_item.show()
+        self._enable_image_actions(False)
+        self.status.setText(tr('Loading visible area…'))
         if self._task is None:
-            self._wanted = self._loading_bounds = bounds
-            self._task = _RegionTask(self.filename, self.channel, self.plane, bounds)
+            self._reading = self._wanted
+            self._task = _RegionTask(self.filename, self.channel, self.plane, bounds, size, self.binary)
             self._task.signals.ready.connect(self._show_patch)
             self._task.signals.failed.connect(self._region_error)
             image_pool().start(self._task)
 
+    def _patch_covers(self, visible):
+        if self._patch_request is None:
+            return False
+        if self._patch_request == self._wanted:
+            return True
+        (a, b, c, d), (pw, ph), quality = self._patch_request
+        x0, y0, x1, y1 = visible
+        if quality != self._wanted[2] or not (a <= x0 and b <= y0 and c >= x1 and d >= y1):
+            return False
+        (left, top, right, bottom), (dw, dh), _ = self._wanted
+        return pw * (right - left) >= dw * (c - a) and ph * (bottom - top) >= dh * (d - b)
+
     def _show_patch(self, pixels):
-        bounds, self._loading_bounds = self._loading_bounds, None
+        request, self._reading = self._reading, None
         self._task = None
-        if self._closing or self._wanted is None:
+        if self._closing:
             return
+        if request != self._wanted:
+            self._load_visible_region()
+            return
+        bounds, (dw, dh), _ = self._patch_request = request
         self._patch_bounds = bounds
         self._patch_image = grayscale_image(pixels)
         if self._patch is None:
             self._patch = self.detail.scene.addPixmap(QtGui.QPixmap())
             self._patch.setZValue(.25)
         sx, sy = self._source_factors()
-        self._patch.setTransform(QtGui.QTransform.fromScale(1 / sx, 1 / sy))
+        self._patch.setTransform(QtGui.QTransform.fromScale((bounds[2] - bounds[0]) / (dw * sx),
+                                                           (bounds[3] - bounds[1]) / (dh * sy)))
         self._patch.setPos(bounds[0] / sx, bounds[1] / sy)
         self._update_patch()
         self._load_visible_region()
@@ -292,8 +348,10 @@ class SourceViewer(QtWidgets.QDialog):
 
     def _describe_patch(self):
         x, y, right, bottom = self._patch_bounds
-        self.status.setText(tr('Original pixels · x={x}, y={y} · {width} × {height} px loaded',
-                               x=x, y=y, width=right-x, height=bottom-y))
+        dw, dh = self._patch_request[1]
+        title = ('Original pixels · x={x}, y={y} · {width} × {height} px loaded' if (dw, dh) == (right-x, bottom-y)
+                 else 'Source region · x={x}, y={y} · {width} × {height} source px · rendered {dw} × {dh} px')
+        self.status.setText(tr(title, x=x, y=y, width=right-x, height=bottom-y, dw=dw, dh=dh))
 
     def _export_region(self):
         if self._export_bounds is None:
@@ -302,17 +360,22 @@ class SourceViewer(QtWidgets.QDialog):
         sx, sy = self._source_factors()
         width, height = x1-x0, y1-y0
         scene_rect = QtCore.QRectF(x0/sx, y0/sy, width/sx, height/sy)
-        return self.detail.render_image_layers(QtCore.QSize(width, height), bounds=scene_rect)
+        a, b, c, d = self._patch_bounds
+        dw, dh = self._patch_request[1]
+        size = QtCore.QSize(max(1, round(width * dw / (c-a))), max(1, round(height * dh / (d-b))))
+        return self.detail.render_image_layers(size, bounds=scene_rect), (width, height)
 
     def _enable_image_actions(self, enabled):
         self.detail.image_save_button.setEnabled(enabled)
         self.detail.compare_file_button.setEnabled(enabled)
 
     def _region_error(self, error):
-        self._loading_bounds = None
+        request, self._reading = self._reading, None
         self._show_error(error)
         if not self._closing:
-            self.detail._pixmap_item.show()
+            if request != self._wanted:
+                self._load_visible_region()
+                return
             if self._patch:
                 self._patch.hide()
             self._enable_image_actions(True)
@@ -325,16 +388,12 @@ class SourceViewer(QtWidgets.QDialog):
     def _clear(self, _result):
         self._closing = True
         self._viewport_timer.stop()
-        self._patch = None
+        self._patch = self._patch_image = None
         self.overview.clear()
         self.detail.clear()
 
     def _select_region(self, x, y):
-        if self._step and self.detail._pixmap_item is not None:
-            sx, _ = self._source_factors()
-            view = self.detail.view
-            if view.transform().m11() * view.devicePixelRatioF() / sx < .48:
-                self._actual_size()
+        if self.detail._pixmap_item is not None:
             self.detail._keep_manual_transform()
             self.detail.view.centerOn(x, y)
             self._queue_region()

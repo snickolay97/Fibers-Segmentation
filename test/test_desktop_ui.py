@@ -261,7 +261,7 @@ class DesktopTests(unittest.TestCase):
             self.assertTrue(field.toolTip(), key)
         self.assertGreaterEqual(len(self.window.findChildren(QtWidgets.QLabel, "helpBadge")), len(self.window._settings_fields))
         for widget in (self.window.dataset_combo, self.window.language_combo, self.window.tile_search,
-                       self.window.tile_filter, self.window.exclude_specs, self.window.labels_mode,
+                       self.window.tile_filter, self.window.exclude_specs, self.window.tile_quality,
                        self.window.results_table.class_filter, self.window.results_table.search,
                        self.window.classifier.class_combo):
             self.assertTrue(widget.toolTip())
@@ -281,7 +281,7 @@ class DesktopTests(unittest.TestCase):
             {"id": "b123456", "name": "same", "path": str(self.folder / "two"), "status": "awaiting_review"},
         ]
         self.project.active_dataset_id = "b123456"
-        with patch.object(self.window, "refresh_tiles"), patch.object(self.window, "check_labels"), patch.object(self.window, "refresh_results"):
+        with patch.object(self.window, "refresh_tiles"), patch.object(self.window, "refresh_results"):
             self.window.refresh_project()
             self.assertEqual(self.window.dataset_combo.currentData(), "b123456")
             self.assertTrue(self.window.dataset_combo.isEnabled())

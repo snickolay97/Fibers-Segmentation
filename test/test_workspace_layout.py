@@ -341,6 +341,46 @@ class WorkspaceTests(unittest.TestCase):
         self.assertTrue(other.isVisible())
         self.assertTrue(dock.isVisible())
 
+    def test_docked_title_can_be_dragged_to_a_new_position_in_one_gesture(self):
+        from src.desktop.main_window import MainWindow
+        from src.desktop.project import Project
+
+        project = Project.create(Path(self.temporary.name) / 'project.json')
+        window = MainWindow(project, preferences=self.preferences)
+        try:
+            window.resize(1440, 900)
+            window.show()
+            window.sidebar.setCurrentRow(1)
+            QTest.qWait(100)
+            workspace = window._workspaces['preparation']
+            settings = workspace.panels['settings']
+            images = workspace.panels['images']
+            title = images.titleBarWidget()
+            start = title.mapToGlobal(QtCore.QPoint(45, title.height() // 2))
+            settings_box = settings.geometry()
+            drop = workspace.mapToGlobal(QtCore.QPoint(settings_box.center().x(), settings_box.top() + 10))
+            button = QtCore.Qt.MouseButton.LeftButton
+            modifiers = QtCore.Qt.KeyboardModifier.NoModifier
+            handle = window.windowHandle()
+            cursor = start
+            with patch.object(QtGui.QCursor, 'pos', side_effect=lambda: cursor):
+                # QTest dispatches Qt mouse events while leaving the system
+                # cursor alone. The drag timer also reads the cursor.
+                QTest.mousePress(handle, button, modifiers, handle.mapFromGlobal(start))
+                try:
+                    for step in range(1, 9):
+                        cursor = start + (drop - start) * (step / 8)
+                        QTest.mouseMove(handle, handle.mapFromGlobal(cursor))
+                        QTest.qWait(25)
+                finally:
+                    QTest.mouseRelease(handle, button, modifiers, handle.mapFromGlobal(cursor))
+                QTest.qWait(150)
+            self.assertTrue(images.isVisible())
+            self.assertFalse(images.isFloating())
+            self.assertGreater(settings.geometry().top(), images.geometry().top())
+        finally:
+            window.close()
+
     def test_drop_outside_or_in_inactive_stage_keeps_panel_floating(self):
         dock = self.workspace.panels['right']
         dock.setFloating(True)

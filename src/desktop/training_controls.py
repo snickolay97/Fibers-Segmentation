@@ -228,6 +228,7 @@ def action_button(parent, title, callback):
     button.setAutoDefault(False)
     button.setAccessibleName(tr(title))
     button.setProperty('primary', title in ('Generate mask', 'Export dataset…'))
+    button.ensurePolished()
     button.setIcon(tool_icon(button, icon))
     button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
     action_help(button, topic, tip)

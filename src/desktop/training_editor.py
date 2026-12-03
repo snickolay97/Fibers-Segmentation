@@ -168,6 +168,44 @@ class _RegionTask(QtCore.QRunnable):
             self.signals.done.emit(self.token, None, str(error))
 
 
+class _AnnotationToolStrip(QtWidgets.QWidget):
+    """Wrap complete tool groups while preserving their labels and tab order."""
+
+    def __init__(self, manual, prompts, more, parent):
+        super().__init__(parent)
+        self.setObjectName('annotationToolbar')
+        self.setAccessibleName(tr('Annotation tools'))
+        self._groups = manual, prompts, more
+        self._grid = QtWidgets.QGridLayout(self)
+        self._grid.setContentsMargins(0, 0, 0, 0)
+        self._grid.setHorizontalSpacing(10)
+        self._grid.setVerticalSpacing(5)
+        self._grid.setColumnStretch(3, 1)
+        self._wrapped = None
+        self._place_groups(wrap=False)
+
+    def minimumSizeHint(self):
+        manual, prompts, more = (group.minimumSizeHint().width() for group in self._groups)
+        return QtCore.QSize(max(manual, prompts + more + self._grid.horizontalSpacing()),
+                            super().minimumSizeHint().height())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        full_width = sum(group.sizeHint().width() for group in self._groups) + self._grid.horizontalSpacing() * 2
+        self._place_groups(wrap=event.size().width() < full_width)
+
+    def _place_groups(self, wrap):
+        if self._wrapped == wrap:
+            return
+        self._wrapped = wrap
+        for group in self._groups:
+            self._grid.removeWidget(group)
+        positions = ((0, 0, 1, 3), (1, 0, 1, 1), (1, 1, 1, 1)) if wrap else (
+            (0, 0, 1, 1), (0, 1, 1, 1), (0, 2, 1, 1))
+        for group, position in zip(self._groups, positions):
+            self._grid.addWidget(group, *position, QtCore.Qt.AlignmentFlag.AlignLeading)
+
+
 class TrainingEditor(QtWidgets.QDialog):
     """Keep annotation drafts, SAM prompts and model proposals visibly separate."""
     published = Signal()
@@ -212,6 +250,10 @@ class TrainingEditor(QtWidgets.QDialog):
         self._dirty = False
         self.setWindowFlag(QtCore.Qt.WindowType.WindowMaximizeButtonHint, True)
         self.setWindowTitle(tr('2D Microscopy' if microscopy else 'Training annotation editor'))
+        self.setLayoutDirection(QtCore.Qt.LayoutDirection.RightToLeft if get_language() == 'he'
+                                else QtCore.Qt.LayoutDirection.LeftToRight)
+        # Load the inherited palette before painting any button glyphs.
+        self.ensurePolished()
         # The main window scales its inherited stylesheet independently of Qt
         # DPI. Match that scale so its enlarged padding cannot hide spin values
         # or action labels inside this separately sized dialog.
@@ -279,6 +321,7 @@ class TrainingEditor(QtWidgets.QDialog):
                                        QtWidgets.QSizePolicy.Policy.Preferred)
         row.addWidget(self.load_button)
         options.addLayout(row)
+        outer.addWidget(self._annotation_toolbar())
         splitter = QtWidgets.QSplitter()
         self.viewer = ImageViewer()
         self.viewer.set_view_help(self._help_topic)
@@ -293,21 +336,6 @@ class TrainingEditor(QtWidgets.QDialog):
         controls = tab_page(self.tabs, 'Annotate')
         settings = tab_page(self.tabs, 'Model')
         exports = tab_page(self.tabs, '2D Microscopy' if microscopy else 'Dataset')
-        tool_row = QtWidgets.QHBoxLayout()
-        tool_row.addWidget(QtWidgets.QLabel(tr('Tool')))
-        self.tools = QtWidgets.QComboBox()
-        icons = dict(select='pointer', paint='edit', erase='erase', ignore='edit', unignore='erase',
-                     split_line='edit', trace_fiber='edit')
-        for title, key in [('Select object / Pan', 'select'), ('Brush', 'paint'), ('Eraser', 'erase'),
-                           ('Exclude pixels from training', 'ignore'), ('Clear pixel exclusion', 'unignore'),
-                           ('Split with a line', 'split_line'), ('Trace one crossing fiber', 'trace_fiber'),
-                           ('SAM positive point', 'positive'), ('SAM negative point', 'negative'), ('SAM box', 'box')]:
-            if microscopy and key == 'trace_fiber':
-                continue
-            self.tools.addItem(tool_icon(self, icons.get(key, key)), tr(title), key)
-        tool_row.addWidget(self.tools, 1)
-        controls.addLayout(tool_row)
-        self.tools.currentIndexChanged.connect(self._tool_changed)
         self.brush = self._spin(1, 101, DEFAULTS['brush_width'])
         self.brush.setSingleStep(2)
         self.brush.valueChanged.connect(lambda value:self.brush.setValue(min(101,value+1)) if value%2 == 0 else None)
@@ -473,8 +501,78 @@ class TrainingEditor(QtWidgets.QDialog):
             from .segmentation_messages import operator_error
             self._error(operator_error(error))
 
+    def _annotation_toolbar(self):
+        manual, prompts = QtWidgets.QWidget(self), QtWidgets.QWidget(self)
+        manual_row, prompt_row = QtWidgets.QHBoxLayout(manual), QtWidgets.QHBoxLayout(prompts)
+        for row in (manual_row, prompt_row):
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(5)
+        self._more_tools = QtWidgets.QToolButton(self)
+        self._more_tools.setObjectName('annotationMoreTools')
+        self._more_tools.setProperty('annotationTool', True)
+        self._more_tools.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
+        self._more_tools.setText(tr('More tools'))
+        self._more_tools.setAccessibleName(tr('More tools'))
+        self._more_tools.setCheckable(True)
+        self._more_tools.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        action_help(self._more_tools, self._help_topic, 'More tools')
+        menu = QtWidgets.QMenu(self._more_tools)
+        self._more_tools.setMenu(menu)
+        toolbar = _AnnotationToolStrip(manual, prompts, self._more_tools, self)
+
+        # Keep the selector used by the drawing gestures and existing shortcuts.
+        self.tools = QtWidgets.QComboBox(self)
+        self.tools.hide()
+        self._tool_group = QtGui.QActionGroup(toolbar)
+        self._tool_actions = {}
+        tools = (
+            ('select', 'Select object / Pan', 'pointer', 'Select / Pan', 'H'),
+            ('paint', 'Brush', 'edit', 'Brush', 'B'),
+            ('erase', 'Eraser', 'erase', 'Eraser', 'E'),
+            ('positive', 'SAM positive point', 'positive', 'SAM +', ''),
+            ('negative', 'SAM negative point', 'negative', 'SAM −', ''),
+            ('box', 'SAM box', 'box', 'SAM box', ''),
+            ('ignore', 'Exclude pixels from training', 'edit', '', ''),
+            ('unignore', 'Clear pixel exclusion', 'erase', '', ''),
+            ('split_line', 'Split with a line', 'edit', '', ''),
+            ('trace_fiber', 'Trace one crossing fiber', 'edit', '', ''),
+        )
+        for key, title, icon, label, shortcut in tools:
+            if self.microscopy and key == 'trace_fiber':
+                continue
+            action = QtGui.QAction(tool_icon(self, icon), tr(label or title), self._tool_group)
+            action.setCheckable(True)
+            action.setData(key)
+            self._tool_actions[key] = action
+            self.tools.addItem(tr(title), key)
+            if label:
+                tip = f'{tr(title)} ({shortcut})' if shortcut else tr(title)
+                action.setToolTip(tip)
+                action.setWhatsThis(tip)
+                button = QtWidgets.QToolButton(toolbar)
+                button.setProperty('annotationTool', True)
+                button.setDefaultAction(action)
+                button.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
+                button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+                button.setAccessibleName(tr(title))
+                action_help(button, self._help_topic, tip)
+                row = prompt_row if key in ('positive', 'negative', 'box') else manual_row
+                row.addWidget(button)
+            else:
+                menu.addAction(action)
+        self._tool_group.triggered.connect(self._choose_toolbar_tool)
+        self.tools.currentIndexChanged.connect(self._tool_changed)
+        return toolbar
+
+    def _choose_toolbar_tool(self, action):
+        tool = action.data()
+        self._set_tool(tool)
+        if tool != 'select':
+            self.tabs.setCurrentIndex(0)
+
     def _spin(self, low, high, value):
         spin = ParameterSpinBox(); spin.setRange(low, high); spin.setValue(value)
+        spin.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
         spin.setMinimumWidth(round(90 * self._interface_scale)); return spin
 
     def _button(self, title, callback):
@@ -486,7 +584,7 @@ class TrainingEditor(QtWidgets.QDialog):
     def _region_hint(self):
         if self.microscopy:
             return tr('Open an original TIFF region to annotate cells or nuclei.')
-        return tr('Choose a TIFF or native tile and open a bounded region. YOLO and measurements are optional.')
+        return tr('Choose a TIFF or native tile and open a bounded region.')
 
     def _build_microscopy_controls(self, layout):
         kind_label = QtWidgets.QLabel(tr('Cell or nucleus'))
@@ -1023,34 +1121,59 @@ class TrainingEditor(QtWidgets.QDialog):
         self._dirty = True
 
     def _set_tool(self, tool):
-        self.tools.setCurrentIndex(self.tools.findData(tool))
-        self._tool_changed()
+        index = self.tools.findData(tool)
+        if index == self.tools.currentIndex():
+            self._tool_changed()
+        else:
+            self.tools.setCurrentIndex(index)
 
     def _tool_changed(self, *_):
         self._discard_split()
         self.viewer.polygon.set_active(False); self.viewer.ruler.set_active(False)
         self.gestures.cancel()
         self._sync_tools()
-        if self.session and self.tools.currentData() in ('positive', 'negative', 'box') and not (self.points or self.box):
-            self.status.setText(tr('Add a point inside one object or drag a box around it.'))
-        elif self.tools.currentData() == 'trace_fiber':
-            self.status.setText(tr('Trace the first fiber from end to end and adjust the width.'))
+        tool = self.tools.currentData()
+        sam_hint = tr('Add a point inside one object or drag a box around it.')
+        trace_hint = tr('Trace the first fiber from end to end and adjust the width.')
+        if self.session and tool in ('positive', 'negative', 'box') and not (self.points or self.box):
+            self.status.setText(sam_hint)
+        elif tool == 'trace_fiber':
+            self.status.setText(trace_hint)
+        elif self.status.text() in (sam_hint, trace_hint):
+            self.status.clear()
 
     def _sync_tools(self, *_):
         if not self.viewer.polygon.active:
             self._abandon_contour()
-        if self.viewer.measurement_active:
+        measuring = self.viewer.measurement_active
+        if measuring:
             self.gestures.cancel()
-        self.brush_controls.setVisible(self.tools.currentData() in ('paint', 'erase', 'ignore', 'unignore', 'trace_fiber'))
-        self.sam_panel.setVisible(self.tools.currentData() in ('positive', 'negative', 'box')
+        tool = self.tools.currentData()
+        action = self._tool_actions.get(tool) if not measuring else None
+        checked = self._tool_group.checkedAction()
+        if action is not None:
+            action.setChecked(True)
+        elif checked is not None:
+            checked.setChecked(False)
+        in_menu = action is not None and action in self._more_tools.menu().actions()
+        self._more_tools.setChecked(in_menu)
+        menu_label = tr('More tools')
+        name = action.text() if in_menu else menu_label
+        metrics = self._more_tools.fontMetrics()
+        self._more_tools.setText(metrics.elidedText(name, QtCore.Qt.TextElideMode.ElideRight,
+                                                    metrics.horizontalAdvance(menu_label)))
+        self._more_tools.setToolTip(name)
+        self._more_tools.setAccessibleDescription(name)
+        self.brush_controls.setVisible(tool in ('paint', 'erase', 'ignore', 'unignore', 'trace_fiber'))
+        self.sam_panel.setVisible(tool in ('positive', 'negative', 'box')
                                   or bool(self._proposals) or self.sam_mode.currentData() != 'interactive')
         self.contour_button.setVisible(self.viewer.polygon.active or self.viewer.polygon.closed)
         self.contour_button.setEnabled(bool(self.session and self.viewer.polygon.closed))
-        self.apply_split.setVisible(self.tools.currentData() in ('split_line', 'trace_fiber'))
+        self.apply_split.setVisible(tool in ('split_line', 'trace_fiber'))
         self.apply_split.setEnabled(self._split_preview is not None)
         for shortcut in getattr(self, '_shortcuts', ())[:3]:
-            shortcut.setEnabled(not self.viewer.measurement_active)
-        drawing = self.tools.currentData() != 'select' and not self.viewer.measurement_active
+            shortcut.setEnabled(not measuring)
+        drawing = tool != 'select' and not measuring
         self.viewer.view.setDragMode(QtWidgets.QGraphicsView.DragMode.NoDrag if drawing else QtWidgets.QGraphicsView.DragMode.ScrollHandDrag)
         if drawing: self.viewer.view.viewport().setCursor(QtCore.Qt.CursorShape.CrossCursor)
 

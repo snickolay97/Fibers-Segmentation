@@ -471,9 +471,7 @@ class MaskCorrectionDialog(QtWidgets.QDialog):
         left,top=max(0,int(xs.min())-24),max(0,int(ys.min())-24)
         right,bottom=min(w,int(xs.max())+25),min(h,int(ys.max())+25)
         region=QtCore.QRectF(left*b.width()/w,top*b.height()/h,(right-left)*b.width()/w,(bottom-top)*b.height()/h)
-        self.viewer._keep_manual_transform()
-        self.viewer.view.fitInView(region,QtCore.Qt.AspectRatioMode.KeepAspectRatio)
-        self.viewer._update_pan_bounds(self.viewer.view); self.viewer.view.centerOn(region.center())
+        self.viewer.focus_region(region)
 
     def _stroke_guide(self):
         if self._guide is not None:

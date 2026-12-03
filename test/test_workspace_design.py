@@ -1,0 +1,118 @@
+"""Regression checks for visible space and access in the redesigned workspace."""
+
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+from src.desktop.main_window import MainWindow
+from src.desktop.project import Project
+from src.desktop.qt import QtCore, QtWidgets
+
+
+class WorkspaceDesignTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        directory = Path(self.temporary.name)
+        self.project = Project.create(directory / 'project.json', 'Workspace review')
+        self.preferences = QtCore.QSettings(str(directory / 'settings.ini'), QtCore.QSettings.Format.IniFormat)
+        self.window = self.open_window()
+        self.addCleanup(lambda: self.window.close())
+
+    def open_window(self):
+        window = MainWindow(self.project, language='en', preferences=self.preferences)
+        window.resize(1440, 900)
+        window.show()
+        self.app.processEvents()
+        return window
+
+    def test_log_is_collapsed_by_default_and_choice_survives_reopen(self):
+        self.assertFalse(self.window.log.isVisible())
+        self.window._log('Diagnostic detail')
+        self.window.show_log.click()
+        self.assertTrue(self.window.log.isVisible())
+        self.assertIn('Diagnostic detail', self.window.log.toPlainText())
+        self.window.close()
+        self.window = self.open_window()
+        self.assertTrue(self.window.log.isVisible())
+
+    def test_progress_and_stop_are_available_while_a_job_is_running(self):
+        self.assertFalse(self.window.progress.isVisible())
+        self.assertFalse(self.window.cancel_button.isVisible())
+        self.window._set_busy(True)
+        self.assertTrue(self.window.progress.isVisible())
+        self.assertTrue(self.window.cancel_button.isVisible())
+        self.assertTrue(self.window.cancel_button.isEnabled())
+        self.window._set_busy(False)
+        self.assertFalse(self.window.cancel_button.isVisible())
+
+    def test_image_panels_get_more_space_with_the_default_layout(self):
+        for index, stage, image_key in ((1, 'preparation', 'images'), (3, 'segmentation', 'image')):
+            with self.subTest(stage=stage):
+                self.window.sidebar.setCurrentRow(index)
+                self.app.processEvents()
+                self.app.processEvents()
+                workspace = self.window._workspaces[stage]
+                self.assertGreater(workspace.panels[image_key].width(), workspace.panels['settings'].width() * 1.35)
+
+    def test_project_menu_is_available_at_the_supported_window_size(self):
+        for language in ('ru', 'he', 'en'):
+            with self.subTest(language=language):
+                self.window.set_language(language)
+                self.window.resize(1050, 710)
+                self.app.processEvents()
+                menu_button = self.window.findChild(QtWidgets.QToolButton, 'projectMenu')
+                self.assertIsNotNone(menu_button)
+                for button in (menu_button, self.window.save_button, self.window.help_button, self.window.language_combo):
+                    self.assertTrue(button.isVisible())
+                    rectangle = QtCore.QRect(button.mapTo(self.window, QtCore.QPoint()), button.size())
+                    self.assertTrue(self.window.rect().contains(rectangle))
+                self.assertIn('archiveProject', {action.objectName() for action in menu_button.menu().actions()})
+
+    def test_large_preferred_scale_recovers_when_the_window_grows(self):
+        self.window.set_language('ru')
+        self.preferences.setValue('appearance/scale', '150')
+        self.window.resize(1050, 710)
+        self.window._update_interface_scale()
+        compact_text = self.window.save_button.fontMetrics().height()
+        self.assertEqual(self.window._ui_scale, 1.0)
+        self.assertEqual(self.preferences.value('appearance/scale'), '150')
+        self.window.resize(1600, 1100)
+        self.window._update_interface_scale()
+        self.assertGreater(self.window.save_button.fontMetrics().height(), compact_text)
+        self.assertEqual(self.window._ui_scale, 1.5)
+
+    def test_tile_tabs_and_actions_do_not_require_horizontal_scrolling(self):
+        for language in ('ru', 'he', 'en'):
+            with self.subTest(language=language):
+                self.window.set_language(language)
+                self.window.resize(1050, 710)
+                self.window.sidebar.setCurrentRow(2)
+                self.app.processEvents()
+                self.app.processEvents()
+                tab_bar = self.window.tile_tabs.tabBar()
+                self.assertTrue(all(tab_bar.rect().contains(tab_bar.tabRect(index))
+                                    for index in range(tab_bar.count())))
+                actions_scroll = self.window.tile_splitter.widget(1)
+                self.assertEqual(actions_scroll.horizontalScrollBar().maximum(), 0)
+
+    def test_tile_resolution_labels_fit_in_the_image_dock(self):
+        self.window.set_language('ru')
+        self.window.resize(1050, 710)
+        self.window.sidebar.setCurrentRow(2)
+        self.app.processEvents()
+        self.app.processEvents()
+        combo = self.window.tile_quality
+        option = QtWidgets.QStyleOptionComboBox()
+        option.initFrom(combo)
+        field = combo.style().subControlRect(QtWidgets.QStyle.ComplexControl.CC_ComboBox, option,
+                                             QtWidgets.QStyle.SubControl.SC_ComboBoxEditField, combo)
+        for index in range(combo.count()):
+            self.assertGreaterEqual(field.width(), combo.fontMetrics().horizontalAdvance(combo.itemText(index)))

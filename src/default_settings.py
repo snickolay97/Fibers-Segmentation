@@ -66,6 +66,17 @@ MICROSCOPY_DEFAULTS = MappingProxyType({
     'contrast_percentiles': (1.0, 99.8),
     'sam_profile': 'vit_b_lm',
 })
+TIFF_VIEW_DEFAULTS_VERSION = 1
+TIFF_VIEW_DEFAULTS = MappingProxyType({
+    'preview_side': 2400,
+    'preview_sides': (2400, 4000, 6000),
+    'region_pixels': 36_000_000,
+})
+TILE_VIEW_DEFAULTS_VERSION = 1
+TILE_VIEW_DEFAULTS = MappingProxyType({
+    'mode': 'auto',
+    'native_pixels': 32_000_000,
+})
 STRAIGHT_SHIFT_FIELDS = ('straight_shift_left', 'straight_shift_right')
 FACTORY_DEFAULTS = MappingProxyType({
     'target_size': 1500,

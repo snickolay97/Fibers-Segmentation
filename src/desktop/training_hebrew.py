@@ -77,6 +77,9 @@ HEBREW = {
     'Channel': 'ערוץ', 'Plane': 'מישור', 'Width': 'רוחב', 'Height': 'גובה',
     'Open native region': 'פתיחת אזור מקור',
     'Select object / Pan': 'בחירת עצם / הזזה',
+    'Select / Pan': 'בחירה / הזזה',
+    'More tools': 'כלים נוספים',
+    'Annotation tools': 'כלי תיוג',
     'Exclude pixels from training': 'החרגת פיקסלים מהאימון',
     'Clear pixel exclusion': 'ביטול החרגת פיקסלים',
     'SAM positive point': 'SAM: נקודה חיובית', 'SAM negative point': 'SAM: נקודה שלילית',
@@ -88,8 +91,8 @@ HEBREW = {
     'Save draft / reviewed annotations': 'שמירת טיוטה / תיוג שנבדק',
     'Reopen annotations…': 'פתיחת תיוג שמור…', 'Export reviewed set…': 'ייצוא הסט שנבדק…',
     'Publish reviewed masks to measurements': 'פרסום מסכות שנבדקו למדידות',
-    'Choose a TIFF or native tile and open a bounded region. YOLO and measurements are optional.':
-        'בחרו TIFF או אריח מקור ופתחו אזור מוגבל. YOLO ומדידות הם אופציונליים.',
+    'Choose a TIFF or native tile and open a bounded region.':
+        'בחרו TIFF או אריח מקור ופתחו אזור מוגבל.',
     'Choose a native region with each side at most 4096 pixels.': 'בחרו אזור מקור שכל צלע בו עד 4096 פיקסלים.',
     'Restore the excluded tile before annotating it.': 'שחזרו את האריח שהוחרג לפני תיוגו.',
     'This native PNG exceeds 32 MP. Annotate a TIFF region instead.':
