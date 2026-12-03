@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -41,6 +42,16 @@ class WallReviewTests(unittest.TestCase):
         self.raw[34, 30] = 1
         self.assertEqual(self.assess(), ('signal', 0))
 
+    def test_noise_outline_targets_only_fully_enclosed_owned_pixels(self):
+        self.assertEqual(self.assess(mode='noise'), ('outside', 0))
+        self.valid[:, 60:] = True
+        self.assertEqual(self.assess(mode='noise'), ('boundary', 900))
+        self.valid[:, :35] = False
+        self.assertEqual(self.assess(mode='noise'), ('candidate', 900))
+        self.assertEqual(self.assess(mode='noise', protected=True), ('protected', 900))
+        self.raw[33:36, 80:94] = 190
+        self.assertEqual(self.assess(mode='noise'), ('signal', 900))
+
 
 class WallReviewWorkflowTests(unittest.TestCase):
     @classmethod
@@ -49,80 +60,179 @@ class WallReviewWorkflowTests(unittest.TestCase):
         from src.desktop.qt import QtWidgets
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
-    def test_draw_inspect_confirm_and_reopen(self):
+    def setUp(self):
+        from src.desktop import service
+        from src.desktop.project import Project
+
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        self.project = Project.create(root / 'project.json')
+        source = root / 'source.tif'
+        pixels = np.full((100, 200), 30, dtype=np.uint8)
+        pixels[20:25, 62:86] = 180
+        tifffile.imwrite(source, pixels)
+        self.project.sources = [dict(id='source', path=str(source), name='Synthetic')]
+        self.base = root / 'tiles'
+        (self.base / 'overview').mkdir(parents=True)
+        self.records = []
+        for tile_id, x in enumerate((0, 50, 100, 150), start=1):
+            mask = f'valid_{tile_id}.png'
+            name = f'tiles_tile_{tile_id:04d}.png'
+            native = f'native_{tile_id}.png'
+            valid = np.full((100, 50), 255, dtype=np.uint8)
+            if tile_id == 1:
+                valid.fill(0)
+                valid[8:92, 8:42] = 255
+            cv2.imwrite(str(self.base / mask), valid)
+            cv2.imwrite(str(self.base / name), pixels[:, x:x+50])
+            cv2.imwrite(str(self.base / native), pixels[:, x:x+50])
+            self.records.append(dict(id=tile_id, filename=name, native_filename=native, valid_mask=mask,
+                                     x1=x, y1=0, x2=x+50, y2=100, valid_pixels=int(np.count_nonzero(valid))))
+        (self.base / 'overview' / 'tiles_tiles_coords.json').write_text(json.dumps(dict(
+            schema_version=3, image_shape=[100, 200], tiles=self.records)), encoding='utf-8')
+        annotations = root / 'annotations' / 'source' / 'Microscopy' / 'Annotation_001'
+        annotations.mkdir(parents=True)
+        (annotations / 'annotation.json').write_text(json.dumps(dict(
+            context=dict(target=dict(kind='source', id='source'), bounds=[171, 20, 185, 40]),
+            objects=[dict(reviewed=True)])), encoding='utf-8')
+        self.dataset = dict(id='dataset', name='Tiles', path=str(self.base), source_id='source',
+                            source_signature=service.source_signature(source), results_current=True)
+        self.project.datasets = [self.dataset]
+
+    def drain(self):
+        from src.desktop.widgets import image_pool
+        self.assertTrue(image_pool().waitForDone(5000))
+        self.app.processEvents()
+
+    def open_dialog(self, project=None):
+        from src.desktop.wall_review import WallReviewDialog
+        project = project or self.project
+        dialog = WallReviewDialog(None, project, project.get_dataset('dataset'))
+        dialog.show()
+        self.addCleanup(dialog.close)
+        self.drain()
+        self.assertTrue(dialog.draw.isEnabled(), dialog.status.text())
+        return dialog
+
+    def click_outline(self, dialog, points):
+        from src.desktop.qt import BINDING, QtCore
+        if BINDING == 'PySide6':
+            from PySide6.QtTest import QTest
+        else:
+            from PyQt6.QtTest import QTest
+        view = dialog.overview.view
+        for x, y in points:
+            QTest.mouseClick(view.viewport(), QtCore.Qt.MouseButton.LeftButton,
+                             pos=view.mapFromScene(QtCore.QPointF(x, y)))
+        self.assertEqual(len(dialog.overview.polygon.points), len(points))
+
+    def proposals(self, dialog):
+        from src.desktop.qt import QtCore
+        return {dialog.tiles.item(i).data(QtCore.Qt.ItemDataRole.UserRole)[1]: dialog.tiles.item(i)
+                for i in range(dialog.tiles.count())}
+
+    def test_window_has_resize_controls_and_a_smaller_usable_layout(self):
+        from src.desktop.qt import QtCore, QtGui
+        dialog = self.open_dialog()
+        flags = QtCore.Qt.WindowType
+        self.assertTrue(dialog.windowFlags() & flags.WindowMaximizeButtonHint)
+        self.assertTrue(dialog.isSizeGripEnabled())
+        dialog.setFont(QtGui.QFont(dialog.font().family(), 14))
+        dialog.resize(820, 560)
+        self.drain()
+        self.assertEqual(dialog.size(), QtCore.QSize(820, 560))
+        self.assertTrue(dialog.overview.view.isVisible())
+
+    def test_draw_save_inspect_confirm_and_reopen(self):
         from src.desktop import service
         from src.desktop.project import Project
         from src.desktop.qt import QtCore
-        from src.desktop.wall_review import WallReviewDialog
-        from src.desktop.widgets import image_pool
 
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder).resolve()
-            project = Project.create(root / 'project.json')
-            source = root / 'source.tif'
-            pixels = np.full((100, 200), 30, dtype=np.uint8)
-            pixels[20:25, 62:86] = 180
-            tifffile.imwrite(source, pixels)
-            project.sources = [dict(id='source', path=str(source), name='Synthetic')]
-            base = root / 'tiles'
-            (base / 'overview').mkdir(parents=True)
-            records = []
-            for tile_id, x in enumerate((0, 50, 100, 150), start=1):
-                mask = f'valid_{tile_id}.png'
-                name = f'tiles_tile_{tile_id:04d}.png'
-                native = f'native_{tile_id}.png'
-                cv2.imwrite(str(base / mask), np.full((100, 50), 255, dtype=np.uint8))
-                cv2.imwrite(str(base / name), pixels[:, x:x+50])
-                cv2.imwrite(str(base / native), pixels[:, x:x+50])
-                records.append(dict(id=tile_id, filename=name, native_filename=native, valid_mask=mask,
-                                    x1=x, y1=0, x2=x+50, y2=100, valid_pixels=5000))
-            (base / 'overview' / 'tiles_tiles_coords.json').write_text(json.dumps(dict(
-                schema_version=3, image_shape=[100, 200], tiles=records)), encoding='utf-8')
-            training = root / 'annotations' / 'source' / 'Training' / 'Annotation_001'
-            training.mkdir(parents=True)
-            (training / 'annotation.json').write_text(json.dumps(dict(
-                context=dict(target=dict(kind='source', id='source'), bounds=[171, 20, 185, 40]),
-                objects=[dict(reviewed=True)])), encoding='utf-8')
-            dataset = dict(id='dataset', name='Tiles', path=str(base), source_id='source',
-                           source_signature=service.source_signature(source), results_current=True)
-            project.datasets = [dataset]
+        dialog = self.open_dialog()
+        self.click_outline(dialog, [(105, 6), (148, 6), (148, 94), (105, 94)])
+        self.assertFalse(dialog.overview.polygon.closed)
+        self.assertTrue(dialog.save.isEnabled())
+        dialog.save.click()
+        self.assertTrue(dialog.overview.polygon.closed)
+        dialog.scan.click()
+        self.drain()
+        role = QtCore.Qt.ItemDataRole.UserRole
+        rows = self.proposals(dialog)
+        self.assertEqual(rows[1].data(role)[0], 'candidate', dialog.status.text())
+        self.assertEqual(rows[2].data(role)[0], 'signal')
+        self.assertEqual(rows[4].data(role)[0], 'protected')
+        self.assertIsNone(rows[1].data(QtCore.Qt.ItemDataRole.CheckStateRole))
+        self.assertFalse(dialog.apply.isEnabled())
+        dialog.tiles.setCurrentItem(rows[1])
+        self.drain()
+        rows[1].setCheckState(QtCore.Qt.CheckState.Checked)
+        self.assertTrue(dialog.apply.isEnabled())
+        self.assertTrue((self.base / self.records[0]['filename']).is_file())
+        dialog.apply.click()
+        self.assertEqual(dialog.result_ids, [1])
+        self.assertEqual(service.exclusion(self.project, 'dataset', dialog.result_ids)['count'], 1)
+        self.assertTrue((self.base / self.records[1]['filename']).is_file())
+        self.assertFalse(self.dataset['results_current'])
 
-            def drain():
-                self.assertTrue(image_pool().waitForDone(5000))
-                self.app.processEvents()
+        reopened = self.open_dialog(Project.load(self.project.path))
+        self.assertTrue(reopened.overview.polygon.closed)
+        self.assertTrue(reopened.scan.isEnabled())
+        self.assertEqual(service.exclusion(self.project, 'dataset', [1], excluded=False)['count'], 1)
 
-            dialog = WallReviewDialog(None, project, dataset)
-            drain()
-            self.assertTrue(dialog.draw.isEnabled(), dialog.status.text())
-            polygon = dialog.overview.polygon
-            polygon.points = [QtCore.QPointF(x, y) for x, y in [(105, 0), (149, 0), (149, 99), (105, 99)]]
-            polygon.close_contour()
+    def test_can_save_both_modes_without_a_successful_scan(self):
+        from src.desktop.project import Project
+
+        # Previously saved working contours must still be available.
+        dialog = self.open_dialog()
+        legacy_outline = [[105, 5], [145, 5], [145, 94], [105, 94]]
+        self.project.sources[0]['wall_outlines'] = {'0:0': dict(source=dialog.identity, points=legacy_outline)}
+        self.project.save()
+        dialog.reject()
+
+        dialog = self.open_dialog(self.project)
+        old_working = dialog._geometry()
+        self.assertTrue(old_working)
+        dialog.noise_area.click()
+        self.assertFalse(dialog.overview.polygon.points)
+        self.click_outline(dialog, [(5, 5), (95, 5), (95, 95), (5, 95)])
+        with patch.object(self.project, 'save', side_effect=PermissionError('Synthetic save error')):
+            dialog.save.click()
+            self.assertIn('Synthetic save error', dialog.status.text())
+        self.assertEqual(self.project.sources[0]['wall_outlines']['0:0']['points'], legacy_outline)
+        with patch('src.desktop.wall_review.scan_outline', side_effect=OSError('Synthetic scan error')):
+            dialog.save.click()
             dialog.scan.click()
-            drain()
-            rows = {dialog.tiles.item(i).data(QtCore.Qt.ItemDataRole.UserRole)[1]: dialog.tiles.item(i)
-                    for i in range(dialog.tiles.count())}
-            self.assertEqual(rows[1].data(QtCore.Qt.ItemDataRole.UserRole)[0], 'candidate', dialog.status.text())
-            self.assertEqual(rows[2].data(QtCore.Qt.ItemDataRole.UserRole)[0], 'signal')
-            self.assertEqual(rows[4].data(QtCore.Qt.ItemDataRole.UserRole)[0], 'protected')
-            self.assertIsNone(rows[1].data(QtCore.Qt.ItemDataRole.CheckStateRole))
-            self.assertFalse(dialog.apply.isEnabled())
-            dialog.tiles.setCurrentItem(rows[1])
-            drain()
-            rows[1].setCheckState(QtCore.Qt.CheckState.Checked)
-            self.assertTrue(dialog.apply.isEnabled())
-            self.assertTrue((base / records[0]['filename']).is_file())
-            dialog.apply.click()
-            self.assertEqual(dialog.result_ids, [1])
-            self.assertEqual(service.exclusion(project, 'dataset', dialog.result_ids)['count'], 1)
-            self.assertTrue((base / records[1]['filename']).is_file())
-            self.assertFalse(dataset['results_current'])
+            self.drain()
+            self.assertIn('Synthetic scan error', dialog.status.text())
+        noise_outline = dialog._geometry()
+        dialog.reject()
 
-            saved_project = Project.load(project.path)
-            saved_dataset = saved_project.get_dataset('dataset')
-            self.assertEqual(saved_project.sources[0]['wall_outlines']['0:0']['points'][0], [105, 0])
-            reopened = WallReviewDialog(None, saved_project, saved_dataset)
-            drain()
-            self.assertTrue(reopened.overview.polygon.closed)
-            self.assertTrue(reopened.scan.isEnabled())
-            reopened.reject()
-            self.assertEqual(service.exclusion(project, 'dataset', [1], excluded=False)['count'], 1)
+        reopened = self.open_dialog(Project.load(self.project.path))
+        self.assertEqual(reopened._geometry(), old_working)
+        reopened.noise_area.click()
+        self.assertEqual(reopened._geometry(), noise_outline)
+
+    def test_noisy_area_proposals_cannot_carry_over_to_working_area(self):
+        from src.desktop.qt import QtCore
+
+        dialog = self.open_dialog()
+        self.click_outline(dialog, [(105, 6), (148, 6), (148, 94), (105, 94)])
+        dialog.save.click()
+        working = dialog._geometry()
+        dialog.noise_area.click()
+        self.click_outline(dialog, [(1, 2), (48, 2), (48, 97), (1, 97)])
+        dialog.scan.click()
+        self.drain()
+        rows = self.proposals(dialog)
+        self.assertEqual(list(rows), [1], dialog.status.text())
+        self.assertEqual(rows[1].data(QtCore.Qt.ItemDataRole.UserRole)[0], 'candidate')
+        dialog.tiles.setCurrentItem(rows[1])
+        self.drain()
+        rows[1].setCheckState(QtCore.Qt.CheckState.Checked)
+        self.assertTrue(dialog.apply.isEnabled())
+        dialog.keep_area.click()
+        self.assertEqual(dialog._geometry(), working)
+        self.assertEqual(dialog.tiles.count(), 0)
+        self.assertFalse(dialog.apply.isEnabled())
+        self.assertTrue((self.base / self.records[0]['filename']).is_file())
