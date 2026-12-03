@@ -1,5 +1,8 @@
 """Source-pixel checks used by the wall review and the standalone pilot."""
 
+from contextlib import ExitStack, contextmanager
+import tempfile
+
 import cv2
 import numpy as np
 
@@ -7,7 +10,37 @@ KEEP_AREA = 'keep'
 NOISE_AREA = 'noise'
 
 
-def assess_tile(raw, box, valid, outline, guard, *, protected=False, mode=KEEP_AREA):
+@contextmanager
+def rasterized_outline(outline):
+    """Fill the entire polygon once so clipping at a tile edge cannot move its boundary."""
+    x, y, width, height = cv2.boundingRect(outline)
+    local = outline - np.array([x, y], dtype=np.int32)
+    with ExitStack() as resources:
+        shape = (height, width)
+        if width * height > 64 * 1024**2:
+            scratch = resources.enter_context(tempfile.TemporaryFile())
+            mask = np.memmap(scratch, dtype=np.uint8, mode='w+', shape=shape)
+            resources.callback(mask._mmap.close)
+        else:
+            mask = np.zeros(shape, dtype=np.uint8)
+        cv2.fillPoly(mask, [local], 1)
+        yield x, y, mask
+
+
+def _count_inside(valid, box, raster):
+    x1, y1, x2, y2 = box
+    x, y, mask = raster
+    height, width = mask.shape
+    left, top = max(x1, x), max(y1, y)
+    right, bottom = min(x2, x + width), min(y2, y + height)
+    if left >= right or top >= bottom:
+        return 0
+    owned = valid[top - y1:bottom - y1, left - x1:right - x1]
+    inside = mask[top - y:bottom - y, left - x:right - x]
+    return int(np.count_nonzero(owned & inside))
+
+
+def assess_tile(raw, box, valid, outline, guard, *, protected=False, mode=KEEP_AREA, raster=None):
     """Propose exclusion on the selected side only when the entire tile looks safe to exclude."""
     if mode not in (KEEP_AREA, NOISE_AREA):
         raise ValueError('Invalid area review mode')
@@ -16,10 +49,11 @@ def assess_tile(raw, box, valid, outline, guard, *, protected=False, mode=KEEP_A
     owned = int(np.count_nonzero(valid))
     if pixels.shape != valid.shape or not owned:
         raise ValueError('Invalid active tile ownership')
-    local = outline - np.array([x1, y1], dtype=np.int32)
-    inside = np.zeros(valid.shape, dtype=np.uint8)
-    cv2.fillPoly(inside, [local], 1)
-    count = int(np.count_nonzero(valid & inside))
+    if raster is None:
+        with rasterized_outline(outline) as region:
+            count = _count_inside(valid, box, region)
+    else:
+        count = _count_inside(valid, box, raster)
     if mode == NOISE_AREA and count == 0:
         return 'outside', count
     if protected:
@@ -31,9 +65,10 @@ def assess_tile(raw, box, valid, outline, guard, *, protected=False, mode=KEEP_A
     if 0 < count < owned:
         return 'boundary', count
     if guard:
-        inside.fill(0)
-        cv2.polylines(inside, [local], True, 1, thickness=2 * guard)
-        if np.any(valid & inside):
+        local = outline - np.array([x1, y1], dtype=np.int32)
+        boundary = np.zeros(valid.shape, dtype=np.uint8)
+        cv2.polylines(boundary, [local], True, 1, thickness=2 * guard)
+        if np.any(valid & boundary):
             return 'boundary', count
     possible = (signal_in_raw(raw, box, valid, protect_faint=True)[0]
                 if raw.dtype == np.uint8 else np.any(pixels[valid]))
