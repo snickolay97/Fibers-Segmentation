@@ -20,6 +20,7 @@ from .object_labels import load_object_labels
 from .project import Project, is_unfinished_preparation
 from .project_relocation import DATASET_PATHS, PREVIEW_PATHS, resolve_project_path
 from .service import results_are_current
+from .storage_names import filesystem_path
 
 
 INDEX = 'solodata-project-archive.json'
@@ -105,6 +106,7 @@ def _parts(name):
 
 def _inventory(root, project_name, cancelled):
     """Capture file identities and empty directories without following links."""
+    root = filesystem_path(root)
     files, directories = {}, []
     pending = [root]
     while pending:
@@ -342,7 +344,7 @@ def _validate_object_files(dataset, cancelled):
 
 def _write_archive(source, project_name, archive_path, directories, files, progress, cancelled):
     records = {}
-    with ZipFile(archive_path, 'x', ZIP_DEFLATED, compresslevel=1) as archive:
+    with ZipFile(filesystem_path(archive_path), 'x', ZIP_DEFLATED, compresslevel=1) as archive:
         for name in directories:
             _check_cancel(cancelled)
             archive.writestr(PAYLOAD + name + '/', b'')
@@ -350,7 +352,7 @@ def _write_archive(source, project_name, archive_path, directories, files, progr
             _check_cancel(cancelled)
             if index % 128 == 0:
                 _notify(progress, 'Packing project files…', index, len(files))
-            path = source / name
+            path = filesystem_path(source / name)
             size, mtime, _ = revision
             if _revision(path.stat()) != revision:
                 raise ValueError(tr('The project files changed during archiving. Try again when the project is idle.'))
@@ -401,20 +403,21 @@ def _read_archive_index(archive):
 
 
 def _unpack_verified(archive_path, folder, progress, cancelled):
+    extraction = filesystem_path(folder)
     try:
-        with ZipFile(archive_path) as archive:
+        with ZipFile(filesystem_path(archive_path)) as archive:
             project_name, directories, files = _read_archive_index(archive)
-            if shutil.disk_usage(folder.parent).free < sum(record[0] for record in files.values()):
+            if shutil.disk_usage(extraction.parent).free < sum(record[0] for record in files.values()):
                 raise OSError(tr('There is not enough free space to unpack and verify the project.'))
-            folder.mkdir()
+            extraction.mkdir()
             for name in sorted(directories):
                 _check_cancel(cancelled)
-                (folder / name).mkdir()
+                (extraction / name).mkdir()
             for index, (name, (_, mtime, checksum)) in enumerate(files.items()):
                 _check_cancel(cancelled)
                 if index % 128 == 0:
                     _notify(progress, 'Checking archived files…', index, len(files))
-                path = folder / name
+                path = extraction / name
                 with archive.open(PAYLOAD + name) as reader, path.open('xb') as writer:
                     if _copy_and_hash(reader, writer, cancelled) != checksum:
                         raise _failed(name)
@@ -429,7 +432,7 @@ def _unpack_verified(archive_path, folder, progress, cancelled):
 
 
 def _require_new(path):
-    if os.path.lexists(path):
+    if os.path.lexists(filesystem_path(path)):
         raise FileExistsError(tr('Choose a new name. This path already exists: {path}', path=path))
 
 
@@ -447,8 +450,9 @@ def save_project_archive(project_file, destination, *, progress=None, cancelled=
         raise ValueError(tr('Finish or stop project processing before creating an archive.'))
     _validate_locations(project)
     directories, files = _inventory(root, project_file.name, cancelled)
-    with TemporaryDirectory(prefix='.solodata_archive_', dir=destination.parent) as temporary:
-        temporary = Path(temporary)
+    with TemporaryDirectory(prefix='.solodata_archive_', dir=filesystem_path(destination.parent)) as temporary:
+        # Keep extended paths at the filesystem boundary and out of project metadata.
+        temporary = destination.parent / Path(temporary).name
         archive_path = temporary / 'snapshot.zip'
         _write_archive(root, project_file.name, archive_path, directories, files, progress, cancelled)
         _, count = _unpack_verified(archive_path, temporary / 'check', progress, cancelled)
@@ -456,7 +460,7 @@ def save_project_archive(project_file, destination, *, progress=None, cancelled=
             raise ValueError(tr('The project files changed during archiving. Try again when the project is idle.'))
         _check_cancel(cancelled)
         if os.name == 'nt':
-            archive_path.rename(destination)
+            filesystem_path(archive_path).rename(filesystem_path(destination))
         else:
             os.link(archive_path, destination)
     return count
@@ -466,11 +470,11 @@ def restore_project_archive(archive_path, destination, *, progress=None, cancell
     """Verify the archive and publish a new workspace. Return the project JSON path."""
     destination = Path(destination).resolve()
     _require_new(destination)
-    with TemporaryDirectory(prefix='.solodata_restore_', dir=destination.parent) as temporary:
-        folder = Path(temporary) / 'restored'
+    with TemporaryDirectory(prefix='.solodata_restore_', dir=filesystem_path(destination.parent)) as temporary:
+        folder = destination.parent / Path(temporary).name / 'restored'
         project_name, _ = _unpack_verified(archive_path, folder, progress, cancelled)
         if os.name == 'nt':
-            folder.rename(destination)
+            filesystem_path(folder).rename(filesystem_path(destination))
         else:
             # Reserve an empty directory so a concurrent restore cannot replace an existing folder.
             destination.mkdir()
