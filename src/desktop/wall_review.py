@@ -1,5 +1,6 @@
 """Review exclusions against a saved outline of the project-owned TIFF."""
 
+import json
 from pathlib import Path
 
 import cv2
@@ -9,13 +10,15 @@ from src.black_tiles import STATE_FILE
 from src.image_io import _close_mapping, inspect_tiff, open_tiff_array, read_tiff_region, read_tiff_view, tiff_plane
 from src.partition_geometry import find_dataset_manifest
 from src.tile_edits import ACTIVE_EDITS_FILE, tile_artifact_path
-from src.tile_wall import assess_tile
+from src.tile_wall import KEEP_AREA, NOISE_AREA, assess_tile
 from . import service
 from .file_revision import file_revision
-from .help import attach_help
+from .help import attach_help, help_label
 from .i18n import tr
+from .image_levels import grayscale_image
 from .image_polygon import contour_geometry
-from .qt import QtCore, QtWidgets, Signal
+from .qt import QtCore, QtGui, QtWidgets, Signal
+from .storage_names import filesystem_path
 from .widgets import ImageViewer, image_pool
 from . import wall_review_text  # Register translations for the dialog and errors.
 
@@ -46,12 +49,24 @@ def review_revision(path, base, dataset):
 
 
 def annotated_source_regions(project, identity):
-    from .training_annotations import list_sessions
+    """Protect source annotations across the project's annotation workflows."""
     regions = []
-    for document in list_sessions(project):
-        context = document.get('context') or {}
+    root = filesystem_path(Path(project.workspace) / 'annotations')
+    for path in root.glob('*/*/Annotation_*/annotation.json'):
+        try:
+            document = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(document, dict):
+            continue
+        context = document.get('context')
+        if not isinstance(context, dict):
+            continue
+        target = context.get('target')
+        if not isinstance(target, dict):
+            continue
         bounds = context.get('bounds', ())
-        if (context.get('target') == dict(kind='source', id=identity['source_id'])
+        if (target.get('kind') == 'source' and target.get('id') == identity['source_id']
                 and context.get('channel', 0) == identity['channel'] and context.get('plane', 0) == identity['plane']
                 and document.get('objects') and isinstance(bounds, (list, tuple)) and len(bounds) == 4
                 and all(type(value) is int for value in bounds)):
@@ -68,7 +83,7 @@ def intersects_annotations(box, regions):
     return False
 
 
-def scan_outline(path, base, dataset, identity, points, guard, project_root, source_regions=()):
+def scan_outline(path, base, dataset, identity, points, guard, project_root, source_regions=(), *, mode=KEEP_AREA):
     revision = review_revision(path, base, dataset)
     signature = service.source_signature(path)
     if any(signature[key] != identity[key] for key in ('size', 'mtime_ns')):
@@ -97,9 +112,10 @@ def scan_outline(path, base, dataset, identity, points, guard, project_root, sou
             if mask is None:
                 raise ValueError(tr('The TIFF and prepared tile grids do not match.'))
             valid = mask > 0
-            if valid.sum() != record.get('valid_pixels', valid.sum()):
+            owned = int(np.count_nonzero(valid))
+            if owned != record.get('valid_pixels', owned):
                 raise ValueError(tr('The TIFF and prepared tile grids do not match.'))
-            if not valid.any():
+            if not owned:
                 continue
             box = tuple(record[key] for key in ('x1', 'y1', 'x2', 'y2'))
             stem = Path(record['filename']).stem
@@ -109,9 +125,9 @@ def scan_outline(path, base, dataset, identity, points, guard, project_root, sou
                          or (yolo and yolo.is_file() and yolo.stat().st_size > 0)
                          or next(training.glob('Annotation_*/annotation.json'), None) is not None
                          or intersects_annotations(box, source_regions))
-            action, inside = assess_tile(raw, box, valid, outline, guard, protected=bool(protected))
-            if action != 'inside':
-                rows.append((action, record['id'], box, 100 * inside / valid.sum(), mask_path, mask_revision, training))
+            action, inside = assess_tile(raw, box, valid, outline, guard, protected=bool(protected), mode=mode)
+            if action not in ('inside', 'outside'):
+                rows.append((action, record['id'], box, 100 * inside / owned, mask_path, mask_revision, training))
     finally:
         _close_mapping(source)
     if revision != review_revision(path, base, dataset):
@@ -148,46 +164,92 @@ class WallReviewDialog(QtWidgets.QDialog):
         self.channel, self.plane = self.identity['channel'], self.identity['plane']
         self.source = next(item for item in project.sources if item['id'] == self.identity['source_id'])
         self.outline_key = f'{self.channel}:{self.plane}'
+        self.mode = KEEP_AREA
+        self._drafts = {}
         self.result_ids = []
         self.step = self.revision = self._task = None
-        self._review_geometry = None
+        self._review_key = None
         self._closed = False
         self.setWindowTitle(tr('Review by working area'))
-        self.resize(1160, 740)
+        flags = QtCore.Qt.WindowType
+        self.setWindowFlags(flags.Window | flags.WindowTitleHint | flags.WindowSystemMenuHint
+                            | flags.WindowMinMaxButtonsHint | flags.WindowCloseButtonHint)
+        self.setSizeGripEnabled(True)
         layout = QtWidgets.QVBoxLayout(self)
-        self.status = QtWidgets.QLabel(tr('Loading whole TIFF…'))
-        self.status.setWordWrap(True)
-        layout.addWidget(self.status)
+        modes = QtWidgets.QHBoxLayout()
+        modes.addWidget(QtWidgets.QLabel(tr('Area to outline')))
+        self.keep_area = QtWidgets.QRadioButton(tr('Working area'))
+        self.noise_area = QtWidgets.QRadioButton(tr('Noisy area'))
+        self.keep_area.setChecked(True)
+        for button, mode in ((self.keep_area, KEEP_AREA), (self.noise_area, NOISE_AREA)):
+            button.toggled.connect(lambda checked, mode=mode: self._set_mode(mode) if checked else None)
+            modes.addWidget(button)
+        modes.addStretch()
+        modes.addWidget(help_label('wall_review'))
+        layout.addLayout(modes)
+        self.mode_hint = QtWidgets.QLabel()
+        self.mode_hint.setWordWrap(True)
+        layout.addWidget(self.mode_hint)
         split = QtWidgets.QSplitter()
-        self.overview = ImageViewer()
-        split.addWidget(self.overview)
-        side = QtWidgets.QWidget()
-        side_layout = QtWidgets.QVBoxLayout(side)
+        split.setChildrenCollapsible(False)
+        editor = QtWidgets.QWidget()
+        editor_layout = QtWidgets.QVBoxLayout(editor)
+        editor_layout.setContentsMargins(0, 0, 0, 0)
+        self.overview = ImageViewer(show_contour_readout=False)
+        self.overview.set_view_help('wall_review')
+        editor_layout.addWidget(self.overview, 1)
+        outline_actions = QtWidgets.QHBoxLayout()
+        self.draw = self._button('New outline', self._draw)
+        self.finish_outline = self._button('Close outline', self._finish)
+        self.save = self._button('Save outline', self._save)
+        self.save.setProperty('primary', True)
+        for button in (self.draw, self.finish_outline, self.save):
+            outline_actions.addWidget(button)
+        outline_actions.addStretch()
+        editor_layout.addLayout(outline_actions)
+        split.addWidget(editor)
+        side = QtWidgets.QSplitter(QtCore.Qt.Orientation.Vertical)
+        side.setChildrenCollapsible(False)
         self.tiles = QtWidgets.QListWidget()
+        self.tiles.setWordWrap(True)
+        self.tiles.setTextElideMode(QtCore.Qt.TextElideMode.ElideNone)
+        self.tiles.setResizeMode(QtWidgets.QListView.ResizeMode.Adjust)
+        self.tiles.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.tiles.currentItemChanged.connect(self._inspect)
         self.tiles.itemChanged.connect(self._update_apply)
-        side_layout.addWidget(self.tiles, 1)
+        side.addWidget(self.tiles)
         self.detail = ImageViewer(empty_text=tr('Select a proposal to inspect the original pixels.'))
-        side_layout.addWidget(self.detail, 2)
+        side.addWidget(self.detail)
+        side.setStretchFactor(1, 1)
         split.addWidget(side)
         split.setSizes([690, 470])
         layout.addWidget(split, 1)
+        self.status = QtWidgets.QLabel(tr('Loading whole TIFF…'))
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
         actions = QtWidgets.QHBoxLayout()
-        self.draw = QtWidgets.QPushButton(tr('Draw a new outline'))
-        self.draw.clicked.connect(self._draw)
-        self.scan = QtWidgets.QPushButton(tr('Save outline and review tiles'))
-        attach_help(self.scan, 'wall_review')
-        self.scan.clicked.connect(self._scan)
-        self.apply = QtWidgets.QPushButton(tr('Confirm checked exclusions'))
-        self.apply.clicked.connect(self._accept_checked)
-        close = QtWidgets.QPushButton(tr('Close'))
-        close.clicked.connect(self.reject)
-        for button in (self.draw, self.scan, self.apply, close):
-            button.setAutoDefault(False)
-            actions.addWidget(button)
+        self.scan = self._button('Review tiles', self._scan)
+        self.apply = self._button('Exclude checked tiles', self._accept_checked)
+        actions.addWidget(self.scan)
+        actions.addStretch()
+        actions.addWidget(self.apply)
+        actions.addWidget(self._button('Close', self.reject))
         layout.addLayout(actions)
+        size = QtCore.QSize(1160, 740)
+        screen = parent.screen() if parent is not None else self.screen()
+        if screen is not None:
+            available = screen.availableGeometry().size() - QtCore.QSize(32, 64)
+            size = size.boundedTo(available)
+        self.resize(size)
         self.overview.polygon.changed.connect(self._outline_changed)
+        self._describe_mode()
         self._busy(lambda: read_tiff_view(self.path, self.channel, self.plane, 2400, preserve_uint16=True), self._overview)
+
+    def _button(self, title, callback):
+        button = QtWidgets.QPushButton(tr(title))
+        button.setAutoDefault(False)
+        button.clicked.connect(callback)
+        return attach_help(button, 'wall_review')
 
     def _busy(self, operation, ready):
         self._task = _ReadTask(operation)
@@ -200,7 +262,7 @@ class WallReviewDialog(QtWidgets.QDialog):
         if self._closed:
             return
         self._task = None
-        self.overview.view.setEnabled(True)
+        self.overview.setEnabled(True)
         try:
             ready(value)
         except (OSError, ValueError, TypeError) as error:
@@ -208,58 +270,131 @@ class WallReviewDialog(QtWidgets.QDialog):
         self._outline_changed(clear=False)
 
     def _overview(self, result):
-        pixels, _, self.step = result
-        self.height, self.width = service.dataset_manifest(self.dataset)['image_shape']
-        self.overview.set_grayscale_pixels(pixels, tr('Whole TIFF · click vertices around the working area.'))
+        pixels, (width, height), step = result
+        if list(service.dataset_manifest(self.dataset)['image_shape']) != [height, width]:
+            raise ValueError(tr('The TIFF and prepared tile grids do not match.'))
+        self.source_width, self.source_height, self.step = width, height, step
+        self.overview.set_image_frame(grayscale_image(pixels), tr('Whole TIFF overview'), original_size=(width, height))
+        self._load_outline()
+
+    def _saved_outlines(self):
         saved = (self.source.get('wall_outlines') or {}).get(self.outline_key, {})
-        if saved.get('source') == self.identity and saved.get('points'):
-            polygon = self.overview.polygon
-            polygon.set_active(True)
-            polygon.points = [QtCore.QPointF(x / self.step, y / self.step) for x, y in saved['points']]
-            polygon.closed = True
-            polygon._redraw()
+        if saved.get('source') != self.identity:
+            return {}
+        regions = saved.get('regions')
+        if isinstance(regions, dict):
+            return regions
+        # Earlier projects stored a single working-area outline.
+        return {KEEP_AREA: saved['points']} if saved.get('points') else {}
+
+    def _set_mode(self, mode):
+        if mode == self.mode or self.step is None:
+            return
+        polygon = self.overview.polygon
+        self._drafts[self.mode] = (tuple(polygon.points), polygon.closed)
+        self.mode = mode
+        self._clear_review()
+        self._describe_mode()
+        self._load_outline()
+
+    def _describe_mode(self):
+        self.mode_hint.setText(tr('Keep the working area. Review tiles wholly outside the outline.'
+                                  if self.mode == KEEP_AREA else
+                                  'Review tiles wholly inside the noisy area. Keep tiles outside the outline.'))
+
+    def _load_outline(self):
+        polygon = self.overview.polygon
+        polygon.set_active(False)
+        polygon.color = QtGui.QColor('#48dfb1' if self.mode == KEEP_AREA else '#fb8b85')
+        polygon.start('path')
+        if self.mode in self._drafts:
+            points, closed = self._drafts[self.mode]
         else:
-            self._draw()
-        self.status.setText(tr('Click vertices around the working area. Double-click or press Enter to close the outline.'))
+            stored = self._saved_outlines().get(self.mode, ())
+            points = [QtCore.QPointF(x / self.step, y / self.step) for x, y in stored]
+            closed = bool(points)
+        if points:
+            polygon._restore((points, closed))
+        self.status.setText(tr('Outline ready. Save edits or review the tiles.' if closed else
+                               'Click the image to add vertices. Save outline closes it and stores it in the project.'))
 
     def _draw(self):
         self.overview.polygon.clear()
         self.overview.polygon.start('path')
+        self.overview.view.setFocus()
+        self.status.setText(tr('Click the image to add vertices. Save outline closes it and stores it in the project.'))
 
     def _outline_changed(self, *, clear=True):
         ready = self._task is None and self.step is not None
+        polygon = self.overview.polygon
+        enough = ready and len(polygon.points) >= 3
+        self.keep_area.setEnabled(ready)
+        self.noise_area.setEnabled(ready)
         self.draw.setEnabled(ready)
-        self.scan.setEnabled(ready and self.overview.polygon.closed)
+        self.finish_outline.setEnabled(enough and not polygon.closed)
+        self.save.setEnabled(enough)
+        self.scan.setEnabled(enough)
         self.tiles.setEnabled(ready)
-        if clear and self.revision is not None and self._review_geometry != self._geometry():
-            self.revision = None
-            self.tiles.clear()
+        if clear and self.revision is not None and self._review_key != self._selection_key():
+            self._clear_review()
+        self._update_apply()
+
+    def _clear_review(self):
+        self.revision = self._review_key = None
+        self.tiles.clear()
+        self.overview.set_polygons([])
+        self.detail.clear(tr('Select a proposal to inspect the original pixels.'))
         self._update_apply()
 
     def _geometry(self):
         polygon = self.overview.polygon
         return tuple((point.x(), point.y()) for point in polygon.points) if polygon.closed else ()
 
-    def _scan(self):
-        polygon = self.overview.polygon
-        geometry = self._geometry()
-        if contour_geometry(geometry, True)[1] is None:
-            self.status.setText(tr('Close a simple outline before reviewing tiles.'))
-            return
-        points = [[min(self.width - 1, max(0, round(p.x() * self.step))),
-                   min(self.height - 1, max(0, round(p.y() * self.step)))] for p in polygon.points]
-        self.revision = None
-        self.tiles.clear()
-        self.status.setText(tr('Reviewing the source pixels and tile ownership…'))
-        self.overview.view.setEnabled(False)
-        self._busy(lambda: scan_outline(self.path, self.base, self.dataset, self.identity, points, 2 * self.step,
-                                        self.root, annotated_source_regions(self.project, self.identity)),
-                   lambda result: self._show_results(points, geometry, result))
+    def _selection_key(self):
+        return self.mode, self._geometry()
 
-    def _show_results(self, points, geometry, result):
-        if geometry != self._geometry():
-            raise ValueError(tr('The review inputs changed. Review the tiles again.'))
-        saved = dict(source=self.identity, points=points)
+    def _finish(self):
+        try:
+            self._complete_outline()
+        except ValueError as error:
+            self.status.setText(str(error))
+        else:
+            self.status.setText(tr('Outline ready. Save edits or review the tiles.'))
+
+    def _complete_outline(self):
+        """Validate the actual source-pixel polygon and close it by mouse action."""
+        polygon = self.overview.polygon
+        points = []
+        for vertex in polygon.points:
+            point = (min(self.source_width - 1, max(0, round(vertex.x() * self.step))),
+                     min(self.source_height - 1, max(0, round(vertex.y() * self.step))))
+            if not points or points[-1] != point:
+                points.append(point)
+        if len(points) > 1 and points[-1] == points[0]:
+            points.pop()
+        if contour_geometry(points, True)[1] is None:
+            raise ValueError(tr('Draw at least three vertices without crossing the outline.'))
+        scene_points = [QtCore.QPointF(x / self.step, y / self.step) for x, y in points]
+        if not polygon.closed:
+            polygon.close_contour()
+        if polygon.points != scene_points:
+            polygon._restore((scene_points, True))
+        return [list(point) for point in points]
+
+    def _save(self):
+        try:
+            points = self._complete_outline()
+            self._persist_outline(points)
+        except (OSError, ValueError, RuntimeError, TypeError) as error:
+            self.status.setText(tr('Could not save the outline: {reason}', reason=error))
+        else:
+            self.status.setText(tr('Outline saved in the project. Select Review tiles to see proposals.'))
+
+    def _persist_outline(self, points):
+        signature = service.source_signature(self.path)
+        if any(signature[key] != self.identity[key] for key in ('size', 'mtime_ns')):
+            raise ValueError(tr('The source TIFF changed since preparation. Prepare this source again.'))
+        saved = dict(source=self.identity, regions={**self._saved_outlines(), self.mode: points})
         previous = self.source.get('wall_outlines')
         if saved != (previous or {}).get(self.outline_key):
             self.source['wall_outlines'] = {**(previous or {}), self.outline_key: saved}
@@ -271,26 +406,45 @@ class WallReviewDialog(QtWidgets.QDialog):
                 else:
                     self.source['wall_outlines'] = previous
                 raise
+
+    def _scan(self):
+        try:
+            points = self._complete_outline()
+        except ValueError as error:
+            self.status.setText(str(error))
+            return
+        selection = self._selection_key()
+        self._clear_review()
+        self.status.setText(tr('Reviewing the source pixels and tile ownership…'))
+        self.overview.setEnabled(False)
+        self._busy(lambda: scan_outline(self.path, self.base, self.dataset, self.identity, points, 2 * self.step,
+                                        self.root, annotated_source_regions(self.project, self.identity), mode=selection[0]),
+                   lambda result: self._show_results(selection, result))
+
+    def _show_results(self, selection, result):
+        if selection != self._selection_key():
+            raise ValueError(tr('The review inputs changed. Review the tiles again.'))
         self.revision, rows = result
-        self._review_geometry = geometry
+        self._review_key = selection
         titles = {'candidate': 'Proposed exclusion', 'protected': 'Keep · saved edit or annotation',
                   'signal': 'Keep · possible structure', 'boundary': 'Keep · near or across the outline',
                   'glare': 'Keep · bright area'}
         for row in rows:
             action, tile_id, _, inside, *_ = row
-            item = QtWidgets.QListWidgetItem(tr('Tile {id} · {reason} · {inside:.1f}% inside',
-                                               id=tile_id, reason=tr(titles[action]), inside=inside))
+            item = QtWidgets.QListWidgetItem(tr('Tile {id} · {reason}', id=tile_id, reason=tr(titles[action])))
+            item.setToolTip(tr('{inside:.1f}% of owned pixels inside the outline', inside=inside))
             item.setData(QtCore.Qt.ItemDataRole.UserRole, row)
             self.tiles.addItem(item)
-        self.status.setText(tr('{count} proposed exclusions. Inspect each original crop before checking it.',
-                               count=sum(row[0] == 'candidate' for row in rows)))
+        candidates = sum(row[0] == 'candidate' for row in rows)
+        self.status.setText(tr('{count} candidates. Open the original crop to check a tile.',
+                               count=candidates) if candidates else tr('No eligible exclusions for this outline.'))
 
     def _inspect(self, item, _previous):
         if item is None or self._task is not None:
             return
         action, _, box, *_ = item.data(QtCore.Qt.ItemDataRole.UserRole)
         x1, y1, x2, y2 = box
-        display_box = [(x / self.width, y / self.height) for x, y in
+        display_box = [(x / self.source_width, y / self.source_height) for x, y in
                        ((x1, y1), (x2, y1), (x2, y2), (x1, y2))]
         self.overview.set_polygons([dict(class_id=1, points=display_box)])
         self.detail.clear(tr('Loading original pixels…'))
@@ -300,7 +454,7 @@ class WallReviewDialog(QtWidgets.QDialog):
     def _show_detail(self, item, action, pixels):
         if item is not self.tiles.currentItem():
             return
-        self.detail.set_grayscale_pixels(pixels, tr('Original crop · leave unchecked if a measurable object is visible.'))
+        self.detail.set_grayscale_pixels(pixels, tr('Original crop · keep measurable fibers'))
         if action == 'candidate' and item.checkState() != QtCore.Qt.CheckState.Checked:
             item.setCheckState(QtCore.Qt.CheckState.Unchecked)
 
@@ -315,7 +469,7 @@ class WallReviewDialog(QtWidgets.QDialog):
         checked = self._checked()
         try:
             regions = annotated_source_regions(self.project, self.identity)
-            if (not checked or self._review_geometry != self._geometry()
+            if (not checked or self._review_key != self._selection_key()
                     or self.revision != review_revision(self.path, self.base, self.dataset)
                     or any(row[0] != 'candidate' or file_revision(row[4]) != row[5]
                            or next(row[6].glob('Annotation_*/annotation.json'), None) is not None

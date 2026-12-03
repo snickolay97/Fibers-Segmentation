@@ -3,24 +3,32 @@
 import cv2
 import numpy as np
 
+KEEP_AREA = 'keep'
+NOISE_AREA = 'noise'
 
-def assess_tile(raw, box, valid, outline, guard, *, protected=False):
-    """Offer exclusion only outside the outline and without evidence of an object."""
+
+def assess_tile(raw, box, valid, outline, guard, *, protected=False, mode=KEEP_AREA):
+    """Propose exclusion on the selected side only when the entire tile looks safe to exclude."""
+    if mode not in (KEEP_AREA, NOISE_AREA):
+        raise ValueError('Invalid area review mode')
     x1, y1, x2, y2 = box
     pixels = raw[y1:y2, x1:x2]
-    if pixels.shape != valid.shape or not valid.any():
+    owned = int(np.count_nonzero(valid))
+    if pixels.shape != valid.shape or not owned:
         raise ValueError('Invalid active tile ownership')
     local = outline - np.array([x1, y1], dtype=np.int32)
     inside = np.zeros(valid.shape, dtype=np.uint8)
     cv2.fillPoly(inside, [local], 1)
     count = int(np.count_nonzero(valid & inside))
+    if mode == NOISE_AREA and count == 0:
+        return 'outside', count
     if protected:
         return 'protected', count
-    if np.count_nonzero((pixels >= (250 if raw.dtype == np.uint8 else 64000)) & valid) > .01 * valid.sum():
+    if np.count_nonzero((pixels >= (250 if raw.dtype == np.uint8 else 64000)) & valid) > .01 * owned:
         return 'glare', count
-    if count == valid.sum():
+    if mode == KEEP_AREA and count == owned:
         return 'inside', count
-    if count:
+    if 0 < count < owned:
         return 'boundary', count
     if guard:
         inside.fill(0)

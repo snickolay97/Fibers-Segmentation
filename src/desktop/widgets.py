@@ -179,7 +179,8 @@ class ImageViewer(QtWidgets.QWidget):
     tile_saved = Signal(str, int, object)
     display_levels_changed = Signal(object)
 
-    def __init__(self, parent=None, empty_text="Select an image to preview", *, maximum=2400, full_when_safe=False):
+    def __init__(self, parent=None, empty_text="Select an image to preview", *, maximum=2400, full_when_safe=False,
+                 show_contour_readout=True):
         super().__init__(parent)
         self._preview_maximum = maximum
         self._full_when_safe = full_when_safe
@@ -246,7 +247,8 @@ class ImageViewer(QtWidgets.QWidget):
         layout.addWidget(self.view, 1)
         layout.addLayout(caption_row)
         layout.addWidget(self.ruler.label(self))
-        layout.addWidget(self.polygon.label(self))
+        if show_contour_readout:
+            layout.addWidget(self.polygon.label(self))
         layout.addWidget(self._actions)
         self.f11_shortcut = QtGui.QShortcut(QtGui.QKeySequence('F11'), self)
         self.f11_shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
