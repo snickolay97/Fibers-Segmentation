@@ -48,24 +48,29 @@ TEXT = {
         'Проверяются исходные пиксели и их принадлежность тайлам…', 'נבדקים פיקסלי המקור והשיוך שלהם לאריחים…'),
     'Proposed exclusion': ('Предложение исключить', 'מועמד להחרגה'),
     'Keep · saved edit or annotation': ('Оставить · сохранённая правка или решение', 'שמירה · עריכה או החלטה שמורה'),
-    'Keep · possible structure': ('Оставить · возможный объект', 'שמירה · עצם אפשרי'),
-    'Keep · near or across the outline': ('Оставить · возле контура или на пересечении', 'שמירה · סמוך למתאר או חוצה אותו'),
+    'Inspect · possible structure': ('Проверить · возможный объект', 'בדיקה · עצם אפשרי'),
+    'Inspect · close to the outline': ('Проверить · рядом с контуром', 'בדיקה · סמוך למתאר'),
+    'Inspect · bright area': ('Проверить · яркая область', 'בדיקה · אזור בהיר'),
+    'Keep · crosses the outline': ('Оставить · пересекает контур', 'שמירה · חוצה את המתאר'),
     'Keep · bright area': ('Оставить · яркая область', 'שמירה · אזור בהיר'),
     'Tile {id} · {reason}': ('Тайл {id} · {reason}', 'אריח {id} · {reason}'),
     '{inside:.1f}% of owned pixels inside the outline': (
         'Внутри контура {inside:.1f}% принадлежащих тайлу пикселей', '{inside:.1f}% מהפיקסלים ששייכים לאריח נמצאים בתוך המתאר'),
-    '{count} candidates. Open the original crop to check a tile.': (
-        'Кандидатов: {count}. Для отметки откройте исходный фрагмент.', '{count} מועמדים. פתחו את חיתוך המקור לפני הסימון.'),
+    'Proposals: {candidates}. Manual review: {manual}. Open the original crop before checking a tile.': (
+        'Предложено: {candidates} · На ручную проверку: {manual}. Откройте исходник перед отметкой.',
+        'מועמדים: {candidates} · לבדיקה ידנית: {manual}. פתחו את חיתוך המקור לפני הסימון.'),
     'No eligible exclusions for this outline.': (
         'Для этого контура нет тайлов, предложенных к исключению.', 'אין מועמדים להחרגה עבור מתאר זה.'),
     'Original crop · keep measurable fibers': (
         'Исходник · сохраняйте измеримые волокна', 'חיתוך המקור · שמרו סיבים שאפשר למדוד'),
+    'Original crop · check only when there are no measurable objects': (
+        'Исходник · отметьте тайл без измеримых объектов', 'חיתוך המקור · סמנו רק אריחים ללא עצמים שאפשר למדוד'),
     'Confirmed tile exclusions: {count}': ('Подтверждено исключений: {count}', 'החרגות אריחים שאושרו: {count}'),
 }
 register_translations({key: pair[0] for key, pair in TEXT.items()}, hebrew={key: pair[1] for key, pair in TEXT.items()})
 
 HELP = (
-    'In Tiles, open Review by working area. Choose Working area to review tiles wholly outside the outline, or Noisy area to review tiles wholly inside it. Add at least three vertices on the whole TIFF. Save outline closes the shape and stores each mode separately for the source channel and plane. Review tiles shows proposals without applying them. Inspect each original crop and leave every fully visible measurable fiber active, wherever it lies. Select Exclude checked tiles to apply the checked decisions. Restore returns excluded tiles to measurements.',
-    'На странице «Тайлы» откройте «Отбор по рабочей области». Выберите «Рабочая область» для проверки тайлов целиком снаружи контура или «Шумная область» для проверки тайлов целиком внутри. Поставьте не меньше трёх точек на обзоре целого TIFF. Кнопка «Сохранить контур» замыкает его и записывает в проект отдельно для каждого режима, канала и плоскости TIFF. «Проверить тайлы» показывает предложения. Просмотрите исходный фрагмент каждого кандидата и оставьте активным любое целиком видимое измеримое волокно. «Исключить отмеченные» применяет отмеченные решения. «Вернуть» снова включает исключённые тайлы в измерения.',
-    'במסך האריחים פתחו בדיקה לפי אזור העבודה. בחרו אזור העבודה לבדיקת אריחים שנמצאים בשלמותם מחוץ למתאר, או אזור רועש לבדיקת אריחים שנמצאים בשלמותם בתוכו. סמנו לפחות שלושה קודקודים על ה־TIFF השלם. שמירת המתאר סוגרת אותו ושומרת כל מצב בנפרד לערוץ ולמישור המקור. בדיקת אריחים מציגה מועמדים. בדקו את חיתוך המקור של כל מועמד והשאירו פעיל כל סיב שלם שאפשר למדוד. החרגת המסומנים מחילה את ההחלטות שסומנו. שחזור מחזיר אריחים שהוחרגו למדידות.',
+    'In Tiles, open Review by working area. Choose Working area for tiles wholly outside the outline, or Noisy area for tiles wholly inside it. Add at least three vertices on the whole TIFF. Save outline closes the shape and stores each mode separately for the source channel and plane. Review tiles shows proposals and tiles for manual review. Open an original crop to enable its checkbox. Check a tile only if it contains no measurable object. Tiles crossing the outline and tiles with saved protection stay active. Exclude checked tiles applies the decisions. Restore returns excluded tiles to measurements.',
+    'На странице «Тайлы» откройте «Отбор по рабочей области». Выберите «Рабочая область» для тайлов целиком снаружи контура или «Шумная область» для тайлов целиком внутри. Поставьте не меньше трёх точек на обзоре целого TIFF. Кнопка «Сохранить контур» замыкает его и записывает в проект отдельно для каждого режима, канала и плоскости TIFF. «Проверить тайлы» показывает предложения и тайлы для ручной проверки. Откройте исходный фрагмент, чтобы появилась отметка. Отмечайте тайл только при отсутствии измеримых объектов. Тайлы, пересекающие контур, и тайлы с сохранённой защитой остаются активными. «Исключить отмеченные» применяет выбранные решения. «Вернуть» снова включает исключённые тайлы в измерения.',
+    'במסך האריחים פתחו בדיקה לפי אזור העבודה. בחרו אזור העבודה לאריחים שנמצאים בשלמותם מחוץ למתאר, או אזור רועש לאריחים שנמצאים בשלמותם בתוכו. סמנו לפחות שלושה קודקודים על ה־TIFF השלם. שמירת המתאר סוגרת אותו ושומרת כל מצב בנפרד לערוץ ולמישור המקור. בדיקת אריחים מציגה מועמדים ואריחים לבדיקה ידנית. פתחו את חיתוך המקור כדי לאפשר סימון. סמנו רק אריח ללא עצם שאפשר למדוד. אריחים החוצים את המתאר ואריחים עם הגנה שמורה נשארים פעילים. החרגת המסומנים מחילה את ההחלטות שסומנו. שחזור מחזיר אריחים שהוחרגו למדידות.',
 )
