@@ -61,6 +61,9 @@ class ProjectArchiveTests(unittest.TestCase):
         external.mkdir()
         weights = external/'external-base.pth'
         weights.write_bytes(b'external fixture')
+        decoder = external/'microscopy-decoder.pth'
+        decoder.write_bytes(b'external microscopy decoder fixture')
+        atomic_json(model/'microscopy_sam_settings.json', {'decoder': str(decoder)})
         snapshot = runs.model_root(self.source_root)/'Snapshots'/'Snapshot_001'
         build_snapshot(self.project, snapshot)
         with patch.object(runs, 'training_python'):
@@ -77,6 +80,7 @@ class ProjectArchiveTests(unittest.TestCase):
             self.assertEqual(attempts, [])
         with ZipFile(self.archive) as package:
             self.assertFalse(any(weights.name in name for name in package.namelist()))
+            self.assertFalse(any(decoder.name in name for name in package.namelist()))
         with forbid_roots([external, self.source_root]) as attempts:
             unpacked = Project.load(restore_project_archive(self.archive, self.destination))
             draft_copy = AnnotationSession.load(self.destination/saved.relative_to(self.source_root))
@@ -84,7 +88,7 @@ class ProjectArchiveTests(unittest.TestCase):
             np.testing.assert_array_equal(draft_copy.image, image)
             checked = verify_segmentation_files(unpacked)
             self.assertEqual((checked['annotation_versions'], checked['snapshots'], checked['runs']), (1, 1, 1))
-            self.assertEqual([d['locator'] for d in checked['external_dependencies']], [str(weights)])
+            self.assertEqual([d['locator'] for d in checked['external_dependencies']], [str(weights), str(decoder)])
             self.assertEqual(runs.selected_model(self.destination)['kind'], 'candidate')
             result = runs.rollback(self.destination)
             self.assertEqual(result['model_files']['checkpoint'], 'models/local.pth')
@@ -113,6 +117,46 @@ class ProjectArchiveTests(unittest.TestCase):
             new_draft = AnnotationSession.load(imported.save(another))
             np.testing.assert_array_equal(new_draft.feedback_for_object(ident)['p0'], before)
             self.assertEqual(attempts, [])
+
+    def test_archive_restores_microscopy_draft_and_checks_shared_feedback(self):
+        from src.desktop.project_archive import verify_segmentation_files
+        from src.desktop.segmentation_feedback import mask_key
+        from src.desktop.training_annotations import AnnotationSession, MICROSCOPY_WORKFLOW, reopen_active
+        from src.desktop.training_editor import read_annotation_region
+
+        original = np.arange(90, dtype=np.uint16).reshape(9, 10)
+        filename = self.root / 'field.tif'
+        tifffile.imwrite(filename, original)
+        source, = service.add_sources(self.project, [filename])
+        target = {'kind': 'source', 'id': source['id']}
+        pixels, valid, context = read_annotation_region(self.project, target, 0, 0, [0, 0, 10, 9],
+                                                        microscopy=True)
+        draft = AnnotationSession(pixels, valid, context)
+        mask = (pixels > 21) & (pixels < 45)
+        object_id, = draft.import_microscopy_objects([(mask, {'origin': 'microscopy_instance_map'})])
+        draft.confirm_shape()
+        saved = draft.save(self.project)
+        self.assertEqual(saved.parent.name, 'Microscopy')
+        save_project_archive(self.project.path, self.archive)
+
+        with forbid_roots([self.source_root]) as attempts:
+            restored = Project.load(restore_project_archive(self.archive, self.destination))
+            self.assertEqual(verify_segmentation_files(restored)['annotation_versions'], 1)
+            reopened = reopen_active(restored, self.destination / saved.relative_to(self.source_root))
+            self.assertEqual(reopened.context['workflow'], MICROSCOPY_WORKFLOW)
+            np.testing.assert_array_equal(reopened.image, original)
+            np.testing.assert_array_equal(reopened.objects[object_id]['mask'], mask)
+            self.assertTrue(reopened.objects[object_id]['shape_reviewed'])
+            self.assertEqual(attempts, [])
+
+        shared = self.source_root / 'segmentation_feedback' / 'blobs' / (mask_key(mask) + '.mask')
+        invalid = self.root / 'invalid.mask'
+        invalid.write_bytes(b'damaged shared blob')
+        invalid.replace(shared)
+        invalid_archive = self.root / 'invalid.zip'
+        with self.assertRaises(ValueError):
+            save_project_archive(self.project.path, invalid_archive)
+        self.assertFalse(invalid_archive.exists())
 
     def test_legacy_feedback_draft_reads_its_copied_project_store(self):
         import hashlib

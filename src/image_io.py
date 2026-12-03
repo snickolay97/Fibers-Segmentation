@@ -58,6 +58,35 @@ def _validate_selection(info, channel, plane):
             raise ValueError(f'{name} index is outside this TIFF')
 
 
+def _read_lzw_plane(tif, series, info):
+    """Decode a plain grayscale plane without changing native values or coordinates."""
+    shape, dtype = tuple(info['shape']), np.dtype(info['dtype'])
+    if (info['axes'] != 'YX' or series.axes != 'YX' or series.shape != shape
+            or series.dtype != dtype or dtype not in (np.dtype('uint8'), np.dtype('uint16'))
+            or len(tif.series) != 1 or len(tif.pages) != 1 or len(series.pages) != 1):
+        return None
+
+    page = tif.pages[0]
+    # OME metadata can reference the pixel-bearing page in a different file.
+    if (series.pages[0] is not page or page.compression != tifffile.COMPRESSION.LZW or page.subifds
+            or page.photometric != tifffile.PHOTOMETRIC.MINISBLACK or page.samplesperpixel != 1
+            or page.shape != shape or page.dtype != dtype or page.bitspersample != dtype.itemsize * 8):
+        return None
+
+    from PIL import ExifTags, Image
+
+    # Pillow can reorient a TIFF on load. Use the same file handle for both
+    # readers and require top-left orientation before decoding any pixels.
+    with Image.open(tif.filehandle, formats=('TIFF',)) as image:
+        if (image.n_frames != 1 or image.size != shape[::-1]
+                or image.getexif().get(ExifTags.Base.Orientation, 1) != 1):
+            return None
+        pixels = np.asarray(image)
+    if pixels.shape != shape or pixels.dtype.newbyteorder('=') != dtype:
+        return None
+    return pixels.astype(dtype, copy=False)
+
+
 def open_tiff_array(info, *, max_decode_bytes=None):
     # Uncompressed layouts can expose a memory map. Compressed or otherwise
     # unmappable layouts require decoding the series before slicing the axes.
@@ -69,7 +98,16 @@ def open_tiff_array(info, *, max_decode_bytes=None):
             if prod(info['shape']) * np.dtype(info['dtype']).itemsize > max_decode_bytes:
                 raise BufferError('TIFF cannot be mapped without decoding the entire series')
         with tifffile.TiffFile(info['path']) as tif:
-            return tif.series[0].asarray()
+            series = tif.series[0]
+            try:
+                return series.asarray()
+            except ValueError as exc:
+                if str(exc) != f"{tifffile.COMPRESSION.LZW!r} requires the 'imagecodecs' package":
+                    raise
+                pixels = _read_lzw_plane(tif, series, info)
+                if pixels is None:
+                    raise
+                return pixels
 
 
 def tiff_plane(image, info, channel, plane):

@@ -224,7 +224,7 @@ class FeedbackHistory:
                 or doc.get('valid_sha256') != valid_key):
             raise _invalid()
         result = cls()
-        managed = (len(annotation.parents) >= 4 and annotation.parent.name == 'Training'
+        managed = (len(annotation.parents) >= 4 and annotation.parent.name in ('Training', 'Microscopy')
                    and annotation.parents[2].name == 'annotations')
         shared = ContentStore(annotation.parents[3]/'segmentation_feedback'/'blobs') if managed else None
         if doc['schema_version'] >= 3:

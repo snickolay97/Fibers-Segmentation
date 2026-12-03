@@ -8,7 +8,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from src.default_settings import ANNOTATION_DEFAULTS as DEFAULTS
+from src.default_settings import ANNOTATION_DEFAULTS as DEFAULTS, MICROSCOPY_DEFAULTS
 from src.image_io import inspect_tiff, read_tiff_region, _processing_uint8
 from src.object_classes import OBJECT_CLASS_CATALOG
 from src.partition_geometry import png_shape
@@ -16,6 +16,7 @@ from src.tile_edits import tile_artifact_path
 from . import training_text
 from . import segmentation_ui_text
 from .annotation_effort_capture import AnnotationEffort
+from .training_annotations import MICROSCOPY_WORKFLOW
 from .training_controls import action_button, action_help, tab_page
 from .image_controls import tool_icon
 from .training_navigation import RegionNavigation, restored_region
@@ -55,7 +56,7 @@ def target_size(project, target):
     return w, h, 1, 1
 
 
-def read_annotation_region(project, target, channel, plane, bounds):
+def read_annotation_region(project, target, channel, plane, bounds, *, microscopy=False):
     """Copy only a bounded native region; scientific files remain read-only.
 
     PNG tiles have no random access. Their existing 32 MP decode limit is
@@ -67,6 +68,10 @@ def read_annotation_region(project, target, channel, plane, bounds):
         raise ValueError(tr('Choose a native region with each side at most 4096 pixels.'))
     context = dict(channel=int(channel), plane=int(plane), local_bounds=[x0, y0, x1, y1], experiment_metadata_version=2,
                    bounds=[x0, y0, x1, y1], source_offset=[x0, y0], target=deepcopy(target))
+    if microscopy:
+        if target['kind'] != 'source':
+            raise ValueError(tr('Open an annotation saved from an original TIFF.'))
+        context['workflow'] = MICROSCOPY_WORKFLOW
     if target['kind'] == 'source':
         source = next(s for s in project.sources if s['id'] == target['id'])
         path = Path(source['path'])
@@ -167,9 +172,12 @@ class TrainingEditor(QtWidgets.QDialog):
     """Keep annotation drafts, SAM prompts and model proposals visibly separate."""
     published = Signal()
 
-    def __init__(self, project, dataset=None, record=None, parent=None):
+    def __init__(self, project, dataset=None, record=None, parent=None, *, microscopy=False, source_id=None):
         super().__init__(parent)
         self.project = project
+        self.microscopy = microscopy
+        self.microscopy_contrast = None
+        self._help_topic = 'microscopy_2d' if microscopy else 'training_annotations'
         self.request = None
         self.session = None
         self.effort = None
@@ -203,7 +211,7 @@ class TrainingEditor(QtWidgets.QDialog):
         self.points, self.box = [], None
         self._dirty = False
         self.setWindowFlag(QtCore.Qt.WindowType.WindowMaximizeButtonHint, True)
-        self.setWindowTitle(tr('Training annotation editor'))
+        self.setWindowTitle(tr('2D Microscopy' if microscopy else 'Training annotation editor'))
         # The main window scales its inherited stylesheet independently of Qt
         # DPI. Match that scale so its enlarged padding cannot hide spin values
         # or action labels inside this separately sized dialog.
@@ -217,8 +225,12 @@ class TrainingEditor(QtWidgets.QDialog):
         outer = QtWidgets.QVBoxLayout(self)
         row = QtWidgets.QHBoxLayout()
         self.targets = QtWidgets.QComboBox()
-        for label, target in annotation_targets(project):
+        targets = ([(source['name'], dict(kind='source', id=source['id'])) for source in project.sources]
+                   if microscopy else annotation_targets(project))
+        for label, target in targets:
             self.targets.addItem(label, target)
+            if microscopy and target['id'] == source_id:
+                self.targets.setCurrentIndex(self.targets.count() - 1)
         row.addWidget(self.targets, 1)
         self.region_toggle = QtWidgets.QToolButton()
         self.region_toggle.setText(tr('Region'))
@@ -231,7 +243,7 @@ class TrainingEditor(QtWidgets.QDialog):
         self.back_button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Minimum, QtWidgets.QSizePolicy.Policy.Preferred)
         self.back_button.setEnabled(False)
         row.addWidget(self.back_button)
-        row.addWidget(image_help_button(self, 'training_annotations', get_language()))
+        row.addWidget(image_help_button(self, self._help_topic, get_language()))
         outer.addLayout(row)
         region_options = QtWidgets.QWidget()
         options = QtWidgets.QVBoxLayout(region_options)
@@ -240,13 +252,16 @@ class TrainingEditor(QtWidgets.QDialog):
         region_options.hide()
         self.region_toggle.toggled.connect(region_options.setVisible)
         row = QtWidgets.QHBoxLayout()
-        row.addWidget(QtWidgets.QLabel(tr('Tile pixels')))
+        pixel_label = QtWidgets.QLabel(tr('Tile pixels'))
+        row.addWidget(pixel_label)
         self.tile_pixels = QtWidgets.QComboBox()
         self.tile_pixels.addItem(tr('Processed / active tile'), 'active')
         self.tile_pixels.addItem(tr('Original (no filters)'), 'original')
         attach_help(self.tile_pixels, 'training_annotations')
         self.tile_pixels.setToolTip(tr('The selected tile opens automatically. Original pixels use the saved boundaries and active validity mask.'))
         row.addWidget(self.tile_pixels, 1)
+        pixel_label.setHidden(microscopy)
+        self.tile_pixels.setHidden(microscopy)
         self.channel = self._spin(0, 100, 0)
         self.plane = self._spin(0, 100000, 0)
         for title, field in (('Channel', self.channel), ('Plane', self.plane)):
@@ -266,7 +281,7 @@ class TrainingEditor(QtWidgets.QDialog):
         options.addLayout(row)
         splitter = QtWidgets.QSplitter()
         self.viewer = ImageViewer()
-        self.viewer.set_view_help('training_annotations')
+        self.viewer.set_view_help(self._help_topic)
         from .training_gestures import TrainingGestures
         self.gestures = TrainingGestures(self)
         self.viewer.polygon.changed.connect(self._sync_tools)
@@ -277,7 +292,7 @@ class TrainingEditor(QtWidgets.QDialog):
         self.tabs.setMinimumWidth(round(360 * self._interface_scale))
         controls = tab_page(self.tabs, 'Annotate')
         settings = tab_page(self.tabs, 'Model')
-        exports = tab_page(self.tabs, 'Dataset')
+        exports = tab_page(self.tabs, '2D Microscopy' if microscopy else 'Dataset')
         tool_row = QtWidgets.QHBoxLayout()
         tool_row.addWidget(QtWidgets.QLabel(tr('Tool')))
         self.tools = QtWidgets.QComboBox()
@@ -287,6 +302,8 @@ class TrainingEditor(QtWidgets.QDialog):
                            ('Exclude pixels from training', 'ignore'), ('Clear pixel exclusion', 'unignore'),
                            ('Split with a line', 'split_line'), ('Trace one crossing fiber', 'trace_fiber'),
                            ('SAM positive point', 'positive'), ('SAM negative point', 'negative'), ('SAM box', 'box')]:
+            if microscopy and key == 'trace_fiber':
+                continue
             self.tools.addItem(tool_icon(self, icons.get(key, key)), tr(title), key)
         tool_row.addWidget(self.tools, 1)
         controls.addLayout(tool_row)
@@ -342,18 +359,29 @@ class TrainingEditor(QtWidgets.QDialog):
         controls.addWidget(self.confirm_button)
         self.shape_button = self._button('Confirm shape', self._confirm_shape)
         controls.addWidget(self.shape_button)
+        self.classes.setHidden(microscopy)
+        self.confirm_button.setHidden(microscopy)
+        if microscopy:
+            action_help(self.shape_button, self._help_topic, 'Export confirmed shapes and measurements from the original TIFF region.')
         self.apply_split = self._button('Confirm separation', self._commit_split)
         controls.addWidget(self.apply_split)
         self.merge_button = self._button('Merge marked objects', self._merge_objects)
         controls.addWidget(self.merge_button)
         self.missed_button = self._button('Mark as a missed object', self._mark_missed)
         controls.addWidget(self.missed_button)
-        self.ambiguous = QtWidgets.QCheckBox(tr('Unresolved crossing'))
-        action_help(self.ambiguous,'training_annotations','Exclude this unresolved shape from segmentation supervision.')
+        self.ambiguous = QtWidgets.QCheckBox(tr('Exclude uncertain shape' if microscopy else 'Unresolved crossing'))
+        if microscopy:
+            action_help(self.ambiguous, self._help_topic,
+                        'Keep an uncertain object in the draft and exclude its mask from measurements.')
+        else:
+            action_help(self.ambiguous, 'training_annotations', 'Exclude this unresolved shape from segmentation supervision.')
         self.ambiguous.toggled.connect(self._mark_ambiguous)
         controls.addWidget(self.ambiguous)
-        exports.addWidget(self._button('Import measurement masks', self._import_measurements))
-        exports.addWidget(self._button('Train segmentation model…', self._open_training))
+        if microscopy:
+            self._build_microscopy_controls(exports)
+        else:
+            exports.addWidget(self._button('Import measurement masks', self._import_measurements))
+            exports.addWidget(self._button('Train segmentation model…', self._open_training))
         self.shape_complete = QtWidgets.QCheckBox(tr('All shapes and background reviewed'))
         action_help(self.shape_complete,'training_annotations','Confirm binary coverage after checking every object in the valid region.')
         self.shape_complete.toggled.connect(self._shape_coverage)
@@ -375,12 +403,18 @@ class TrainingEditor(QtWidgets.QDialog):
         self.stop_export.clicked.connect(lambda: self._export_stop.set())
         self.stop_export.setVisible(False)
         exports.addWidget(self.stop_export)
-        exports.addWidget(self._button('Export this region…', self._export))
+        region_export = self._button('Export this region…', self._export)
+        exports.addWidget(region_export)
         self.effort_export_button = self._button('Export annotation effort CSV…', self._export_effort)
         exports.addWidget(self.effort_export_button)
         exports.addWidget(self._button('Open saved version…', self._reopen))
         self.publish_button = self._button('Publish to measurements', self.publish_annotations)
         exports.addWidget(self.publish_button)
+        if microscopy:
+            for widget in (self.complete, self.dataset_export_button, self.effort_export_button,
+                           self.publish_button, region_export):
+                widget.hide()
+            self.tabs.setCurrentIndex(2)
         controls.addStretch()
         settings.addStretch()
         exports.addStretch()
@@ -402,7 +436,7 @@ class TrainingEditor(QtWidgets.QDialog):
         splitter.addWidget(sidebar)
         splitter.setSizes([round(900 * self._interface_scale), round(390 * self._interface_scale)])
         outer.addWidget(splitter, 1)
-        self.status = QtWidgets.QLabel(tr('Choose a TIFF or native tile and open a bounded region. YOLO and measurements are optional.'))
+        self.status = QtWidgets.QLabel(self._region_hint())
         self.status.setWordWrap(True)
         outer.addWidget(self.status)
         self._shortcuts = []
@@ -415,7 +449,7 @@ class TrainingEditor(QtWidgets.QDialog):
             shortcut = QtGui.QShortcut(QtGui.QKeySequence(sequence), self.viewer.view)
             shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
             shortcut.activated.connect(lambda t=tool:self._set_tool(t)); self._shortcuts.append(shortcut)
-        self._help_shortcut = install_image_help(self, 'training_annotations', get_language())
+        self._help_shortcut = install_image_help(self, self._help_topic, get_language())
         if dataset and record:
             for i in range(self.targets.count()):
                 t = self.targets.itemData(i)
@@ -431,7 +465,8 @@ class TrainingEditor(QtWidgets.QDialog):
         install_parameter_wheel_guard(self)
         self._target_changed()
         try:
-            self._apply_deployment()
+            if not microscopy:
+                self._apply_deployment()
         except (OSError, ValueError, RuntimeError) as error:
             # A detached or altered model must be explicitly selected again.
             self.sam_checkpoint.clear()
@@ -448,9 +483,130 @@ class TrainingEditor(QtWidgets.QDialog):
     def _error(self, error):
         self.status.setText(str(error))
 
+    def _region_hint(self):
+        if self.microscopy:
+            return tr('Open an original TIFF region to annotate cells or nuclei.')
+        return tr('Choose a TIFF or native tile and open a bounded region. YOLO and measurements are optional.')
+
+    def _build_microscopy_controls(self, layout):
+        kind_label = QtWidgets.QLabel(tr('Cell or nucleus'))
+        self.microscopy_kind = QtWidgets.QComboBox()
+        self.microscopy_kind.addItem(tr('Nucleus'), 'nucleus')
+        self.microscopy_kind.addItem(tr('Cell'), 'cell')
+        self.microscopy_kind.setCurrentIndex(self.microscopy_kind.findData(MICROSCOPY_DEFAULTS['object_kind']))
+        kind_label.setBuddy(self.microscopy_kind)
+        layout.addWidget(kind_label)
+        layout.addWidget(attach_help(self.microscopy_kind, self._help_topic))
+        self.microscopy_contrast = QtWidgets.QCheckBox(tr('Percentile contrast for display and SAM'))
+        self.microscopy_contrast.setChecked(MICROSCOPY_DEFAULTS['percentile_contrast'])
+        action_help(self.microscopy_contrast, self._help_topic,
+                    'Stretch the selected channel between the 1st and 99.8th percentiles. Original intensities stay available for measurements.')
+        self.microscopy_contrast.toggled.connect(self._microscopy_contrast_changed)
+        layout.addWidget(self.microscopy_contrast)
+        self.microscopy_import = self._button('Import instance mask TIFF…', self._import_microscopy_masks)
+        self.microscopy_export = self._button('Export microscopy measurements…', self._export_microscopy_measurements)
+        layout.addWidget(self.microscopy_import)
+        layout.addWidget(self.microscopy_export)
+
+    def _annotation_display(self, image, valid):
+        if self.microscopy_contrast is not None and self.microscopy_contrast.isChecked():
+            from .sam_backend import microscopy_preview
+            return microscopy_preview(image, valid)
+        return _processing_uint8(image)
+
+    def _annotation_sam_context(self):
+        context = self.session.context
+        if self.microscopy_contrast is not None and self.microscopy_contrast.isChecked():
+            from .sam_backend import MICROSCOPY_PERCENTILE
+            return dict(context, model_input_normalization=MICROSCOPY_PERCENTILE)
+        return context
+
+    def _microscopy_contrast_changed(self, _checked):
+        if self.session is not None:
+            from .image_levels import grayscale_image
+            self._invalidate()
+            preview = self._annotation_display(self.session.image, self.session.valid)
+            self.viewer.replace_display_pixels(grayscale_image(preview))
+
+    def _microscopy_region_matches(self):
+        if self.session is None:
+            return False
+        context = self.session.context
+        target = context.get('target') or {}
+        x, y, width, height = (field.value() for field in self.region_fields)
+        return (context.get('workflow') == MICROSCOPY_WORKFLOW
+                and target.get('kind') == 'source' and target == self.targets.currentData()
+                and context.get('local_bounds') == [x, y, x + width, y + height]
+                and context.get('channel') == self.channel.value() and context.get('plane') == self.plane.value())
+
+    def _check_microscopy_region(self):
+        if not self._microscopy_region_matches():
+            raise ValueError(tr('Apply the selected TIFF region before importing, running SAM, or exporting.'))
+        if not self._active_image_matches():
+            raise ValueError(tr('The image changed. Reopen the region.'))
+        if self._job is not None or self._preview_queued:
+            raise ValueError(tr('Finish or cancel SAM before importing or exporting microscopy masks.'))
+        if self.viewer.polygon.active or self.viewer.polygon.closed or self._split_preview is not None:
+            raise ValueError(tr('Finish or cancel the current mask edit first.'))
+
+    def _import_microscopy_masks(self):
+        from .microscopy_import import import_microscopy_instances
+        try:
+            self._check_microscopy_region()
+            filename, _ = QtWidgets.QFileDialog.getOpenFileName(self, tr('Import instance mask TIFF…'),
+                                                               '', 'TIFF (*.tif *.tiff)')
+            if filename:
+                self._check_microscopy_region()
+                count = import_microscopy_instances(self.session, filename)
+                self._changed()
+                self.status.setText(tr('Imported {count} draft masks. Use Confirm shape after inspecting each mask.', count=count))
+        except (OSError, ValueError) as error:
+            self._error(error)
+
+    def _export_microscopy_measurements(self):
+        from .microscopy_measurements import export_microscopy_measurements
+        from .source_options import source_options
+        try:
+            self._check_microscopy_region()
+            parent = QtWidgets.QFileDialog.getExistingDirectory(self, tr('Choose export parent folder'),
+                                                                str(self.project.workspace))
+            if not parent:
+                return
+            self._check_microscopy_region()
+            source_id = self.session.context['target']['id']
+            source = next((s for s in self.project.sources if s['id'] == source_id), None)
+            if source is None:
+                raise ValueError(tr('The image changed. Reopen the region.'))
+            _, calibration = source_options(self.project, self.project.settings, source=source)
+            if calibration['mode'] == 'manual':
+                calibration.update(status='manual', source='Project manual pixel size')
+            self._check_microscopy_region()
+            result = export_microscopy_measurements(self.session, parent, calibration,
+                                                    object_kind=self.microscopy_kind.currentData())
+            self.status.setText(tr('Exported {count} confirmed microscopy objects to {path}.',
+                                   count=result['objects'], path=result['path']))
+        except (OSError, ValueError) as error:
+            self._error(error)
+
     def _confirm_shape(self):
         if self.session:
-            self._feedback_action(self._review_shape, self.session.confirm_shape)
+            action = self._review_microscopy_shape if self.microscopy else self._review_shape
+            self._feedback_action(action, self.session.confirm_shape, save=not self.microscopy)
+
+    def _review_microscopy_shape(self, confirm):
+        self._check_microscopy_region()
+        selected = self.session.objects.get(self.session.selected_id)
+        if selected is not None and selected.get('ambiguous_crossing'):
+            raise ValueError(tr('Clear the uncertain-shape exclusion before confirming this mask.'))
+        if selected is not None and any(
+                other is not selected and other['shape_reviewed'] and not other.get('ambiguous_crossing')
+                and np.any(selected['mask'] & other['mask']) for other in self.session.objects.values()):
+            raise ValueError(tr('This mask shares pixels with another confirmed object. Adjust the boundary and confirm again.'))
+        self._review_shape(confirm)
+        next_draft = next((ident for ident, obj in self.session.objects.items()
+                           if not obj['shape_reviewed'] and not obj.get('ambiguous_crossing')), None)
+        if next_draft is not None:
+            self.session.select(next_draft)
 
     def _review_shape(self, confirm):
         confirm()
@@ -469,7 +625,14 @@ class TrainingEditor(QtWidgets.QDialog):
 
     def _shape_coverage(self, checked):
         if self.session:
-            self._feedback_action(self.session.set_shape_complete, checked)
+            if self.microscopy:
+                self._feedback_action(self._set_microscopy_coverage, checked, save=False)
+            else:
+                self._feedback_action(self.session.set_shape_complete, checked)
+
+    def _set_microscopy_coverage(self, checked):
+        self._check_microscopy_region()
+        self.session.set_shape_complete(checked)
 
     def _mark_ambiguous(self, checked):
         if self.session and self.session.selected_id:
@@ -486,11 +649,12 @@ class TrainingEditor(QtWidgets.QDialog):
             self.record_mask_effort('missed_object', object_id=self.session.selected_id)
         self._feedback_action(mark)
 
-    def _feedback_action(self, action, *args, **kwargs):
+    def _feedback_action(self, action, *args, save=True, **kwargs):
         try:
             action(*args, **kwargs)
             self._changed()
-            self.save_annotations()
+            if save:
+                self.save_annotations()
         except (ValueError, OSError, KeyError) as error:
             self._refresh()
             self._error(error)
@@ -586,10 +750,12 @@ class TrainingEditor(QtWidgets.QDialog):
         if self._region_timer.isActive() or self._region_token is not None:
             self._region_timer.stop()
             self._region_token = None
-            message = tr('Choose a TIFF or native tile and open a bounded region. YOLO and measurements are optional.')
+            message = self._region_hint()
             self.viewer.set_caption(message)
             self.status.setText(message)
         self._invalidate()
+        if self.microscopy and self.session is not None and not self._microscopy_region_matches():
+            self.status.setText(tr('Apply the selected TIFF region before importing, running SAM, or exporting.'))
 
     def _leave_region(self):
         self.gestures.cancel()
@@ -628,7 +794,11 @@ class TrainingEditor(QtWidgets.QDialog):
             self.plane.setRange(0, planes-1)
             self.channel.setEnabled(channels > 1)
             self.plane.setEnabled(planes > 1)
-        for field, value in zip(self.region_fields, (0, 0, min(w, DEFAULTS['region_size']), min(h, DEFAULTS['region_size']))):
+        if self.microscopy and max(w, h) <= DEFAULTS['max_region_side'] and w * h <= DEFAULTS['max_sam_pixels']:
+            region_size = (w, h)
+        else:
+            region_size = (min(w, DEFAULTS['region_size']), min(h, DEFAULTS['region_size']))
+        for field, value in zip(self.region_fields, (0, 0, *region_size)):
             field.setValue(value)
 
     def _target_changed(self, *_):
@@ -643,7 +813,7 @@ class TrainingEditor(QtWidgets.QDialog):
                 self._schedule_tile_read()
             else:
                 self.region_toggle.setChecked(True)
-                self.status.setText(tr('Choose a TIFF or native tile and open a bounded region. YOLO and measurements are optional.'))
+                self.status.setText(self._region_hint())
         except Exception as error:
             self._error(error)
             self.viewer.set_caption(str(error))
@@ -674,7 +844,7 @@ class TrainingEditor(QtWidgets.QDialog):
         x, y, w, h = [field.value() for field in self.region_fields]
         channel, plane = self.channel.value(), self.plane.value()
         task = _RegionTask(token, lambda: restored_region(self.project, *read_annotation_region(
-            self.project, target, channel, plane, [x, y, x+w, y+h])))
+            self.project, target, channel, plane, [x, y, x+w, y+h], microscopy=self.microscopy)))
         self._tasks[token] = task; task.signals.done.connect(self._region_ready)
         self.status.setText(tr('Reading native region…'))
         self.viewer.set_caption(self.status.text())
@@ -713,6 +883,10 @@ class TrainingEditor(QtWidgets.QDialog):
     def open_region(self, image, valid, context, restored=None):
         """Open immutable native pixels as a new independent annotation draft."""
         from .training_annotations import AnnotationSession
+        if (context.get('workflow') == MICROSCOPY_WORKFLOW) != self.microscopy:
+            raise ValueError(tr('Open this draft in the editor mode that saved it.'))
+        if self.microscopy and (context.get('target') or {}).get('kind') != 'source':
+            raise ValueError(tr('Open an annotation saved from an original TIFF.'))
         self._region_timer.stop()
         self._region_token = None
         self._invalidate()
@@ -726,7 +900,7 @@ class TrainingEditor(QtWidgets.QDialog):
         self._prompt_items.clear()
         # Rebuilding proposal controls can emit a draw. Replace the image first:
         # ImageViewer clears its scene and destroys all previous native items.
-        self.viewer.set_grayscale_pixels(_processing_uint8(image),
+        self.viewer.set_grayscale_pixels(self._annotation_display(image, valid),
             str(context.get('source_name',''))+' · '+
             (tr('Original (no filters)')+' · ' if context.get('pixel_source') == 'original' else '')+
             tr('Native region · {w} × {h} px · {dtype}', w=image.shape[1], h=image.shape[0], dtype=str(image.dtype))+
@@ -1008,6 +1182,13 @@ class TrainingEditor(QtWidgets.QDialog):
     def reopen_annotations(self, path):
         from .training_annotations import AnnotationSession, reopen_active
         from .storage_names import filesystem_path
+        document = filesystem_path(path)
+        if document.is_dir(): document = document/'annotation.json'
+        context = json.loads(document.read_text(encoding='utf-8'))['context']
+        if (context.get('workflow') == MICROSCOPY_WORKFLOW) != self.microscopy:
+            raise ValueError(tr('Open this draft in the editor mode that saved it.'))
+        if self.microscopy and (context.get('target') or {}).get('kind') != 'source':
+            raise ValueError(tr('Open an annotation saved from an original TIFF.'))
         self.gestures.cancel()
         self.cancel_sam()
         self._end_effort_prompt('version_opened')
@@ -1015,9 +1196,6 @@ class TrainingEditor(QtWidgets.QDialog):
         if self._dirty and self.save_annotations() is None:
             return
         self._invalidate()
-        document = filesystem_path(path)
-        if document.is_dir(): document = document/'annotation.json'
-        context = json.loads(document.read_text(encoding='utf-8'))['context']
         if context.get('target'):
             reopened = reopen_active(self.project, path)
             if self.session is not None and self.session.context != reopened.context:
@@ -1148,7 +1326,9 @@ class TrainingEditor(QtWidgets.QDialog):
                 for ident,obj in self.session.objects.items():
                     state = tr('Reviewed') if obj['reviewed'] else tr('Shape reviewed') if obj.get('shape_reviewed') else tr('Draft')
                     class_name = self.classes.itemText(max(0, self.classes.findData(obj['class_id'])))
-                    item=QtWidgets.QListWidgetItem(f"{self.session.object_display_name(ident)} · {class_name} · {state}")
+                    name = self.session.object_display_name(ident)
+                    text = f'{name} · {state}' if self.microscopy else f'{name} · {class_name} · {state}'
+                    item=QtWidgets.QListWidgetItem(text)
                     item.setData(QtCore.Qt.ItemDataRole.UserRole, ident); self.objects.addItem(item)
                     if ident == selected: self.objects.setCurrentItem(item)
         obj = self.session.objects.get(selected) if self.session else None
@@ -1167,6 +1347,15 @@ class TrainingEditor(QtWidgets.QDialog):
         for button in (self.confirm_button, self.classes, self.rename_button, self.delete_button): button.setEnabled(obj is not None)
         self.save_button.setEnabled(self.session is not None)
         self.publish_button.setEnabled(self.session is not None and bool(self.session.context.get('dataset_id')))
+        if self.microscopy:
+            self.microscopy_import.setEnabled(self.session is not None)
+            if self.session is None:
+                self.microscopy_export.setEnabled(False)
+            else:
+                reviewed = any(o['shape_reviewed'] and not o.get('ambiguous_crossing')
+                               for o in self.session.objects.values())
+                confirmed_empty = self.session.shape_complete and not self.session.objects and not self.session.pending_proposals
+                self.microscopy_export.setEnabled(reviewed or confirmed_empty)
         self.undo_button.setEnabled(bool(self.session and self.session.can_undo))
         self.redo_button.setEnabled(bool(self.session and self.session.can_redo))
         self._draw(); self._sync_tools()
@@ -1231,6 +1420,8 @@ class TrainingEditor(QtWidgets.QDialog):
         self.sam_profile=QtWidgets.QComboBox()
         for profile, spec in SAM_PROFILES.items():
             self.sam_profile.addItem(spec['label'], (spec['backend'],profile))
+            if self.microscopy and profile == MICROSCOPY_DEFAULTS['sam_profile']:
+                self.sam_profile.setCurrentIndex(self.sam_profile.count() - 1)
         self.use_installed_weights = self._button('Use installed weights', self._use_installed_weights)
         form.addWidget(self.use_installed_weights)
         self.sam_python=QtWidgets.QLineEdit()
@@ -1290,6 +1481,9 @@ class TrainingEditor(QtWidgets.QDialog):
         prompt_layout.addLayout(row)
         self.false_button = self._button('Confirm false positive',self._confirm_false_positive)
         prompt_layout.addWidget(self.false_button)
+        if self.microscopy:
+            self.microscopy_accept = self._button('Accept AIS proposals as drafts', self._accept_microscopy_proposals)
+            prompt_layout.addWidget(self.microscopy_accept)
         form.addWidget(self._button('Cancel SAM',self.cancel_request))
         self.download_weights = self._button('Download official weights…', self._download_weights)
         form.addWidget(self.download_weights)
@@ -1409,13 +1603,16 @@ class TrainingEditor(QtWidgets.QDialog):
             self._sam_worker_session.close()
 
     def _load_model_preferences(self):
-        from .project_relocation import resolve_project_path
-        path=Path(self.project.workspace)/'models'/'sam_settings.json'
+        path = self._sam_settings_path()
         if not path.is_file(): return
         try:
             settings=json.loads(path.read_text(encoding='utf-8'))
             if isinstance(settings,dict): self._restore_settings(settings)
         except (OSError,ValueError,TypeError): pass
+
+    def _sam_settings_path(self):
+        name = 'microscopy_sam_settings.json' if self.microscopy else 'sam_settings.json'
+        return Path(self.project.workspace) / 'models' / name
 
     def _current_model_settings(self):
         return dict(python=self.sam_python.text(),checkpoint=self.sam_checkpoint.text(),decoder=self.sam_decoder.text(),
@@ -1548,9 +1745,11 @@ class TrainingEditor(QtWidgets.QDialog):
                 return
             if not self._active_image_matches():
                 raise ValueError(tr('The image changed. Reopen the region.'))
+            if self.microscopy and not self._microscopy_region_matches():
+                raise ValueError(tr('Apply the selected TIFF region before importing, running SAM, or exporting.'))
             model=self._sam_model()
             request=SamRequest(image=self.session.image,valid=self.session.valid & ~self.session.ignore,
-                               context=self.session.context,points=deepcopy(self.points),box=deepcopy(self.box),
+                               context=self._annotation_sam_context(),points=deepcopy(self.points),box=deepcopy(self.box),
                                mode=self.sam_mode.currentData(),parameters=self._sam_parameters())
             request.validate()
             folder = new_version(Path(self.project.workspace) / 'jobs', 'SAM')
@@ -1583,7 +1782,7 @@ class TrainingEditor(QtWidgets.QDialog):
             # The resident worker reports progress in memory. One-shot jobs
             # read a log file, so their progress checks run less frequently.
             self.timer.start(30 if model.backend in ('sam2', 'sam3', 'efficient_sam') and request.mode == 'interactive' else 150)
-            atomic_json(Path(self.project.workspace)/'models'/'sam_settings.json',
+            atomic_json(self._sam_settings_path(),
                         dict(python=model.python,checkpoint=model.checkpoint,decoder=model.decoder,
                              profile=list(self.sam_profile.currentData()), device=model.device,
                              auto_preview=self.auto_preview.isChecked()))
@@ -1636,7 +1835,7 @@ class TrainingEditor(QtWidgets.QDialog):
                 return
             from .sam_backend import SamRequest
             current_request=SamRequest(image=self.session.image,valid=self.session.valid & ~self.session.ignore,
-                                       context=self.session.context,points=self.points,box=self.box,
+                                       context=self._annotation_sam_context(),points=self.points,box=self.box,
                                        mode=self.sam_mode.currentData(),parameters=self._sam_parameters())
             current=result.is_current(self._sam_model(),current_request)
             if not current:
@@ -1719,10 +1918,34 @@ class TrainingEditor(QtWidgets.QDialog):
         if hasattr(self, 'accept_button'):
             can_keep = self.sam_run.isEnabled() or self._proposal_provenance.get('manually_modified')
             self.accept_button.setEnabled(bool(can_keep and self._proposal is not None and self._job is None and not self._preview_queued))
+        if self.microscopy and hasattr(self, 'microscopy_accept'):
+            pending = self.session.pending_proposals if self.session is not None else []
+            self.microscopy_accept.setEnabled(bool(pending and self._job is None and not self._preview_queued
+                                                   and all(p['provenance'].get('mode') == 'ais' for p in pending)))
+
+    def _accept_microscopy_proposals(self):
+        try:
+            self._check_microscopy_region()
+            proposals = {entry['id']: entry for entry in self.session.pending_proposals}
+            accepted = self.session.accept_microscopy_proposals()
+            for object_id, proposal_id in accepted:
+                proposal = proposals[proposal_id]
+                effort = self._mask_effort(proposal=proposal)
+                self.effort.record(effort, 'accept', object_id=object_id, proposal_id=proposal_id)
+            if accepted:
+                self._end_effort_prompt('different_proposal_accepted')
+                self.points, self.box = [], None
+                self._restore_proposals()
+                self._changed()
+                self.status.setText(tr('Accepted {count} AIS proposals as draft masks.', count=len(accepted)))
+        except (ValueError, OSError, KeyError) as error:
+            self._error(error)
 
     def accept_proposal(self):
         if self.session is None or not self.accept_button.isEnabled(): return
         try:
+            if self.microscopy:
+                self._check_microscopy_region()
             index = self.proposal_list.currentIndex()
             proposal = self.session.pending_proposals[index]
             effort = self._mask_effort(proposal=proposal)

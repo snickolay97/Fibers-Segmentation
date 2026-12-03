@@ -6,6 +6,55 @@ from .image_controls import tool_icon
 from .qt import QtCore, QtWidgets
 
 
+_MICROSCOPY_TEXT = {
+    '2D Microscopy': ('2D-микроскопия', 'מיקרוסקופיה דו־ממדית'),
+    'Cell or nucleus': ('Клетка или ядро', 'תא או גרעין'),
+    'Nucleus': ('Ядро', 'גרעין'),
+    'Cell': ('Клетка', 'תא'),
+    'Percentile contrast for display and SAM': ('Процентильный контраст для просмотра и SAM',
+                                                'ניגודיות לפי אחוזונים לתצוגה ול־SAM'),
+    'Stretch the selected channel between the 1st and 99.8th percentiles. Original intensities stay available for measurements.': (
+        'Растянуть контраст выбранного канала между 1-м и 99,8-м процентилями. Измерения используют исходную яркость.',
+        'מתיחת ניגודיות הערוץ הנבחר בין האחוזון ה־1 לאחוזון ה־99.8. המדידות משתמשות בעוצמות המקור.'),
+    'Open an original TIFF region to annotate cells or nuclei.': (
+        'Откройте область исходного TIFF для разметки клеток или ядер.',
+        'פתחו אזור TIFF מקורי כדי לתייג תאים או גרעינים.'),
+    'Apply the selected TIFF region before importing, running SAM, or exporting.': (
+        'Откройте выбранную область TIFF перед импортом, запуском SAM или экспортом.',
+        'פתחו את אזור ה־TIFF הנבחר לפני ייבוא, הפעלת SAM או ייצוא.'),
+    'Open an annotation saved from an original TIFF.': (
+        'Откройте разметку, сохранённую для исходного TIFF.', 'פתחו תיוג שנשמר עבור TIFF מקורי.'),
+    'Open this draft in the editor mode that saved it.': (
+        'Откройте черновик в том режиме редактора, в котором он был сохранён.',
+        'פתחו את הטיוטה במצב העורך שבו נשמרה.'),
+    'Finish or cancel SAM before importing or exporting microscopy masks.': (
+        'Завершите или отмените SAM перед импортом или экспортом масок.',
+        'סיימו או בטלו את פעולת SAM לפני ייבוא או ייצוא המסכות.'),
+    'Finish or cancel the current mask edit first.': (
+        'Сначала завершите или отмените текущую правку маски.', 'סיימו או בטלו תחילה את עריכת המסכה הנוכחית.'),
+    'Imported {count} draft masks. Use Confirm shape after inspecting each mask.': (
+        'Импортировано масок в черновик: {count}. После проверки каждой маски нажмите «Подтвердить форму».',
+        'יובאו {count} מסכות טיוטה. לאחר בדיקת כל מסכה לחצו על אישור צורה.'),
+    'Accepted {count} AIS proposals as draft masks.': ('Принято предложений AIS в черновик: {count}.',
+                                                      'התקבלו {count} הצעות AIS כמסכות טיוטה.'),
+    'Exclude uncertain shape': ('Исключить неоднозначную форму', 'החרגת צורה לא ודאית'),
+    'Keep an uncertain object in the draft and exclude its mask from measurements.': (
+        'Сохранить неоднозначный объект в черновике и исключить его маску из измерений.',
+        'השארת עצם לא ודאי בטיוטה והחרגת המסכה שלו מהמדידות.'),
+    'Clear the uncertain-shape exclusion before confirming this mask.': (
+        'Снимите отметку об исключении неоднозначной формы перед подтверждением маски.',
+        'בטלו את החרגת הצורה הלא ודאית לפני אישור המסכה.'),
+    'Exported {count} confirmed microscopy objects to {path}.': (
+        'Экспортировано проверенных объектов: {count}. Папка: {path}.',
+        'יוצאו {count} עצמים מאושרים אל {path}.'),
+    'This mask shares pixels with another confirmed object. Adjust the boundary and confirm again.': (
+        'У этой маски есть общие пиксели с другим подтверждённым объектом. Исправьте границу и подтвердите форму снова.',
+        'למסכה הזו יש פיקסלים משותפים עם עצם מאושר אחר. התאימו את הגבול ואשרו מחדש.'),
+}
+register_translations({key: values[0] for key, values in _MICROSCOPY_TEXT.items()},
+                      hebrew={key: values[1] for key, values in _MICROSCOPY_TEXT.items()})
+
+
 # Caption, icon, Help article and the action-specific hover / What's This text.
 _ACTIONS = [
     (('Apply region', 'Открыть область', 'פתיחת אזור'), 'fit', 'training_annotations',
@@ -34,6 +83,21 @@ _ACTIONS = [
      ('Save a new version of this region with objects and pending proposals (Ctrl+S).', 'Сохранить новую версию области с объектами и предложениями модели (Ctrl+S).', 'שמירת גרסה של האזור עם העצמים וההצעות הממתינות (Ctrl+S).')),
     (('Open saved version…', 'Открыть версию…', 'פתיחת גרסה שמורה…'), 'open', 'training_annotations',
      ('Choose a saved annotation.json to reopen an earlier version.', 'Выбрать сохранённый annotation.json и открыть прежнюю версию.', 'בחרו קובץ annotation.json שמור כדי לפתוח גרסה קודמת.')),
+    (('Import instance mask TIFF…', 'Импорт масок экземпляров из TIFF…', 'ייבוא מסכות עצמים מ־TIFF…'),
+     'open', 'microscopy_2d',
+     ('Load a label TIFF into an empty region. Zero is background and each positive ID becomes a draft mask.',
+      'Загрузить карту TIFF в пустую область. Ноль означает фон, каждый положительный ID становится черновиком маски.',
+      'טעינת מפת תוויות TIFF לאזור ריק. אפס מסמן רקע וכל מזהה חיובי הופך למסכת טיוטה.')),
+    (('Export microscopy measurements…', 'Экспорт измерений микроскопии…', 'ייצוא מדידות מיקרוסקופיה…'),
+     'export', 'microscopy_2d',
+     ('Export confirmed shapes and measurements from the original TIFF region.',
+      'Экспортировать проверенные формы и измерения по исходной области TIFF.',
+      'ייצוא צורות מאושרות ומדידות מאזור ה־TIFF המקורי.')),
+    (('Accept AIS proposals as drafts', 'Принять предложения AIS в черновик', 'קבלת הצעות AIS כטיוטות'),
+     'apply', 'microscopy_2d',
+     ('Accept all non-overlapping AIS proposals as a single edit. Review their shapes before exporting.',
+      'Принять все неперекрывающиеся предложения AIS одной правкой. Проверьте формы перед экспортом.',
+      'קבלת כל הצעות AIS שאינן חופפות בעריכה אחת. בדקו את הצורות לפני הייצוא.')),
     (('Export this region…', 'Экспорт этой области…', 'ייצוא האזור…'), 'export', 'training_annotations',
      ('Write the reviewed objects of the current region in the native SoLoData format.', 'Выгрузить проверенные объекты текущей области в формате SoLoData.', 'ייצוא העצמים המאושרים באזור הנוכחי בפורמט SoLoData.')),
     (('Export dataset…', 'Экспорт датасета…', 'ייצוא מערך נתונים…'), 'export', 'training_annotations',

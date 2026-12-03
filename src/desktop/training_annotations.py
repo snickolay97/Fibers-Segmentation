@@ -23,6 +23,14 @@ from .project import atomic_json, timestamp
 from .segmentation_feedback import ContentStore, FeedbackHistory, image_key, mask_key
 from .storage_names import filesystem_path, readable_name, version_path
 
+MICROSCOPY_WORKFLOW = 'microscopy_2d'
+
+
+def annotation_workflow_folder(context) -> str:
+    """Keep microscopy drafts in their own version namespace."""
+    return 'Microscopy' if context and context.get('workflow') == MICROSCOPY_WORKFLOW else 'Training'
+
+
 register_translations({
     'Object {number}': 'Объект {number}',
     'Select a training object first.': 'Сначала выберите обучающий объект.',
@@ -40,6 +48,21 @@ register_translations({
     'Split and merge must preserve the exact original pixels.':
         'При разделении и объединении необходимо сохранить все исходные пиксели маски.',
 })
+
+_MICROSCOPY_TEXT = {
+    'Run Automatic instance segmentation (AIS) to accept its proposals as a batch.':
+        ('Запустите автоматическую сегментацию экземпляров (AIS), чтобы принять её предложения одним действием.',
+         'הפעילו פילוח מופעים אוטומטי (AIS) כדי לקבל את הצעותיו בפעולה אחת.'),
+    'Some AIS proposals share pixels with each other or with existing objects. Edit the masks before accepting the batch.':
+        ('У некоторых предложений AIS общие пиксели с другими предложениями или существующими объектами. '
+         'Перед групповым принятием исправьте маски.',
+         'חלק מהצעות AIS חולקות פיקסלים עם הצעות אחרות או עם עצמים קיימים. ערכו את המסכות לפני קבלת הקבוצה.'),
+    'These AIS proposals exceed the undo history limit. Accept them individually or use a smaller region.':
+        ('Эти предложения AIS превышают лимит истории отмены. Примите их по одному или откройте меньшую область.',
+         'הצעות AIS אלה חורגות ממגבלת היסטוריית הביטול. קבלו אותן בנפרד או השתמשו באזור קטן יותר.'),
+}
+register_translations({key: values[0] for key, values in _MICROSCOPY_TEXT.items()},
+                      hebrew={key: values[1] for key, values in _MICROSCOPY_TEXT.items()})
 
 
 def image_fingerprint(image, valid, context):
@@ -261,9 +284,10 @@ class AnnotationSession:
             target=self.feedback.mask(obj['mask']), shape_reviewed=obj['shape_reviewed'],
             ambiguous_crossing=obj['ambiguous_crossing'], **fields)
 
-    def _insert_object(self, mask, metadata, proposal_id=None, parents=()):
+    def _insert_object(self, mask, metadata, proposal_id=None, parents=(), *, copy_mask=True):
         ident = str(uuid.uuid4())
-        self.objects[ident] = dict(id=ident, number=self._next_object_number, name='', mask=mask.copy(),
+        self.objects[ident] = dict(id=ident, number=self._next_object_number, name='',
+                                  mask=mask.copy() if copy_mask else mask,
                                   class_id=None, reviewed=False, shape_reviewed=False, ambiguous_crossing=False,
                                   proposal_id=proposal_id, parent_object_ids=list(parents), revision_id=None,
                                   provenance=metadata, manually_corrected=False, edits=[])
@@ -457,15 +481,49 @@ class AnnotationSession:
         proposal.update(mask=pixels,provenance=metadata,revision_id=revision)
         self.complete = False
 
+    def _accept_proposal_as_draft(self, item, *, copy_mask=True):
+        metadata = {**deepcopy(item['provenance']), 'origin':'model'}
+        ident = self._insert_object(item['mask'], metadata, item['id'], copy_mask=copy_mask)
+        self._revision(self.objects[ident], 'accepted_as_draft', proposal_revision_id=item.get('revision_id'))
+        return ident
+
     def accept_proposal(self, index):
         item = self.pending_proposals[index]
         if not item['mask'].any() or (item['mask'] & (self.ignore | ~self.valid)).any():
             raise ValueError(tr('The training object is empty or outside valid pixels.'))
         self._remember(proposals=True)
         self.pending_proposals.pop(index)
-        ident = self._insert_object(item['mask'], {**deepcopy(item['provenance']), 'origin':'model'}, item['id'])
-        self._revision(self.objects[ident], 'accepted_as_draft', proposal_revision_id=item.get('revision_id'))
-        return ident
+        return self._accept_proposal_as_draft(item)
+
+    def accept_microscopy_proposals(self) -> list[tuple[str, str]]:
+        """Accept AIS masks as distinct unreviewed drafts and return (object ID, proposal ID) pairs."""
+        items = self.pending_proposals
+        if not items:
+            return []
+        packed_bytes = ((self.image.size + 7) // 8) * (len(items) + len(self.objects) + 1)
+        if packed_bytes > ANNOTATION_DEFAULTS['max_undo_bytes']:
+            raise ValueError(tr('These AIS proposals exceed the undo history limit. Accept them individually or use a smaller region.'))
+
+        occupied = np.zeros(self.image.shape, dtype=bool)
+        for obj in self.objects.values():
+            occupied |= obj['mask']
+        invalid = self.ignore | ~self.valid
+        for item in items:
+            generated = self.feedback.generated.get(item['id'], {})
+            attempt = self.feedback.by_id.get(generated.get('attempt_id'), {})
+            if attempt.get('mode') != 'ais':
+                raise ValueError(tr('Run Automatic instance segmentation (AIS) to accept its proposals as a batch.'))
+            mask = item['mask']
+            if not mask.any() or (mask & invalid).any():
+                raise ValueError(tr('The training object is empty or outside valid pixels.'))
+            if (mask & occupied).any():
+                raise ValueError(tr('Some AIS proposals share pixels with each other or with existing objects. Edit the masks before accepting the batch.'))
+            occupied |= mask
+
+        self._remember(proposals=True)
+        self.pending_proposals = []
+        # Both collections are session-owned. Keep the exact arrays and avoid a second dense batch.
+        return [(self._accept_proposal_as_draft(item, copy_mask=False), item['id']) for item in items]
 
     def reject_proposal(self, index, *, false_positive=False):
         if type(false_positive) is not bool:
@@ -587,6 +645,28 @@ class AnnotationSession:
             obj = self.objects[ident]
             obj.update(class_id=class_id, ambiguous_crossing=ambiguous)
             self._revision(obj, 'measurement_imported', origin='measurement')
+            ids.append(ident)
+        return ids
+
+    def import_microscopy_objects(self, items):
+        """Add exact, unreviewed microscopy instances as one annotation action."""
+        checked = []
+        invalid = ~self.valid
+        for mask, metadata in items:
+            mask = _bool_array(mask)
+            provenance = _json_provenance(metadata)
+            if (mask.shape != self.image.shape or not mask.any() or (mask & invalid).any()
+                    or provenance.get('origin') != 'microscopy_instance_map'):
+                raise ValueError(tr('Invalid training annotation format.'))
+            checked.append((mask.copy(), provenance))
+        if not checked:
+            return []
+        self._remember()
+        ids = []
+        for mask, provenance in checked:
+            ident = self._insert_object(mask, provenance, copy_mask=False)
+            self._revision(self.objects[ident], 'microscopy_imported', origin=provenance['origin'],
+                           provenance=provenance)
             ids.append(ident)
         return ids
 
@@ -737,7 +817,7 @@ class AnnotationSession:
             if self._manifest_state() == self._published_state:
                 return Path(details['path'])
         name = readable_name(self.context.get('tile_name') or self.context.get('source_name') or self.context.get('source_id') or 'Region')
-        folder = Path(project.workspace)/'annotations'/name/'Training'
+        folder = Path(project.workspace)/'annotations'/name/annotation_workflow_folder(self.context)
         target = version_path(filesystem_path(folder), 'Annotation')
         target.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='.annotation_', dir=target.parent) as temporary:
@@ -1075,11 +1155,12 @@ class AnnotationSession:
 
 
 def list_sessions(project, context=None):
-    """Find saved versions without changing older project schemas."""
+    """Find saved versions for the given workflow, defaulting to training drafts."""
     result = []
     managed = Path(project.workspace)/'annotations'
     root = filesystem_path(managed)
-    for path in root.glob('*/Training/Annotation_*/annotation.json'):
+    workflow_folder = annotation_workflow_folder(context)
+    for path in root.glob(f'*/{workflow_folder}/Annotation_*/annotation.json'):
         try:
             doc = json.loads(path.read_text(encoding='utf8'))
             if context is None or doc.get('context') == context:
@@ -1121,7 +1202,8 @@ def reopen_active(project, path):
         raise ValueError(tr('Open the matching image region first.'))
     from .training_editor import read_annotation_region
     image, valid, active = read_annotation_region(project, target, context['channel'], context['plane'],
-                                                 context['local_bounds'])
+                                                 context['local_bounds'],
+                                                 microscopy=context.get('workflow') == MICROSCOPY_WORKFLOW)
     session = AnnotationSession.load(resolved, image=image, valid=valid, context=acquisition_for_draft(project, context, active),
                                      relocation_roots=getattr(project, '_relocation_roots', ()),
                                      workspace=project.workspace)

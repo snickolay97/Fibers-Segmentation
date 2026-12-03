@@ -14,7 +14,7 @@ from zipfile import BadZipFile
 import numpy as np
 
 from .sam_backend import (EFFICIENT_SAM_POINT_LIMIT, EFFICIENT_SAM_REVISION, OFFICIAL_WEIGHTS, SAM_PROFILES,
-                          SamError, SamModel, SamRequest, SamResult, _image_preparation, array_hash, digest,
+                          SamError, SamModel, SamRequest, SamResult, array_hash, digest,
                           prepare_image, read_protocol_json, supported_modes)
 
 
@@ -202,11 +202,20 @@ def _sam1_ais(model, request, rgb):
         instance_postprocessing='SoLoData NumPy 2D marker watershed', execution=execution)
 
 
-def _sam2(model, request, rgb, *, cache=None, model_identity=None, torch=None):
+def _prepared_embedding_key(request, rgb, model_key):
+    # Legacy embeddings can be reused when changed native pixels/validity give
+    # identical RGB. Opt-in contrast also binds the resolved native cutoffs.
+    identity = dict(rgb=array_hash(rgb), context=request.context, model=model_key)
+    if request.input_normalization is not None:
+        identity['preparation'] = request.image_preparation()
+    return digest(identity)
+
+
+def _sam2(model, request, rgb, *, cache=None, model_identity=None, torch=None, image_key=None):
     reusable = cache is not None
     cache = cache if reusable else Sam2Cache()
     try:
-        return _sam2_cached(model, request, rgb, cache, reusable, model_identity, torch)
+        return _sam2_cached(model, request, rgb, cache, reusable, model_identity, torch, image_key)
     except Exception:
         # set_image and predict may leave partial CUDA tensors or predictor
         # state behind. No failed request may seed the following request.
@@ -214,7 +223,7 @@ def _sam2(model, request, rgb, *, cache=None, model_identity=None, torch=None):
         raise
 
 
-def _sam2_cached(model, request, rgb, cache, reusable, model_identity, torch):
+def _sam2_cached(model, request, rgb, cache, reusable, model_identity, torch, image_key):
     from sam2.build_sam import build_sam2
     from sam2.sam2_image_predictor import SAM2ImagePredictor
     config = SAM_PROFILES[model.profile]['config']
@@ -239,10 +248,7 @@ def _sam2_cached(model, request, rgb, cache, reusable, model_identity, torch):
     else:
         predictor = cache.predictor
         network = predictor.model
-    # Only prepared RGB bytes and image context affect set_image. Prompts and
-    # validity are not model inputs; request identity and final clipping still
-    # bind each output to the current native pixels and validity independently.
-    image_key = digest(dict(rgb=array_hash(rgb), context=request.context, model=model_key))
+    image_key = image_key or _prepared_embedding_key(request, rgb, model_key)
     embedding_hit = model_hit and cache.image_key == image_key
     if not embedding_hit:
         cache.image_key = None
@@ -314,12 +320,12 @@ def _efficient_sam(model, request, rgb, *, torch, cache=None, model_identity=Non
     network = cache.predictor
     if image_key is None:
         if rgb is None:
-            rgb, _ = prepare_image(request.image)
-        image_key = digest(dict(rgb=array_hash(rgb), context=request.context, model=model_key))
+            rgb, _ = prepare_image(request.image, valid=request.valid, normalization=request.input_normalization)
+        image_key = _prepared_embedding_key(request, rgb, model_key)
     embedding_hit = model_hit and image_key == cache.image_key
     if not embedding_hit:
         if rgb is None:
-            rgb, _ = prepare_image(request.image)
+            rgb, _ = prepare_image(request.image, valid=request.valid, normalization=request.input_normalization)
         image = torch.from_numpy(rgb).permute(2, 0, 1).unsqueeze(0).to(model.device, torch.float32) / 255.
         cache.embeddings = network.get_image_embeddings(image)
         cache.image_key = image_key
@@ -350,7 +356,7 @@ def _efficient_sam(model, request, rgb, *, torch, cache=None, model_identity=Non
         cache=dict(model_hit=model_hit, embedding_hit=embedding_hit))
 
 
-def _sam3(model, request, rgb, *, cache=None, model_identity=None):
+def _sam3(model, request, rgb, *, cache=None, model_identity=None, image_key=None):
     """Use the local Transformers image tracker for one native-grid object."""
     from PIL import Image
     import torch
@@ -374,7 +380,7 @@ def _sam3(model, request, rgb, *, cache=None, model_identity=None):
         cache.model_key = model_key
 
     network, processor = cache.predictor, cache.processor
-    image_key = digest(dict(rgb=array_hash(rgb), context=request.context, model=model_key))
+    image_key = image_key or _prepared_embedding_key(request, rgb, model_key)
     embedding_hit = model_hit and image_key == cache.image_key
     options = {}
     if request.points:
@@ -484,9 +490,11 @@ def _run_request(directory, *, cache=None):
         if model.backend == 'efficient_sam':
             # Its warm decoder only needs the embedding. _read_request already
             # verified the native pixels, validity, model and preparation.
-            rgb, preparation = None, _image_preparation(request.image)
+            rgb, preparation = None, request.image_preparation()
         else:
-            rgb, preparation = prepare_image(request.image)
+            rgb, preparation = prepare_image(request.image, valid=request.valid,
+                                             normalization=request.input_normalization)
+        contrast_image_key = document['image_key'] if request.input_normalization is not None else None
         with torch.inference_mode():
             if model.backend == 'micro_sam':
                 if cache is not None:
@@ -495,10 +503,11 @@ def _run_request(directory, *, cache=None):
                 masks, scores, provenance = predict(model, request, rgb)
             elif model.backend == 'sam2':
                 masks, scores, provenance = _sam2(model, request, rgb, cache=cache,
-                                                  model_identity=document['model_identity'], torch=torch)
+                                                  model_identity=document['model_identity'], torch=torch,
+                                                  image_key=contrast_image_key)
             elif model.backend == 'sam3':
                 masks, scores, provenance = _sam3(model, request, rgb, cache=cache,
-                                                  model_identity=document['model_identity'])
+                                                  model_identity=document['model_identity'], image_key=contrast_image_key)
             elif model.backend == 'efficient_sam':
                 masks, scores, provenance = _efficient_sam(model, request, rgb, torch=torch, cache=cache,
                                                            model_identity=document['model_identity'],

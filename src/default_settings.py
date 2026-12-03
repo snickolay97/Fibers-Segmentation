@@ -59,6 +59,13 @@ ANNOTATION_DEFAULTS = MappingProxyType({
     'amg_points_per_batch': 4,
     'max_proposals': 256,
 })
+MICROSCOPY_DEFAULTS_VERSION = 1
+MICROSCOPY_DEFAULTS = MappingProxyType({
+    'object_kind': 'nucleus',
+    'percentile_contrast': True,
+    'contrast_percentiles': (1.0, 99.8),
+    'sam_profile': 'vit_b_lm',
+})
 STRAIGHT_SHIFT_FIELDS = ('straight_shift_left', 'straight_shift_right')
 FACTORY_DEFAULTS = MappingProxyType({
     'target_size': 1500,

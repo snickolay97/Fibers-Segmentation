@@ -6,7 +6,9 @@ from zipfile import BadZipFile
 
 from .i18n import tr
 from .storage_names import filesystem_path, readable_name
-from .training_annotations import AnnotationSession, acquisition_for_draft, image_fingerprint, _matches_relocated_context
+from .training_annotations import (
+    AnnotationSession, acquisition_for_draft, annotation_workflow_folder, image_fingerprint, _matches_relocated_context,
+)
 
 
 def _region_key(target, channel, plane, bounds):
@@ -30,7 +32,7 @@ def restored_region(project, image, valid, context):
     root = filesystem_path(managed).resolve()
     name = readable_name(context.get('tile_name') or context.get('source_name') or
                          context.get('source_id') or 'Region')
-    versions = root / name / 'Training'
+    versions = root / name / annotation_workflow_folder(context)
     candidates = []
     unreadable = None
     for file in versions.glob('Annotation_*/annotation.json'):
@@ -43,7 +45,8 @@ def restored_region(project, image, valid, context):
             unreadable = error
             continue
         previous = document.get('context') if isinstance(document, dict) else None
-        if isinstance(previous, dict) and _context_key(previous) == key:
+        if (isinstance(previous, dict) and _context_key(previous) == key
+                and previous.get('workflow') == context.get('workflow')):
             folder = managed / file.parent.relative_to(root)
             candidates.append((str(document.get('time', '')), int(suffix), folder,
                                previous, document.get('image_fingerprint')))

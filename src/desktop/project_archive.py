@@ -211,7 +211,7 @@ def _validate_project(project, filenames, cancelled):
 
 
 def verify_segmentation_files(project, cancelled=None):
-    """Check native feedback and managed training artifacts. Never follow external model locators."""
+    """Check native feedback, saved drafts and local model artifacts without following external locators."""
     from . import segmentation_runs as runs
     from .segmentation_snapshot import load_snapshot
     from .training_annotations import AnnotationSession
@@ -232,11 +232,12 @@ def verify_segmentation_files(project, cancelled=None):
             return None
         return dataset_path(root, Path(value).relative_to(root).as_posix())
 
-    for annotation in (root/'annotations').glob('*/Training/Annotation_*'):
-        _check_cancel(cancelled)
-        if annotation.is_dir():
-            AnnotationSession.load(annotation)
-            report['annotation_versions'] += 1
+    for workflow in ('Training', 'Microscopy'):
+        for annotation in (root/'annotations').glob(f'*/{workflow}/Annotation_*'):
+            _check_cancel(cancelled)
+            if annotation.is_dir():
+                AnnotationSession.load(annotation)
+                report['annotation_versions'] += 1
     models = runs.model_root(root)
     snapshots = set()
     for folder in (models/'Snapshots').glob('Snapshot_*'):
@@ -264,8 +265,10 @@ def verify_segmentation_files(project, cancelled=None):
             runs.verified_candidate(root, folder.name)
         report['runs'] += 1
     report['snapshots'] = len(snapshots)
-    settings = root/'models'/'sam_settings.json'
-    if settings.is_file():
+    for filename in ('sam_settings.json', 'microscopy_sam_settings.json'):
+        settings = root/'models'/filename
+        if not settings.is_file():
+            continue
         preferences = runs.read_json(settings)
         for field in ('checkpoint', 'decoder', 'python'):
             if preferences.get(field):

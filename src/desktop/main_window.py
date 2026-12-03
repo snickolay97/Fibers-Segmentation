@@ -131,6 +131,8 @@ register_translations({
         'Измерение изменилось. Снова откройте объект перед правкой его маски.',
     'Adjusted filters to show the edited object for class review.':
         'Фильтры, скрывавшие исправленный объект, изменены для повторной проверки класса.',
+    '2D Microscopy…': '2D-микроскопия…',
+    'Add a TIFF to open 2D Microscopy.': 'Добавьте TIFF, чтобы открыть 2D-микроскопию.',
 }, hebrew={
     'Edit object mask…': 'עריכת מסכת האובייקט…',
     'Recalculate measurements before editing object masks.': 'חשבו מחדש את המדידות לפני עריכת מסכות אובייקטים.',
@@ -138,6 +140,8 @@ register_translations({
         'המדידה השתנתה. פתחו שוב את האובייקט לפני עריכת המסכה שלו.',
     'Adjusted filters to show the edited object for class review.':
         'המסננים הותאמו להצגת האובייקט שנערך לבדיקה חוזרת של המחלקה.',
+    '2D Microscopy…': 'מיקרוסקופיה דו־ממדית…',
+    'Add a TIFF to open 2D Microscopy.': 'הוסיפו קובץ TIFF כדי לפתוח מיקרוסקופיה דו־ממדית.',
 })
 
 
@@ -928,11 +932,18 @@ class MainWindow(QtWidgets.QMainWindow):
         open_tiles = self._button(tr("Открыть подготовленные тайлы"), self.connect_dataset)
         attach_help(open_tiles, "open_tiles")
         actions.addWidget(open_tiles)
-        from . import training_text
-        actions.addWidget(attach_help(self._button(tr('Training annotation editor…'), self.open_training_editor), 'training_annotations'))
         actions.addStretch()
         actions.addWidget(self._button(tr("К подготовке →"), lambda: self.sidebar.setCurrentRow(1)))
         layout.addLayout(actions)
+        editors = QtWidgets.QHBoxLayout()
+        from . import training_text
+        training = self._button(tr('Training annotation editor…'), self.open_training_editor)
+        editors.addWidget(attach_help(training, 'training_annotations'))
+        microscopy = self._button(tr('2D Microscopy…'), self.open_microscopy)
+        editors.addWidget(attach_help(microscopy, 'microscopy_2d'))
+        editors.addWidget(help_label('microscopy_2d'))
+        editors.addStretch()
+        layout.addLayout(editors)
         self.source_table = QtWidgets.QTableWidget(0, 6)
         configure_table(self.source_table)
         self.source_table.setHorizontalHeaderLabels([tr("Выбор"), tr("Изображение"), tr("Размеры"), tr("Оси"), tr("Тип"), tr("Статус")])
@@ -1369,6 +1380,21 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         from .training_editor import TrainingEditor
         dialog = TrainingEditor(self.project, self.selected_dataset(), self.segmentation_review.record, self)
+        self._run_training_editor(dialog)
+
+    def open_microscopy(self):
+        if self.process is not None:
+            return
+        if not self.project.sources:
+            self._error(tr('Add a TIFF to open 2D Microscopy.'))
+            return
+        selection = self.source_table.selectedItems()
+        row = selection[0].row() if selection else 0
+        from .training_editor import TrainingEditor
+        dialog = TrainingEditor(self.project, parent=self, microscopy=True, source_id=self.project.sources[row]['id'])
+        self._run_training_editor(dialog)
+
+    def _run_training_editor(self, dialog):
         accepted = dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted
         request = dialog.request
         dialog.deleteLater()

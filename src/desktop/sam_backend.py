@@ -15,7 +15,7 @@ import numpy as np
 
 from .i18n import register_translations, tr
 from .file_revision import file_revision
-from src.default_settings import ANNOTATION_DEFAULTS
+from src.default_settings import ANNOTATION_DEFAULTS, MICROSCOPY_DEFAULTS
 
 
 _WEIGHT_HASHES = {}
@@ -23,6 +23,8 @@ _WEIGHT_HASHES = {}
 SAM3_REQUIRED_FILES = ('model.safetensors', 'config.json', 'processor_config.json')
 EFFICIENT_SAM_REVISION = 'd525f622e6f640acf5a0fc37c7ca1f243da5bde0'
 EFFICIENT_SAM_POINT_LIMIT = 6
+MICROSCOPY_PERCENTILE = 'microscopy_percentile'
+_MICROSCOPY_PERCENTILES = MICROSCOPY_DEFAULTS['contrast_percentiles']
 
 
 # Keep profile identifiers, display names and architecture selection shared by
@@ -126,10 +128,18 @@ class SamRequest:
             raise SamError('SAM request has an invalid structure.')
         if h * w > ANNOTATION_DEFAULTS['max_sam_pixels']:
             raise SamError('SAM request exceeds the bounded region limit (4 MP). Open a smaller region.')
-        if (not isinstance(self.valid, np.ndarray) or self.valid.dtype != np.dtype(bool)
-                or self.valid.shape != (h, w)):
-            raise SamError('SAM validity does not match the selected image.')
+        _validate_validity(self.valid, self.image.shape)
         _request_dictionary(self.context)
+        if ('model_input_normalization' in self.context
+                and self.input_normalization != MICROSCOPY_PERCENTILE):
+            raise SamError('SAM request has an invalid structure.')
+
+    @property
+    def input_normalization(self):
+        return self.context.get('model_input_normalization')
+
+    def image_preparation(self):
+        return _image_preparation(self.image, valid=self.valid, normalization=self.input_normalization)
 
     def validate(self):
         self._validate_image()
@@ -167,10 +177,9 @@ class SamRequest:
         return self._image_key(model.identity())
 
     def _image_key(self, model_identity):
-        preparation = _image_preparation(self.image)
         return digest(dict(model=model_identity, context=self.context,
                            pixels=array_hash(self.image), valid=array_hash(self.valid),
-                           preparation=preparation))
+                           preparation=self.image_preparation()))
 
     def key(self, model):
         return self.keys(model.identity())[0]
@@ -252,21 +261,84 @@ def file_hash(path):
     return result.hexdigest()
 
 
-def prepare_image(image):
-    """Prepare model-only RGB bytes without altering the scientific native array."""
+def _grayscale_pixels(image):
     pixels = np.asarray(image)
     if pixels.ndim != 2 or pixels.dtype not in (np.uint8, np.uint16):
         raise SamError('SAM requires a selected uint8 or uint16 grayscale region.')
-    gray = pixels if pixels.dtype == np.uint8 else (pixels >> 8).astype(np.uint8)
-    return np.stack((gray, gray, gray), axis=-1), _image_preparation(pixels)
+    return pixels
 
 
-def _image_preparation(pixels):
+def _validate_validity(valid, shape):
+    if not isinstance(valid, np.ndarray) or valid.dtype != np.dtype(bool) or valid.shape != shape:
+        raise SamError('SAM validity does not match the selected image.')
+
+
+def prepare_image(image, *, valid=None, normalization=None):
+    """Prepare model-only RGB bytes without altering the scientific native array."""
+    pixels = _grayscale_pixels(image)
+    preparation = _image_preparation(pixels, valid=valid, normalization=normalization)
+    if normalization == MICROSCOPY_PERCENTILE:
+        gray = _microscopy_grayscale(pixels, valid, preparation['microscopy_contrast']['applied_cutoffs'])
+    else:
+        gray = pixels if pixels.dtype == np.uint8 else (pixels >> 8).astype(np.uint8)
+    return np.stack((gray, gray, gray), axis=-1), preparation
+
+
+def microscopy_preview(image, valid):
+    """Return the microscopy model input as single-channel uint8 on the native grid."""
+    pixels = _grayscale_pixels(image)
+    contrast = _microscopy_contrast(pixels, valid)
+    return _microscopy_grayscale(pixels, valid, contrast['applied_cutoffs'])
+
+
+def _image_preparation(pixels, *, valid=None, normalization=None):
     """Describe validated input without allocating its model RGB view."""
-    return dict(
+    preparation = dict(
         native_dtype=str(pixels.dtype), uint16_to_uint8='right_shift_8' if pixels.dtype == np.uint16 else 'identity',
         channels='selected_grayscale_repeated_RGB', input_shape=list(pixels.shape),
         native_pixels_modified=False)
+    if normalization is None:
+        return preparation
+    if normalization != MICROSCOPY_PERCENTILE:
+        raise SamError('SAM request has an invalid structure.')
+    if pixels.dtype == np.uint16:
+        preparation['uint16_to_uint8'] = normalization
+    preparation['microscopy_contrast'] = _microscopy_contrast(pixels, valid)
+    return preparation
+
+
+def _microscopy_contrast(pixels, valid):
+    _validate_validity(valid, pixels.shape)
+    owned_pixels = pixels[valid]
+    contrast = dict(profile=MICROSCOPY_PERCENTILE, percentiles=list(_MICROSCOPY_PERCENTILES),
+                    observed_cutoffs=None, applied_cutoffs=None, operation='no_valid_pixels_black')
+    if not owned_pixels.size:
+        return contrast
+    observed = np.percentile(owned_pixels, _MICROSCOPY_PERCENTILES, method='linear', overwrite_input=True).tolist()
+    contrast['observed_cutoffs'] = observed
+    if observed[1] > observed[0]:
+        contrast.update(applied_cutoffs=observed, operation='percentile_clip')
+        return contrast
+    lower, upper = float(owned_pixels.min()), float(owned_pixels.max())
+    if upper > lower:
+        contrast.update(applied_cutoffs=[lower, upper], operation='valid_minmax')
+    else:
+        contrast['operation'] = 'constant_black'
+    return contrast
+
+
+def _microscopy_grayscale(pixels, valid, cutoffs):
+    if cutoffs is None:
+        return np.zeros(pixels.shape, dtype=np.uint8)
+    lower, upper = cutoffs
+    gray = pixels.astype(np.float64)
+    gray -= lower
+    gray *= 255.0 / (upper - lower)
+    np.clip(gray, 0.0, 255.0, out=gray)
+    np.rint(gray, out=gray)
+    result = gray.astype(np.uint8)
+    result[~valid] = 0
+    return result
 
 
 def installed_worker_python(device, *, profile=None, application_root=None):
