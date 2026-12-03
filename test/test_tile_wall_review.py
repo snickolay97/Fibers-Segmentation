@@ -35,6 +35,18 @@ class WallReviewTests(unittest.TestCase):
         self.valid[:, 60:] = True
         self.assertEqual(self.assess(), ('boundary', 900))
 
+    def test_diagonal_outline_counts_owned_pixels_on_the_source_grid(self):
+        outline = np.array([[56, 40], [43, 43], [19, 38], [23, 30], [47, 3]], dtype=np.int32)
+        box = (47, 40, 53, 43)
+        valid = np.zeros((3, 6), dtype=bool)
+        valid[1, 4:] = True
+        valid[2, 2:] = True
+        raster = np.zeros(self.raw.shape, dtype=np.uint8)
+        cv2.fillPoly(raster, [outline], 1)
+        expected = int(np.count_nonzero(valid & raster[40:43, 47:53]))
+        self.assertEqual(expected, 3)
+        self.assertEqual(assess_tile(self.raw, box, valid, outline, 2), ('boundary', expected))
+
     def test_saturation_and_low_16_bit_signal_are_preserved(self):
         self.raw[25:45, 22:40] = 255
         self.assertEqual(self.assess(), ('glare', 0))
@@ -162,11 +174,12 @@ class WallReviewWorkflowTests(unittest.TestCase):
         self.assertEqual(rows[1].data(role)[0], 'candidate', dialog.status.text())
         self.assertEqual(rows[2].data(role)[0], 'signal')
         self.assertEqual(rows[4].data(role)[0], 'protected')
-        self.assertIsNone(rows[1].data(QtCore.Qt.ItemDataRole.CheckStateRole))
-        self.assertFalse(dialog.apply.isEnabled())
-        dialog.tiles.setCurrentItem(rows[1])
-        self.drain()
-        rows[1].setCheckState(QtCore.Qt.CheckState.Checked)
+        checked = QtCore.Qt.CheckState.Checked
+        unchecked = QtCore.Qt.CheckState.Unchecked
+        self.assertEqual({tile_id for tile_id, item in rows.items() if item.checkState() == checked}, {1, 2, 4})
+        self.assertIsNone(rows[3].data(QtCore.Qt.ItemDataRole.CheckStateRole))
+        rows[2].setCheckState(unchecked)
+        rows[4].setCheckState(unchecked)
         self.assertTrue(dialog.apply.isEnabled())
         self.assertTrue((self.base / self.records[0]['filename']).is_file())
         dialog.apply.click()
@@ -213,7 +226,7 @@ class WallReviewWorkflowTests(unittest.TestCase):
         reopened.noise_area.click()
         self.assertEqual(reopened._geometry(), noise_outline)
 
-    def test_outside_signal_can_be_reviewed_but_crossing_and_annotated_tiles_stay_active(self):
+    def test_unchecking_outside_tile_updates_original_image_highlights(self):
         from src.desktop import service
         from src.desktop.qt import QtCore
 
@@ -222,30 +235,52 @@ class WallReviewWorkflowTests(unittest.TestCase):
         dialog.scan.click()
         self.drain()
         rows = self.proposals(dialog)
-        check_role = QtCore.Qt.ItemDataRole.CheckStateRole
-        self.assertIsNone(rows[2].data(check_role))
-        with patch('src.desktop.wall_review.read_tiff_region', side_effect=OSError('Synthetic preview failure')):
-            dialog.tiles.setCurrentItem(rows[2])
-            self.drain()
-        self.assertIsNone(rows[2].data(check_role))
-        rows[2].setCheckState(QtCore.Qt.CheckState.Checked)
-        self.assertFalse(dialog.apply.isEnabled())
-        rows[2].setData(check_role, None)
-        for tile_id in (3, 4):
-            dialog.tiles.setCurrentItem(rows[tile_id])
-            self.drain()
-            self.assertIsNone(rows[tile_id].data(check_role))
-
+        self.assertEqual(set(dialog._tile_overlays), {1, 2, 4})
+        self.assertTrue(dialog._tile_overlays[2].isVisible())
+        mask = dialog._tile_overlays[1].pixmap().toImage()
+        self.assertEqual(mask.pixelColor(2, 2).alpha(), 0)
+        self.assertGreater(mask.pixelColor(25, 25).alpha(), 0)
         dialog.tiles.setCurrentItem(rows[2])
         self.drain()
-        self.assertIsNotNone(rows[2].data(check_role), 'A wholly outside tile must be reviewable after inspection')
-        self.assertFalse(dialog.apply.isEnabled())
-        rows[2].setCheckState(QtCore.Qt.CheckState.Checked)
+        self.assertTrue(dialog._detail_overlay.isVisible())
+        rows[2].setCheckState(QtCore.Qt.CheckState.Unchecked)
+        self.assertFalse(dialog._tile_overlays[2].isVisible())
+        self.assertFalse(dialog._detail_overlay.isVisible())
+        self.assertTrue(dialog._tile_overlays[1].isVisible())
+        rows[4].setCheckState(QtCore.Qt.CheckState.Unchecked)
+        dialog.apply.click()
+        self.assertEqual(dialog.result_ids, [1])
+        self.assertEqual(service.exclusion(self.project, 'dataset', dialog.result_ids)['count'], 1)
+        self.assertEqual([record['id'] for record in service.tile_records(self.dataset) if record['excluded']], [1])
+
+    def test_confirm_applies_the_default_outside_selection_without_inspecting_each_tile(self):
+        from src.desktop import service
+
+        dialog = self.open_dialog()
+        self.click_outline(dialog, [(105, 6), (148, 6), (148, 94), (105, 94)])
+        dialog.scan.click()
+        self.drain()
         self.assertTrue(dialog.apply.isEnabled())
         dialog.apply.click()
-        self.assertEqual(dialog.result_ids, [2])
-        self.assertEqual(service.exclusion(self.project, 'dataset', dialog.result_ids)['count'], 1)
-        self.assertEqual([record['id'] for record in service.tile_records(self.dataset) if record['excluded']], [2])
+        self.assertEqual(set(dialog.result_ids), {1, 2, 4})
+        self.assertEqual(service.exclusion(self.project, 'dataset', dialog.result_ids)['count'], 3)
+        self.assertEqual([record['id'] for record in service.tile_records(self.dataset) if not record['excluded']], [3])
+
+    def test_changed_ownership_clears_highlights_and_blocks_confirmation(self):
+        dialog = self.open_dialog()
+        self.click_outline(dialog, [(105, 6), (148, 6), (148, 94), (105, 94)])
+        dialog.scan.click()
+        self.drain()
+        self.assertTrue(dialog.apply.isEnabled())
+        path = self.base / self.records[0]['valid_mask']
+        mask = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+        mask[10, 10] = 0
+        self.assertTrue(cv2.imwrite(str(path), mask))
+        dialog.apply.click()
+        self.assertEqual(dialog.result_ids, [])
+        self.assertEqual(dialog.tiles.count(), 0)
+        self.assertFalse(dialog._tile_overlays)
+        self.assertFalse(dialog.apply.isEnabled())
 
     def test_noisy_area_proposals_cannot_carry_over_to_working_area(self):
         from src.desktop.qt import QtCore
@@ -261,6 +296,7 @@ class WallReviewWorkflowTests(unittest.TestCase):
         rows = self.proposals(dialog)
         self.assertEqual(list(rows), [1], dialog.status.text())
         self.assertEqual(rows[1].data(QtCore.Qt.ItemDataRole.UserRole)[0], 'candidate')
+        self.assertIsNone(rows[1].data(QtCore.Qt.ItemDataRole.CheckStateRole))
         dialog.tiles.setCurrentItem(rows[1])
         self.drain()
         rows[1].setCheckState(QtCore.Qt.CheckState.Checked)
