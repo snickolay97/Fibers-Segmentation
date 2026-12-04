@@ -159,6 +159,8 @@ register_translations({
         'Измерение изменилось. Снова откройте объект перед правкой его маски.',
     'Adjusted filters to show the edited object for class review.':
         'Фильтры, скрывавшие исправленный объект, изменены для повторной проверки класса.',
+    'SAM masks…': 'Маски с SAM…',
+    'SAM data and fine-tuning…': 'Данные и дообучение SAM…',
     '2D Microscopy…': '2D-микроскопия…',
     'Add a TIFF to open 2D Microscopy.': 'Добавьте TIFF, чтобы открыть 2D-микроскопию.',
 }, hebrew={
@@ -168,6 +170,8 @@ register_translations({
         'המדידה השתנתה. פתחו שוב את האובייקט לפני עריכת המסכה שלו.',
     'Adjusted filters to show the edited object for class review.':
         'המסננים הותאמו להצגת האובייקט שנערך לבדיקה חוזרת של המחלקה.',
+    'SAM masks…': 'מסכות עם SAM…',
+    'SAM data and fine-tuning…': 'נתונים וכוונון SAM…',
     '2D Microscopy…': 'מיקרוסקופיה דו־ממדית…',
     'Add a TIFF to open 2D Microscopy.': 'הוסיפו קובץ TIFF כדי לפתוח מיקרוסקופיה דו־ממדית.',
 })
@@ -662,6 +666,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.pages.addWidget(self._labels_page())
         self.pages.addWidget(self._results_page())
         self.model_evaluation = ModelEvaluationPage(self)
+        sam_training = self._button(tr('SAM data and fine-tuning…'),
+                                    lambda: self.open_training_editor(initial_tab='dataset'))
+        self.model_evaluation.layout().insertWidget(
+            0, attach_help(sam_training, 'segmentation_feedback_training'), 0, QtCore.Qt.AlignmentFlag.AlignLeading)
         self.pages.addWidget(self.model_evaluation)
         self.analytics = AnalysisPage()
         self.pages.addWidget(self.analytics)
@@ -1008,9 +1016,8 @@ class MainWindow(QtWidgets.QMainWindow):
         actions.addWidget(self._button(tr("К подготовке →"), lambda: self.sidebar.setCurrentRow(1)))
         layout.addLayout(actions)
         editors = QtWidgets.QHBoxLayout()
-        from . import training_text
-        training = self._button(tr('Training annotation editor…'), self.open_training_editor)
-        editors.addWidget(attach_help(training, 'training_annotations'))
+        sam = self._button(tr('SAM masks…'), lambda: self.open_training_editor(source_id=self._selected_source_id()))
+        editors.addWidget(attach_help(sam, 'local_sam'))
         microscopy = self._button(tr('2D Microscopy…'), self.open_microscopy)
         editors.addWidget(attach_help(microscopy, 'microscopy_2d'))
         editors.addWidget(help_label('microscopy_2d'))
@@ -1426,11 +1433,9 @@ class MainWindow(QtWidgets.QMainWindow):
         settings_layout = QtWidgets.QVBoxLayout(settings_panel)
         intro = QtWidgets.QHBoxLayout()
         intro.addWidget(self._note(tr('Choose a prepared dataset to measure objects.')), 1)
+        intro.addWidget(attach_help(self._button(tr('SAM masks…'), self.open_training_editor), 'local_sam'))
         intro.addWidget(self._button(tr("Segmentation guide"), lambda: self.show_help("segmentation"), job_sensitive=False))
         layout.addLayout(intro)
-        from . import training_text
-        training_editor = self._button(tr('Training annotation editor…'), self.open_training_editor)
-        settings_layout.addWidget(attach_help(training_editor, 'training_annotations'))
         self.segmentation_review = SegmentationReview()
         saved_split = self.preferences.value('workspaces/segmentation/comparison')
         if isinstance(saved_split, QtCore.QByteArray):
@@ -1476,23 +1481,30 @@ class MainWindow(QtWidgets.QMainWindow):
         layout.addWidget(workspace, 1)
         return page
 
-    def open_training_editor(self):
+    def open_training_editor(self, *, source_id=None, initial_tab=None):
         if self.process is not None:
             return
         from .training_editor import TrainingEditor
-        dialog = TrainingEditor(self.project, self.selected_dataset(), self.segmentation_review.record, self)
+        dialog = TrainingEditor(self.project, self.selected_dataset(), self.segmentation_review.record, self,
+                                source_id=source_id, initial_tab=initial_tab)
         self._run_training_editor(dialog)
+
+    def _selected_source_id(self):
+        if self.project.sources:
+            selection = self.source_table.selectedItems()
+            row = selection[0].row() if selection else 0
+            return self.project.sources[row]['id']
+        return None
 
     def open_microscopy(self):
         if self.process is not None:
             return
-        if not self.project.sources:
+        source_id = self._selected_source_id()
+        if source_id is None:
             self._error(tr('Add a TIFF to open 2D Microscopy.'))
             return
-        selection = self.source_table.selectedItems()
-        row = selection[0].row() if selection else 0
         from .training_editor import TrainingEditor
-        dialog = TrainingEditor(self.project, parent=self, microscopy=True, source_id=self.project.sources[row]['id'])
+        dialog = TrainingEditor(self.project, parent=self, microscopy=True, source_id=source_id)
         self._run_training_editor(dialog)
 
     def _run_training_editor(self, dialog):

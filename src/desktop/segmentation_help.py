@@ -5,6 +5,11 @@ SEGMENT = (
     'В «Сегментации» выберите тайл в поле «Тайл» или стрелками. Native показывает изображение в исходном масштабе, если оно доступно. «Модель» показывает сетку модели, а «Объекты» — точные измеренные маски с номерами.',
     'בפילוח בחרו אריח בשדה אריח או בחצים. מקור מציג את התמונה בקנה המידה המקורי אם היא זמינה, ומודל מציג את רשת המודל. אובייקטים מציג מסכות מדידה מדויקות ומספרי עצמים.'
 )
+SAM_MASKS = (
+    'Use SAM masks… on a selected tile to propose masks with a pretrained model. For a project TIFF, use SAM masks… on Sources. In the editor sidebar, choose a model, click Use installed weights and choose a SAM mode. Review the proposals before accepting them as objects.',
+    'Чтобы получить предложения масок от готовой модели, выберите тайл и нажмите «Маски с SAM…». Для TIFF проекта откройте «Маски с SAM…» в «Исходниках». В боковой панели редактора выберите модель, нажмите «Выбрать установленные веса» и задайте «Режим SAM». Проверьте предложения перед тем, как принять их как объекты.',
+    'השתמשו במסכות עם SAM… באריח הנבחר כדי לקבל הצעות למסכות ממודל מאומן. עבור TIFF בפרויקט השתמשו במסכות עם SAM… בתמונות מקור. בסרגל הצד של העורך בחרו מודל, לחצו על בחירת משקולות מותקנות ובחרו מצב SAM. בדקו את ההצעות לפני אישורן כעצמים.',
+)
 REVIEW_PANEL = (
     'Check masks in the Measured masks list or click them in Objects. All and Clear work on the active tile. Turn Show object IDs off to inspect the masks without number labels. Scroll the Edit masks section for drawing, merging, connecting, editing separately, deleting and undoing. Trace new object opens Objects so you can draw a contour directly on the tile. Open object labeling at the bottom opens the gallery for manual classification.',
     'Отмечайте маски в списке «Измеренные маски» или щёлкайте по ним во вкладке «Объекты». Команды «Все» и «Сброс» действуют на активном тайле. Снимите флажок «Показать номера объектов», чтобы рассмотреть маски без номеров. Прокрутите раздел «Правка масок» для обводки, объединения, соединения, раздельного редактирования, удаления и отмены. Кнопка «Обвести новый объект» открывает вкладку «Объекты» для рисования контура прямо на снимке тайла. Кнопка «Открыть разметку объектов» внизу открывает галерею для ручного назначения классов.',
@@ -59,7 +64,7 @@ def install(topics, register, russian, hebrew):
     manual['title'] = register('Object labeling', 'Разметка объектов', 'תיוג אובייקטים')
     manual['paragraphs'] = (register(*LABELING), register(*LABELING_FILTERS)) + tuple(relabel(p) for p in manual['paragraphs'])
     segment = topics['segmentation']
-    segment['paragraphs'] = (register(*SEGMENT), register(*REVIEW_PANEL), register(*COMPARE)) + tuple(
+    segment['paragraphs'] = (register(*SEGMENT), register(*SAM_MASKS), register(*REVIEW_PANEL), register(*COMPARE)) + tuple(
         relabel(p) if 'Results gallery' in p else p for p in segment['paragraphs'][1:]) + tuple(register(*p) for p in MERGE)
     topics['results']['paragraphs'] = (register(*FINAL),) + tuple(
         relabel(p) if "Open object's tile" in p or 'Results → Open' in p else p for p in topics['results']['paragraphs'])

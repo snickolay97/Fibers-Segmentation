@@ -1,6 +1,7 @@
 """Dependency-free Hebrew text shared by startup and lazy training widgets."""
 
 HEBREW = {
+    'SAM mode': 'מצב SAM',
     'Comparison key': 'מזהה להשוואה',
     'Use the same comparison key for separate attempts on the same object.':
         'השתמשו באותו מזהה להשוואה בניסיונות נפרדים על אותו עצם.',

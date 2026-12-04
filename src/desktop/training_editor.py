@@ -210,7 +210,8 @@ class TrainingEditor(QtWidgets.QDialog):
     """Keep annotation drafts, SAM prompts and model proposals visibly separate."""
     published = Signal()
 
-    def __init__(self, project, dataset=None, record=None, parent=None, *, microscopy=False, source_id=None):
+    def __init__(self, project, dataset=None, record=None, parent=None, *, microscopy=False,
+                 source_id=None, initial_tab=None):
         super().__init__(parent)
         self.project = project
         self.microscopy = microscopy
@@ -271,7 +272,7 @@ class TrainingEditor(QtWidgets.QDialog):
                    if microscopy else annotation_targets(project))
         for label, target in targets:
             self.targets.addItem(label, target)
-            if microscopy and target['id'] == source_id:
+            if target['kind'] == 'source' and target['id'] == source_id:
                 self.targets.setCurrentIndex(self.targets.count() - 1)
         row.addWidget(self.targets, 1)
         self.region_toggle = QtWidgets.QToolButton()
@@ -442,6 +443,7 @@ class TrainingEditor(QtWidgets.QDialog):
             for widget in (self.complete, self.dataset_export_button, self.effort_export_button,
                            self.publish_button, region_export):
                 widget.hide()
+        if microscopy or initial_tab == 'dataset':
             self.tabs.setCurrentIndex(2)
         controls.addStretch()
         settings.addStretch()
@@ -449,10 +451,12 @@ class TrainingEditor(QtWidgets.QDialog):
         sidebar = QtWidgets.QWidget()
         sidebar_layout = QtWidgets.QVBoxLayout(sidebar)
         sidebar_layout.setContentsMargins(0, 0, 0, 0)
-        profile_row = QtWidgets.QHBoxLayout()
-        profile_row.addWidget(QtWidgets.QLabel(tr('Model')))
-        profile_row.addWidget(self.sam_profile, 1)
-        sidebar_layout.addLayout(profile_row)
+        model_controls = QtWidgets.QFormLayout()
+        model_controls.setFieldGrowthPolicy(QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        model_controls.addRow(tr('Model'), self.sam_profile)
+        model_controls.addRow(tr('SAM mode'), self.sam_mode)
+        sidebar_layout.addLayout(model_controls)
+        sidebar_layout.addWidget(self.use_installed_weights)
         sidebar_layout.addWidget(self.tabs)
         footer = QtWidgets.QHBoxLayout()
         for button in (self.undo_button, self.redo_button):
@@ -478,7 +482,7 @@ class TrainingEditor(QtWidgets.QDialog):
             shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
             shortcut.activated.connect(lambda t=tool:self._set_tool(t)); self._shortcuts.append(shortcut)
         self._help_shortcut = install_image_help(self, self._help_topic, get_language())
-        if dataset and record:
+        if source_id is None and dataset and record:
             for i in range(self.targets.count()):
                 t = self.targets.itemData(i)
                 if t == dict(kind='tile', id=dataset['id'], tile_name=record['filename']):
@@ -1546,7 +1550,6 @@ class TrainingEditor(QtWidgets.QDialog):
             if self.microscopy and profile == MICROSCOPY_DEFAULTS['sam_profile']:
                 self.sam_profile.setCurrentIndex(self.sam_profile.count() - 1)
         self.use_installed_weights = self._button('Use installed weights', self._use_installed_weights)
-        form.addWidget(self.use_installed_weights)
         self.sam_python=QtWidgets.QLineEdit()
         default_python = installed_worker_python('cpu')
         if default_python:
@@ -1571,7 +1574,6 @@ class TrainingEditor(QtWidgets.QDialog):
         self.use_gpu_environment = self._button('Use GPU environment', self._use_gpu_environment)
         form.addWidget(self.use_gpu_environment)
         self.sam_mode=QtWidgets.QComboBox()
-        form.addWidget(self.sam_mode)
         self.amg_grid=self._spin(1,64,DEFAULTS['amg_points_per_side'])
         self.amg_batch=self._spin(1,64,DEFAULTS['amg_points_per_batch'])
         self._amg_rows=[]
@@ -1695,9 +1697,12 @@ class TrainingEditor(QtWidgets.QDialog):
         return {}
 
     def _sam_changed(self,*_):
+        # Rebuild first so the redraw reflects any switch back to interactive.
+        self._model_modes()
         self._invalidate()
         self._release_sam_worker()
-        self._model_modes()
+        if hasattr(self, 'apply_split'):
+            self._sync_tools()
 
     def _sam_profile_changed(self):
         from .sam_backend import installed_worker_python

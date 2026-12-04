@@ -803,6 +803,9 @@ TOPICS['settings']['paragraphs'] += (_t('Startup displays a small progress windo
     'בהפעלה מקיצור הדרך של Windows מוצג חלון התקדמות קטן לפני בדיקות התלויות. האחוזים מציינים שלבי הפעלה שהושלמו ולא זמן שנותר. החלון נסגר כשהחלון הראשי מוכן או כשההפעלה נכשלת. בהפעלת Python ישירה המחוון מוצג לאחר אתחול Qt.'),)
 from .training_help import install as _install_training_annotation_help
 _install_training_annotation_help(TOPICS, _t, _RELATED)
+_RELATED['sources'] += ('local_sam',)
+_RELATED['segmentation'] += ('local_sam',)
+_RELATED['model_evaluation'] += ('segmentation_feedback_training',)
 
 from .wall_review_text import HELP as _WALL_REVIEW_HELP
 TOPICS['wall_review'] = dict(title=_t('Review by working area', 'Отбор по рабочей области', 'בדיקה לפי אזור העבודה'),

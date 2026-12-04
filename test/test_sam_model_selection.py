@@ -7,11 +7,16 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import numpy as np
+import tifffile
+
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
+from src.desktop.i18n import tr
 from src.desktop.project import Project
 from src.desktop.qt import QtCore, QtWidgets
 from src.desktop.sam_backend import OFFICIAL_WEIGHTS, SAM3_REQUIRED_FILES, installed_model_files
+from src.desktop.service import add_sources
 from src.desktop.training_editor import TrainingEditor
 
 
@@ -67,6 +72,45 @@ class InstalledModelUiTests(unittest.TestCase):
         self.editor.deleteLater()
         QtCore.QCoreApplication.sendPostedEvents(self.editor, QtCore.QEvent.Type.DeferredDelete)
         self.app.processEvents()
+
+    def test_annotate_can_select_installed_weights_and_automatic_mode(self):
+        profile = 'vit_b_lm'
+        folder = Path(self.project.workspace) / 'models' / 'sam'
+        folder.mkdir(parents=True)
+        for key in (profile, 'vit_b_lm_decoder'):
+            (folder / OFFICIAL_WEIGHTS[key]['filename']).write_bytes(b'local selection fixture')
+        index = next(i for i in range(self.editor.sam_profile.count())
+                     if self.editor.sam_profile.itemData(i)[1] == profile)
+        self.editor.sam_profile.setCurrentIndex(index)
+        self.assertEqual(self.editor.tabs.tabText(self.editor.tabs.currentIndex()), tr('Annotate'))
+        self.assertTrue(self.editor.use_installed_weights.isVisibleTo(self.editor))
+        self.assertTrue(self.editor.sam_mode.isVisibleTo(self.editor))
+        self.editor.use_installed_weights.click()
+        self.editor.sam_mode.setCurrentIndex(self.editor.sam_mode.findData('ais'))
+        self.assertEqual(self.editor.sam_mode.currentData(), 'ais')
+        self.assertTrue(self.editor.sam_run.isVisibleTo(self.editor))
+        self.editor.sam_mode.setCurrentIndex(self.editor.sam_mode.findData('amg'))
+        self.assertEqual(self.editor.tools.currentData(), 'select')
+        self.assertTrue(self.editor.sam_run.isVisibleTo(self.editor))
+        index = next(i for i in range(self.editor.sam_profile.count())
+                     if self.editor.sam_profile.itemData(i)[1] == 'efficient_sam_vitt')
+        self.editor.sam_profile.setCurrentIndex(index)
+        self.assertEqual(self.editor.sam_mode.currentData(), 'interactive')
+        self.assertFalse(self.editor.sam_run.isVisibleTo(self.editor))
+
+    def test_editor_can_open_on_the_requested_source_and_dataset_tab(self):
+        root = Path(self.project.workspace)
+        for filename in ('first.tif', 'second.tif'):
+            tifffile.imwrite(root / filename, np.zeros((8, 12), np.uint8))
+        _, source = add_sources(self.project, [root / 'first.tif', root / 'second.tif'])
+        editor = TrainingEditor(self.project, source_id=source['id'], initial_tab='dataset')
+        try:
+            self.assertEqual(editor.targets.currentData(), {'kind': 'source', 'id': source['id']})
+            self.assertEqual(editor.tabs.tabText(editor.tabs.currentIndex()), tr('Dataset'))
+        finally:
+            editor.close()
+            editor.deleteLater()
+            QtCore.QCoreApplication.sendPostedEvents(editor, QtCore.QEvent.Type.DeferredDelete)
 
     def test_each_profile_selects_matching_files_only_after_explicit_action(self):
         folder = Path(self.project.workspace) / 'models' / 'sam'

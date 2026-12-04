@@ -110,10 +110,9 @@ def checkpoint_changes(base, candidate):
 
 def reload_and_compare(snapshot, profile, base, candidate, inference_python, work, device):
     import torch
-    from micro_sam import util
     from src.desktop.sam_backend import SamJob, SamModel, SamRequest, prepare_image
     from src.desktop.segmentation_snapshot import load_sample, load_snapshot
-    from src.desktop.segmentation_trainer import predict_sample
+    from src.desktop.segmentation_trainer import load_predictor, predict_sample
 
     changes = checkpoint_changes(base, candidate)
     manifest = load_snapshot(snapshot)
@@ -122,7 +121,7 @@ def reload_and_compare(snapshot, profile, base, candidate, inference_python, wor
     points = rec["points"]
     image = sample["image"]
     rgb, _ = prepare_image(image)
-    predictor = util.get_sam_model(model_type=profile, checkpoint_path=str(candidate), device=device)
+    predictor = load_predictor(candidate, profile, device, train_decoder=False)
     predictor.set_image(rgb)
     direct, _, _ = predictor.predict(point_coords=np.array([p[:2] for p in points], np.float32),
                                       point_labels=np.array([p[2] for p in points]), multimask_output=False)
@@ -179,9 +178,9 @@ def reload_and_compare(snapshot, profile, base, candidate, inference_python, wor
 
 
 def run_profiles(home, profile, inference_python, device):
-    import importlib.metadata
     import platform
     import torch
+    from src.desktop.sam_worker import _sam1_library
     from src.desktop.segmentation_trainer import run_training
 
     work = home / profile
@@ -207,7 +206,7 @@ def run_profiles(home, profile, inference_python, device):
                   training_elapsed_seconds=round(elapsed, 3), training_peak_allocated_bytes=peak,
                   device=device, gpu=torch.cuda.get_device_name() if device == "cuda" else None,
                   python=sys.version, platform=platform.platform(), torch=torch.__version__,
-                  micro_sam=importlib.metadata.version("micro_sam"), config=config, **checked)
+                  config=config, **_sam1_library(), **checked)
     (work / "smoke.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"Verified {profile}: {work / 'smoke.json'}", flush=True)
 

@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
@@ -22,6 +23,44 @@ class SegmentationWorkspaceDesignTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_sam_actions_are_visible_on_their_workflow_pages(self):
+        self.addCleanup(set_language, get_language())
+        labels = {
+            'en': ('SAM masks…', 'SAM data and fine-tuning…'),
+            'ru': ('Маски с SAM…', 'Данные и дообучение SAM…'),
+            'he': ('מסכות עם SAM…', 'נתונים וכוונון SAM…'),
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            prefs = QtCore.QSettings(str(path / 'preferences.ini'), QtCore.QSettings.Format.IniFormat)
+            window = MainWindow(Project.create(path / 'project.json'), language='en', preferences=prefs)
+            try:
+                window.resize(1050, 710)
+                window.show()
+                for language, (masks, training) in labels.items():
+                    window.set_language(language, persist=False)
+                    for row, text in ((0, masks), (3, masks), (5, training)):
+                        with self.subTest(language=language, row=row):
+                            window.sidebar.setCurrentRow(row)
+                            self.app.processEvents()
+                            page = window.pages.currentWidget()
+                            buttons = [button for button in page.findChildren(QtWidgets.QPushButton)
+                                       if button.text() == text]
+                            self.assertEqual(len(buttons), 1)
+                            self.assertTrue(buttons[0].visibleRegion().contains(buttons[0].rect()))
+                            if row == 5 and language == 'en':
+                                with patch.object(window, '_run_training_editor') as run:
+                                    buttons[0].click()
+                                editor = run.call_args.args[0]
+                                try:
+                                    self.assertEqual(editor.tabs.tabText(editor.tabs.currentIndex()), 'Dataset')
+                                finally:
+                                    editor.deleteLater()
+            finally:
+                window.close()
+                window.deleteLater()
+                self.app.processEvents()
 
     def test_mask_list_and_labeling_stay_visible_in_a_compact_preview_pane(self):
         self.addCleanup(set_language, get_language())

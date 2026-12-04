@@ -39,6 +39,7 @@ register_translations({
     'SAM worker failed: a request is already running.': 'SAM уже выполняет запрос. Дождитесь результата или нажмите «Отменить SAM».',
     'SAM worker failed: session ended unexpectedly.': 'Обработчик SAM неожиданно завершился. Запросите предложение ещё раз.',
     'Use GPU environment': 'Использовать GPU-окружение',
+    'SAM mode': 'Режим SAM',
     'SAM 3 setup…': 'Установка SAM 3…',
     'Select SAM 3 model folder': 'Выберите папку модели SAM 3',
     'SAM 3 environment not found. Run tools/install_sam3.ps1 or choose its Worker Python.':
