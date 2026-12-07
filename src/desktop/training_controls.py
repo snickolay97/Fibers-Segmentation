@@ -130,6 +130,9 @@ _ACTIONS = [
 ]
 
 _UI = [
+    ('Annotated tile', 'Тайл с разметкой', 'אריח עם תיוג'),
+    ('Tile without overlays', 'Тайл без наложений', 'אריח ללא שכבות תיוג'),
+    ('Show tile without overlays', 'Показать тайл без наложений', 'הצגת האריח ללא שכבות סימון'),
     ('Points: {count}/{limit} · Right-click a point to remove it.',
      'Точки: {count} из {limit}. Правый щелчок удаляет точку.',
      'נקודות: {count} מתוך {limit}. לחיצה ימנית על נקודה מסירה אותה.'),

@@ -23,6 +23,7 @@ from .training_navigation import RegionNavigation, restored_region
 from .file_revision import file_revision
 from .help import attach_help, image_help_button, install_image_help
 from .i18n import tr, get_language
+from .image_levels import grayscale_image
 from .project import atomic_json
 from .qt import QtCore, QtGui, QtWidgets, Signal
 from .parameter_inputs import ParameterSpinBox
@@ -219,6 +220,7 @@ class TrainingEditor(QtWidgets.QDialog):
         self._help_topic = 'microscopy_2d' if microscopy else 'training_annotations'
         self.request = None
         self.session = None
+        self._tile_frame = None
         self.effort = None
         self._contour_effort = None
         self._token = 0
@@ -282,6 +284,9 @@ class TrainingEditor(QtWidgets.QDialog):
         self.region_toggle.setCheckable(True)
         action_help(self.region_toggle, 'training_annotations', 'Show pixel source, channel, plane and region coordinates.')
         row.addWidget(self.region_toggle)
+        self.show_reference = QtWidgets.QCheckBox(tr('Show tile without overlays'))
+        attach_help(self.show_reference, 'training_annotations')
+        row.addWidget(self.show_reference)
         self.back_button = self._button('Previous region', self.navigation.back)
         self.back_button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Minimum, QtWidgets.QSizePolicy.Policy.Preferred)
         self.back_button.setEnabled(False)
@@ -324,13 +329,22 @@ class TrainingEditor(QtWidgets.QDialog):
         options.addLayout(row)
         outer.addWidget(self._annotation_toolbar())
         splitter = QtWidgets.QSplitter()
+        views = QtWidgets.QSplitter()
         self.viewer = ImageViewer()
         self.viewer.set_view_help(self._help_topic)
         from .training_gestures import TrainingGestures
         self.gestures = TrainingGestures(self)
         self.viewer.polygon.changed.connect(self._sync_tools)
         self.viewer.ruler.changed.connect(self._sync_tools)
-        splitter.addWidget(self.viewer)
+        views.addWidget(self.viewer)
+        self.reference_viewer = ImageViewer(show_contour_readout=False)
+        self.reference_viewer.set_view_help(self._help_topic)
+        views.addWidget(self.reference_viewer)
+        views.setChildrenCollapsible(False)
+        views.setStretchFactor(0, 1)
+        views.setStretchFactor(1, 1)
+        self.reference_viewer.hide()
+        splitter.addWidget(views)
         self.tabs = QtWidgets.QTabWidget()
         self.tabs.setDocumentMode(True)
         self.tabs.setMinimumWidth(round(360 * self._interface_scale))
@@ -468,6 +482,11 @@ class TrainingEditor(QtWidgets.QDialog):
         splitter.addWidget(sidebar)
         splitter.setSizes([round(900 * self._interface_scale), round(390 * self._interface_scale)])
         outer.addWidget(splitter, 1)
+        self.tile_details = QtWidgets.QLabel()
+        self.tile_details.setObjectName('muted')
+        self.tile_details.setWordWrap(True)
+        self.tile_details.hide()
+        outer.addWidget(self.tile_details)
         self.status = QtWidgets.QLabel(self._region_hint())
         self.status.setWordWrap(True)
         outer.addWidget(self.status)
@@ -491,6 +510,7 @@ class TrainingEditor(QtWidgets.QDialog):
         self.timer.timeout.connect(self._poll_sam)
         self.targets.currentIndexChanged.connect(self._target_changed)
         self.tile_pixels.currentIndexChanged.connect(self._queue_tile_region)
+        self.show_reference.toggled.connect(self._update_reference_view)
         for field in (self.channel, self.plane, *self.region_fields):
             field.valueChanged.connect(self._region_geometry_changed)
         from .input_safety import install_parameter_wheel_guard
@@ -581,6 +601,20 @@ class TrainingEditor(QtWidgets.QDialog):
 
     def _button(self, title, callback):
         return action_button(self, title, callback)
+
+    def _sync_tile_controls(self):
+        target = self.targets.currentData()
+        is_tile = bool(target and target['kind'] == 'tile')
+        self.tile_pixels.setEnabled(is_tile)
+        self.show_reference.setVisible(is_tile)
+
+    def _update_reference_view(self):
+        show = self.show_reference.isChecked() and self._tile_frame is not None
+        self.reference_viewer.setVisible(show)
+        if show:
+            self.reference_viewer.set_image_frame(self._tile_frame, tr('Tile without overlays'), ruler_scale=(1, 1, None))
+        else:
+            self.reference_viewer.clear()
 
     def _error(self, error):
         self.status.setText(str(error))
@@ -878,6 +912,9 @@ class TrainingEditor(QtWidgets.QDialog):
         self._proposals = []
         self._invalidate()
         self.viewer.clear()
+        self._tile_frame = None
+        self._update_reference_view()
+        self.tile_details.hide()
         self._update_proposals()
         self._refresh()
         return True
@@ -907,7 +944,7 @@ class TrainingEditor(QtWidgets.QDialog):
         if not self._leave_region():
             return
         target = self.targets.currentData()
-        self.tile_pixels.setEnabled(bool(target and target['kind'] == 'tile'))
+        self._sync_tile_controls()
         if target is None: return
         try:
             self._configure_target(target)
@@ -971,7 +1008,6 @@ class TrainingEditor(QtWidgets.QDialog):
                         with QtCore.QSignalBlocker(self.targets):
                             self.targets.setCurrentIndex(index)
                         self._configure_target(selection)
-                    self.tile_pixels.setEnabled(selection['kind'] == 'tile')
                     break
             with QtCore.QSignalBlocker(self.tile_pixels):
                 self.tile_pixels.setCurrentIndex(self.tile_pixels.findData(target.get('pixel_source', 'active')))
@@ -981,6 +1017,7 @@ class TrainingEditor(QtWidgets.QDialog):
                 with QtCore.QSignalBlocker(field): field.setValue(value)
             for field,key in ((self.channel,'channel'),(self.plane,'plane')):
                 with QtCore.QSignalBlocker(field): field.setValue(context.get(key,0))
+        self._sync_tile_controls()
 
     def open_region(self, image, valid, context, restored=None):
         """Open immutable native pixels as a new independent annotation draft."""
@@ -1002,12 +1039,18 @@ class TrainingEditor(QtWidgets.QDialog):
         self._prompt_items.clear()
         # Rebuilding proposal controls can emit a draw. Replace the image first:
         # ImageViewer clears its scene and destroys all previous native items.
-        self.viewer.set_grayscale_pixels(self._annotation_display(image, valid),
-            str(context.get('source_name',''))+' · '+
+        frame = grayscale_image(self._annotation_display(image, valid))
+        is_tile = (context.get('target') or {}).get('kind') == 'tile'
+        details = (str(context.get('source_name',''))+' · '+
             (tr('Original (no filters)')+' · ' if context.get('pixel_source') == 'original' else '')+
             tr('Native region · {w} × {h} px · {dtype}', w=image.shape[1], h=image.shape[0], dtype=str(image.dtype))+
-            f" · C={context.get('channel',0)}, P={context.get('plane',0)} · XY={tuple(context.get('source_offset', context.get('bounds',[0,0])[:2]))}",
-            ruler_scale=(1, 1, None))
+            f" · C={context.get('channel',0)}, P={context.get('plane',0)} · XY={tuple(context.get('source_offset', context.get('bounds',[0,0])[:2]))}")
+        self.viewer.set_image_frame(frame, tr('Annotated tile') if is_tile else details, ruler_scale=(1, 1, None))
+        self.tile_details.setVisible(is_tile)
+        if is_tile:
+            self.tile_details.setText(details)
+        self._tile_frame = frame if is_tile else None
+        self._update_reference_view()
         self._restore_proposals()
         self._dirty = False
         self.status.setText(tr('Manual draft. Create a contour or paint a new object. Model confidence never marks it reviewed.'))

@@ -250,6 +250,8 @@ If the LZW codec is unavailable, the built-in reader supports a single-plane bla
 
 ## SAM masks and native training annotations
 
+Each time the editor opens, a prepared tile appears in the annotation view only. Check **Show tile without overlays** to compare the mask with the same region and pixel variant in a second view. Uncheck it to hide that view. Your annotations are preserved.
+
 For existing tiles, **Tile pixels** in the training annotation editor selects **Processed / active tile** (default) or **Original (no filters)**. Selecting a prepared tile displays its region automatically. Switching the pixel variant reloads that region. Original uses the saved tile boundaries and active validity mask; filters still determine the partition, and boundaries are not recalculated. It reads the associated raw export or the project source TIFF with its recorded channel/plane and original bit depth. Active intensity edits are bypassed; active validity cuts remain. Drafts and exports preserve the chosen variant. Missing or changed originals report an error. Reviewed masks from either variant can be published with exact geometry; measurement intensity crops use the active dataset tile.
 
 Use **SAM masks…** in **Sources** for the selected TIFF or in **Segmentation** for the selected included tile. For a TIFF, set **Region** and click **Apply region**. A tile opens automatically. In the editor sidebar, choose a model, click **Use installed weights**, and choose a **SAM mode**. Use **SAM +** or **SAM box** above the image for interactive prompts. In **AMG** or **AIS**, choose **Annotate → Generate mask** to propose masks for the region. Review the proposals before accepting them as objects.
