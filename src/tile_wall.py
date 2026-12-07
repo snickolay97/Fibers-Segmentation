@@ -8,11 +8,12 @@ import numpy as np
 
 KEEP_AREA = 'keep'
 NOISE_AREA = 'noise'
+_OUTLINE_EDGE = 2
 
 
 @contextmanager
 def rasterized_outline(outline):
-    """Fill the entire polygon once so clipping at a tile edge cannot move its boundary."""
+    """Rasterize the fill and one-pixel edge together on the native source grid."""
     x, y, width, height = cv2.boundingRect(outline)
     local = outline - np.array([x, y], dtype=np.int32)
     with ExitStack() as resources:
@@ -24,20 +25,32 @@ def rasterized_outline(outline):
         else:
             mask = np.zeros(shape, dtype=np.uint8)
         cv2.fillPoly(mask, [local], 1)
+        cv2.polylines(mask, [local], True, _OUTLINE_EDGE, thickness=1)
         yield x, y, mask
 
 
-def _count_inside(valid, box, raster):
+def _owned_region(valid, box, raster):
     x1, y1, x2, y2 = box
     x, y, mask = raster
     height, width = mask.shape
     left, top = max(x1, x), max(y1, y)
     right, bottom = min(x2, x + width), min(y2, y + height)
     if left >= right or top >= bottom:
-        return 0
+        return valid[:0, :0], mask[:0, :0]
     owned = valid[top - y1:bottom - y1, left - x1:right - x1]
     inside = mask[top - y:bottom - y, left - x:right - x]
-    return int(np.count_nonzero(owned & inside))
+    return owned, inside
+
+
+def _count_inside(valid, box, raster):
+    owned, region = _owned_region(valid, box, raster)
+    return int(np.count_nonzero(owned & (region != 0)))
+
+
+def touches_outline(valid, box, raster):
+    """Check whether the native tile owns any pixel of the drawn outline."""
+    owned, region = _owned_region(valid, box, raster)
+    return bool(np.any(owned & (region == _OUTLINE_EDGE)))
 
 
 def assess_tile(raw, box, valid, outline, guard, *, protected=False, mode=KEEP_AREA, raster=None):

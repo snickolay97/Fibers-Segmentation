@@ -176,8 +176,8 @@ class WallReviewWorkflowTests(unittest.TestCase):
         self.assertEqual(rows[4].data(role)[0], 'protected')
         checked = QtCore.Qt.CheckState.Checked
         unchecked = QtCore.Qt.CheckState.Unchecked
-        self.assertEqual({tile_id for tile_id, item in rows.items() if item.checkState() == checked}, {1, 2, 4})
-        self.assertIsNone(rows[3].data(QtCore.Qt.ItemDataRole.CheckStateRole))
+        self.assertEqual({tile_id for tile_id, item in rows.items() if item.checkState() == checked}, {1, 2, 3, 4})
+        rows[3].setCheckState(unchecked)
         rows[2].setCheckState(unchecked)
         rows[4].setCheckState(unchecked)
         self.assertTrue(dialog.apply.isEnabled())
@@ -228,14 +228,21 @@ class WallReviewWorkflowTests(unittest.TestCase):
 
     def test_unchecking_outside_tile_updates_original_image_highlights(self):
         from src.desktop import service
-        from src.desktop.qt import QtCore
+        from src.desktop.qt import QtCore, QtWidgets
 
         dialog = self.open_dialog()
         self.click_outline(dialog, [(105, 6), (148, 6), (148, 94), (105, 94)])
         dialog.scan.click()
         self.drain()
         rows = self.proposals(dialog)
-        self.assertEqual(set(dialog._tile_overlays), {1, 2, 4})
+
+        def visible_numbers():
+            return {int(item.text()) for item in dialog.overview.scene.items()
+                    if isinstance(item, QtWidgets.QGraphicsSimpleTextItem) and item.isVisible()}
+
+        self.assertEqual(visible_numbers(), set(rows))
+        self.assertEqual({tile_id for tile_id, overlay in dialog._tile_overlays.items() if overlay.isVisible()},
+                         {1, 2, 3, 4})
         self.assertTrue(dialog._tile_overlays[2].isVisible())
         mask = dialog._tile_overlays[1].pixmap().toImage()
         self.assertEqual(mask.pixelColor(2, 2).alpha(), 0)
@@ -247,13 +254,15 @@ class WallReviewWorkflowTests(unittest.TestCase):
         self.assertFalse(dialog._tile_overlays[2].isVisible())
         self.assertFalse(dialog._detail_overlay.isVisible())
         self.assertTrue(dialog._tile_overlays[1].isVisible())
+        self.assertEqual(visible_numbers(), {1, 3, 4})
+        rows[3].setCheckState(QtCore.Qt.CheckState.Unchecked)
         rows[4].setCheckState(QtCore.Qt.CheckState.Unchecked)
         dialog.apply.click()
         self.assertEqual(dialog.result_ids, [1])
         self.assertEqual(service.exclusion(self.project, 'dataset', dialog.result_ids)['count'], 1)
         self.assertEqual([record['id'] for record in service.tile_records(self.dataset) if record['excluded']], [1])
 
-    def test_confirm_applies_the_default_outside_selection_without_inspecting_each_tile(self):
+    def test_confirm_applies_outside_and_crossing_tiles_without_inspecting_each_tile(self):
         from src.desktop import service
 
         dialog = self.open_dialog()
@@ -262,9 +271,77 @@ class WallReviewWorkflowTests(unittest.TestCase):
         self.drain()
         self.assertTrue(dialog.apply.isEnabled())
         dialog.apply.click()
-        self.assertEqual(set(dialog.result_ids), {1, 2, 4})
-        self.assertEqual(service.exclusion(self.project, 'dataset', dialog.result_ids)['count'], 3)
-        self.assertEqual([record['id'] for record in service.tile_records(self.dataset) if not record['excluded']], [3])
+        self.assertEqual(set(dialog.result_ids), {1, 2, 3, 4})
+        self.assertEqual(service.exclusion(self.project, 'dataset', dialog.result_ids)['count'], 4)
+        self.assertTrue(all(record['excluded'] for record in service.tile_records(self.dataset)))
+
+    def test_review_distinguishes_inside_contact_from_padding_and_nearby_pixels(self):
+        from src.desktop.qt import QtCore
+
+        # Tile 1 owns x=8..41, y=8..91. Its crop also includes unused padding.
+        dialog = self.open_dialog()
+        checked = QtCore.Qt.CheckState.Checked
+        for left, touches in ((8, True), (7, False)):
+            with self.subTest(left=left):
+                dialog.draw.click()
+                points = [(left, 2), (90, 2), (90, 97), (left, 97)]
+                dialog.overview.polygon._restore(([QtCore.QPointF(x, y) for x, y in points], True))
+                dialog.scan.click()
+                self.drain()
+                rows = self.proposals(dialog)
+                if touches:
+                    self.assertEqual(rows[1].checkState(), checked)
+                    self.assertEqual(rows[1].data(QtCore.Qt.ItemDataRole.UserRole).inside, 100)
+                else:
+                    self.assertNotIn(1, rows)
+
+    def test_line_between_disconnected_owned_regions_keeps_the_choice_manual(self):
+        from src.desktop.qt import QtCore
+
+        path = self.base / self.records[0]['valid_mask']
+        mask = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+        mask[8:92, 21:29] = 0
+        mask[8:92, :8] = 255
+        self.assertTrue(cv2.imwrite(str(path), mask))
+        dialog = self.open_dialog()
+        self.click_outline(dialog, [(24, 2), (90, 2), (90, 97), (24, 97)])
+        dialog.scan.click()
+        self.drain()
+        item = self.proposals(dialog)[1]
+        self.assertFalse(item.flags() & QtCore.Qt.ItemFlag.ItemIsUserCheckable)
+        dialog.tiles.setCurrentItem(item)
+        self.drain()
+        self.assertTrue(item.flags() & QtCore.Qt.ItemFlag.ItemIsUserCheckable)
+        self.assertEqual(item.checkState(), QtCore.Qt.CheckState.Unchecked)
+
+    def test_crossing_tile_can_be_unchecked_rechecked_and_restored(self):
+        from src.desktop import service
+        from src.desktop.qt import QtCore
+
+        dialog = self.open_dialog()
+        self.click_outline(dialog, [(105, 6), (148, 6), (148, 94), (105, 94)])
+        dialog.scan.click()
+        self.drain()
+        rows = self.proposals(dialog)
+        for tile_id in (1, 2, 4):
+            rows[tile_id].setCheckState(QtCore.Qt.CheckState.Unchecked)
+        self.assertTrue(dialog.apply.isEnabled())
+        self.assertEqual(rows[3].checkState(), QtCore.Qt.CheckState.Checked)
+        rows[3].setCheckState(QtCore.Qt.CheckState.Unchecked)
+        self.assertFalse(dialog.apply.isEnabled())
+        dialog.tiles.setCurrentItem(rows[3])
+        self.drain()
+        self.assertEqual(rows[3].checkState(), QtCore.Qt.CheckState.Unchecked)
+        self.assertTrue(rows[3].flags() & QtCore.Qt.ItemFlag.ItemIsUserCheckable)
+        rows[3].setCheckState(QtCore.Qt.CheckState.Checked)
+        self.assertTrue(dialog._tile_overlays[3].isVisible())
+        self.assertTrue(dialog._detail_overlay.isVisible())
+        dialog.apply.click()
+        self.assertEqual(dialog.result_ids, [3])
+        service.exclusion(self.project, 'dataset', dialog.result_ids)
+        self.assertEqual([row['id'] for row in service.tile_records(self.dataset) if row['excluded']], [3])
+        service.exclusion(self.project, 'dataset', dialog.result_ids, excluded=False)
+        self.assertFalse(any(row['excluded'] for row in service.tile_records(self.dataset)))
 
     def test_changed_ownership_clears_highlights_and_blocks_confirmation(self):
         dialog = self.open_dialog()
