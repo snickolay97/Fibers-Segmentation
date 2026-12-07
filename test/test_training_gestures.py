@@ -49,6 +49,68 @@ class TrainingGestureTests(unittest.TestCase):
         painter.end()
         return image.pixelColor(0, 0).getRgb()[:3]
 
+    def test_sam_mask_display_does_not_change_the_proposal(self):
+        editor = self.editor
+        self.assertFalse(editor.sam_mask_visibility.isEnabled())
+        self.assertFalse(editor.sam_mask_opacity.isEnabled())
+        underlying = editor.create_contour([(14, 14), (28, 14), (28, 23), (14, 23)])
+        editor.points, editor.box = [(5, 5, 1)], [8, 8, 40, 40]
+        editor._draw()
+        original_pixel = self.rgb(36, 30)
+        underlying_pixel = self.rgb(22, 19)
+
+        proposal = np.zeros(self.native.shape, bool)
+        proposal[16:36, 20:42] = True
+        editor.session.set_proposals([proposal], {'profile': 'vit_b'})
+        editor._restore_proposals()
+        feedback_count = len(editor.session.feedback.events)
+        self.assertTrue(editor.sam_mask_visibility.isEnabled())
+        self.assertEqual(editor.sam_mask_opacity.value(), 70)
+        editor.sam_mask_opacity.setValue(100)
+        self.assertEqual(self.rgb(36, 30), (245, 65, 170))
+        editor.sam_mask_opacity.setValue(30)
+        faint = self.rgb(36, 30)
+        self.assertGreater(faint[0], original_pixel[0])
+        self.assertLess(faint[0], 245)
+
+        editor.sam_mask_visibility.click()
+        self.assertEqual(editor.sam_mask_visibility.accessibleName(), 'Show SAM mask')
+        self.assertFalse(editor.sam_mask_opacity.isEnabled())
+        self.assertEqual(self.rgb(36, 30), original_pixel)
+        self.assertEqual(self.rgb(22, 19), underlying_pixel)
+        self.assertEqual(editor.points, [(5, 5, 1)])
+        self.assertEqual(editor.box, [8, 8, 40, 40])
+        self.assertEqual(len(editor.session.feedback.events), feedback_count)
+        np.testing.assert_array_equal(editor.session.image, self.native)
+        np.testing.assert_array_equal(editor.session.pending_proposals[0]['mask'], proposal)
+
+        editor.sam_mask_visibility.click()
+        self.assertEqual(editor.sam_mask_visibility.accessibleName(), 'Hide SAM mask')
+        self.assertEqual(self.rgb(36, 30), faint)
+        self.assertEqual(editor.sam_mask_opacity.value(), 30)
+        editor.sam_mask_visibility.click()
+        editor.accept_button.click()
+        self.assertIn(underlying, editor.session.objects)
+        np.testing.assert_array_equal(editor.session.objects[editor.session.selected_id]['mask'], proposal)
+
+    def test_sam_brush_preview_matches_the_selected_opacity(self):
+        editor = self.editor
+        proposal = np.zeros(self.native.shape, bool)
+        proposal[25:36, 24:34] = True
+        editor.session.set_proposals([proposal], {'profile': 'vit_b'})
+        editor._restore_proposals()
+        editor.sam_mask_opacity.setValue(35)
+        editor._set_tool('paint')
+        point = self.pos(43, 32)
+
+        expected = self.rgb(30, 30)
+        self.assertNotEqual(self.rgb(43, 32), expected)
+        QTest.mousePress(self.viewport, self.left, pos=point)
+        self.assertEqual(self.rgb(43, 32), expected)
+        QTest.mouseRelease(self.viewport, self.left, pos=point)
+        self.assertEqual(self.rgb(43, 32), expected)
+        self.assertTrue(editor.session.pending_proposals[0]['mask'][32, 43])
+
     def test_effort_counts_removed_prompt_and_ineffective_stroke_after_reopen(self):
         from src.desktop.training_annotations import AnnotationSession
 

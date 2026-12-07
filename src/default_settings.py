@@ -41,7 +41,7 @@ PIXEL_SEGMENTATION_DEFAULTS = MappingProxyType({
     'samples_per_label': 4096,
     'max_tile_pixels': 32_000_000,
 })
-ANNOTATION_DEFAULTS_VERSION = 2
+ANNOTATION_DEFAULTS_VERSION = 3
 SEGMENTATION_TRAINING_DEFAULTS_VERSION = 1
 SEGMENTATION_TRAINING_DEFAULTS = MappingProxyType({
     'device': 'cpu', 'epochs': 10, 'patience': 3, 'learning_rate': 0.0001, 'seed': 42,
@@ -55,6 +55,8 @@ ANNOTATION_DEFAULTS = MappingProxyType({
     'sam_device': 'cpu',
     'sam_profile': 'vit_b',
     'sam_auto_preview': True,
+    'sam_mask_visible': True,
+    'sam_mask_opacity': 70,
     'amg_points_per_side': 16,
     'amg_points_per_batch': 4,
     'max_proposals': 256,

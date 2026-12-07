@@ -1494,13 +1494,25 @@ class TrainingEditor(QtWidgets.QDialog):
             except RuntimeError: pass
         items.clear()
 
+    def _sam_mask_opacity(self):
+        return 0 if self.sam_mask_visibility.isChecked() else self.sam_mask_opacity.value()
+
+    def _set_sam_mask_hidden(self, hidden):
+        caption = tr('Show SAM mask' if hidden else 'Hide SAM mask')
+        self.sam_mask_visibility.setText(caption)
+        self.sam_mask_visibility.setAccessibleName(caption)
+        self._draw()
+
     def _draw(self):
         self._remove_items(self._items)
         self._draw_prompts()
+        has_proposal = self._proposal is not None
+        self.sam_mask_visibility.setEnabled(has_proposal)
+        self.sam_mask_opacity.setEnabled(has_proposal and not self.sam_mask_visibility.isChecked())
         if not self.session or self.viewer._pixmap_item is None: return
         h,w=self.session.image.shape
         from .training_gestures import annotation_overlay
-        rgba = annotation_overlay(self.session, self._proposal)
+        rgba = annotation_overlay(self.session, self._proposal, proposal_opacity=self._sam_mask_opacity())
         image=QtGui.QImage(rgba.tobytes(),w,h,w*4,QtGui.QImage.Format.Format_RGBA8888).copy()
         overlay=self.viewer.scene.addPixmap(QtGui.QPixmap.fromImage(image)); overlay.setZValue(1)
         self._items.append(overlay)
@@ -1598,6 +1610,26 @@ class TrainingEditor(QtWidgets.QDialog):
         prompt_layout.addWidget(self.prompt_hint)
         self.proposal_list=QtWidgets.QComboBox(); self.proposal_list.currentIndexChanged.connect(self._proposal_selected)
         prompt_layout.addWidget(self.proposal_list)
+        self.sam_mask_visibility = self._button('Hide SAM mask', self._set_sam_mask_hidden)
+        self.sam_mask_visibility.setCheckable(True)
+        self.sam_mask_visibility.setChecked(not DEFAULTS['sam_mask_visible'])
+        self.sam_mask_visibility.setEnabled(False)
+        prompt_layout.addWidget(self.sam_mask_visibility)
+        opacity_row = QtWidgets.QHBoxLayout()
+        opacity_label = QtWidgets.QLabel(tr('SAM mask opacity'))
+        opacity_label.setWordWrap(True)
+        self.sam_mask_opacity = self._spin(5, 100, DEFAULTS['sam_mask_opacity'])
+        self.sam_mask_opacity.setSingleStep(5)
+        self.sam_mask_opacity.setSuffix(' %')
+        self.sam_mask_opacity.setAccessibleName(tr('SAM mask opacity'))
+        self.sam_mask_opacity.setEnabled(False)
+        opacity_label.setBuddy(self.sam_mask_opacity)
+        action_help(self.sam_mask_opacity, 'local_sam',
+                    'Adjust how much of the image shows through the pink SAM mask.')
+        self.sam_mask_opacity.valueChanged.connect(self._draw)
+        opacity_row.addWidget(opacity_label, 1)
+        opacity_row.addWidget(self.sam_mask_opacity)
+        prompt_layout.addLayout(opacity_row)
         row = QtWidgets.QHBoxLayout()
         self.accept_button = self._button('Accept as object', self.accept_proposal)
         self.reject_button = self._button('Reject proposal', self.reject_proposal)

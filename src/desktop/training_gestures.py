@@ -8,7 +8,8 @@ from .mask_connection import footprint
 from .qt import QtCore, QtGui, QtWidgets
 
 
-def annotation_overlay(session, proposal, bounds=None, *, preview_tool=None):
+def annotation_overlay(session, proposal, bounds=None, *, preview_tool=None,
+                       proposal_opacity=ANNOTATION_DEFAULTS['sam_mask_opacity']):
     """Compose annotation layers in display order, optionally after a brush passes."""
     if bounds is None:
         h, w = session.image.shape
@@ -34,11 +35,12 @@ def annotation_overlay(session, proposal, bounds=None, *, preview_tool=None):
         rgba[:] = (245, 80, 80, 160)
     elif preview_tool != 'unignore':
         rgba[session.ignore[crop]] = (245, 80, 80, 160)
-    if proposal is not None:
+    if proposal is not None and proposal_opacity:
+        color = (245, 65, 170, (255 * proposal_opacity + 50) // 100)
         if preview_tool == 'paint':
-            rgba[:] = (245, 65, 170, 180)
+            rgba[:] = color
         elif preview_tool != 'erase':
-            rgba[proposal[crop]] = (245, 65, 170, 180)
+            rgba[proposal[crop]] = color
     return rgba
 
 
@@ -133,7 +135,8 @@ class TrainingGestures(QtCore.QObject):
         if not covered.any():
             return
         w, h = x1-x0, y1-y0
-        rgba = annotation_overlay(e.session, e._proposal, bounds, preview_tool=tool)
+        rgba = annotation_overlay(e.session, e._proposal, bounds, preview_tool=tool,
+                                  proposal_opacity=e._sam_mask_opacity())
         layer = QtGui.QImage(rgba.tobytes(), w, h, w*4, QtGui.QImage.Format.Format_RGBA8888).copy()
         current = e.viewer._pixmap_item.pixmap().copy(x0, y0, w, h).toImage()
         current = current.convertToFormat(QtGui.QImage.Format.Format_ARGB32_Premultiplied)

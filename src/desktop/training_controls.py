@@ -173,6 +173,15 @@ _UI = [
     ('Cancel the export and discard its unfinished output.', 'Отменить экспорт и убрать незавершённый результат.', 'ביטול הייצוא ומחיקת הפלט החלקי שלו.'),
     ('Choose a Python executable for the model worker.', 'Выбрать исполняемый файл Python для расчёта модели.', 'בחירת קובץ ההפעלה של Python עבור המודל.'),
     ('Choose the local weights for this model.', 'Выбрать локальные веса модели.', 'בחירת המשקולות המקומיות של המודל.'),
+    ('Hide SAM mask', 'Скрыть маску SAM', 'הסתרת מסכת SAM'),
+    ('Show SAM mask', 'Показать маску SAM', 'הצגת מסכת SAM'),
+    ('SAM mask opacity', 'Непрозрачность маски SAM', 'אטימות מסכת SAM'),
+    ('Hide or show the pink SAM proposal while keeping it available for review.',
+     'Скрыть или показать розовую маску SAM. Предложение остаётся доступным для проверки.',
+     'הסתירו או הציגו את הצעת SAM הוורודה. ההצעה תישאר זמינה לבדיקה.'),
+    ('Adjust how much of the image shows through the pink SAM mask.',
+     'Настроить, насколько хорошо снимок виден через розовую маску SAM.',
+     'קבעו באיזו מידה התמונה נראית דרך מסכת SAM הוורודה.'),
     ('Choose an instance decoder for automatic μSAM segmentation.', 'Выбрать декодер экземпляров для автоматической сегментации μSAM.', 'בחירת מפענח עצמים לפילוח אוטומטי באמצעות μSAM.'),
 ]
 
@@ -187,6 +196,7 @@ _specs.update({
     'Import measurement masks': ('open','segmentation_feedback_training','Copy exact masks from the active measurement for shape review.'),
     'Train segmentation model…': ('levels','segmentation_feedback_training','Prepare reviewed data, train a candidate and compare versions.'),
     'Confirm false positive': ('delete','segmentation_feedback_training','Mark the proposed area as a verified false positive.'),
+    'Hide SAM mask': ('compare', 'local_sam', 'Hide or show the pink SAM proposal while keeping it available for review.'),
 })
 
 
