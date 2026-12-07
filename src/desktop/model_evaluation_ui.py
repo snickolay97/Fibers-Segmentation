@@ -16,6 +16,7 @@ from . import model_chart_text, model_evaluation_text
 from .model_evaluation import CLASS_IDS, FOREST_TREE_COUNT_RANGE
 from .model_names import model_alias, model_display_name, save_model_name
 from .model_split_gallery import ModelSplitGallery
+from .project_display import dataset_display_name, source_display_name
 from .qt import QtCore, QtGui, QtWidgets, show_centered_window
 from .table_style import configure_table
 from .storage_names import readable_name
@@ -330,8 +331,12 @@ class ModelEvaluationPage(QtWidgets.QWidget):
         self.set_busy(False)
 
     def refresh(self, project):
-        ids = [(d['id'], d.get('name', d['id']), d.get('source_id'), d.get('measurement_signature'))
-               for d in project.datasets if d.get('last_csv')]
+        sources = {source['id']: source_display_name(source, number)
+                   for number, source in enumerate(project.sources, 1)}
+        ids = [(d['id'], dataset_display_name(d, number), d.get('source_id'),
+                sources.get(d.get('source_id'), Path(d.get('source_path') or '').name or tr('Unconfirmed')),
+                d.get('measurement_signature'))
+               for number, d in enumerate(project.datasets, 1) if d.get('last_csv')]
         if self.project_path == project.path and self._dataset_ids == ids:
             return
         same = self.project_path == project.path
@@ -356,16 +361,14 @@ class ModelEvaluationPage(QtWidgets.QWidget):
             self.select_model()
         self.datasets.blockSignals(True)
         _fill(self.datasets, [tr('Dataset'), tr('Source'), tr('Group override · double-click to edit')],
-              [(name, source or tr('Unconfirmed'), '') for _, name, source, _ in ids])
-        sources = {item['id']: item.get('name', item['id']) for item in project.sources}
-        for index, (ident, _, source, _) in enumerate(ids):
+              [(name, source_name, '') for _, name, _, source_name, _ in ids])
+        for index, (ident, _, source, _, _) in enumerate(ids):
             checked, group = saved.get(ident, (CHECKED if source else QtCore.Qt.CheckState.Unchecked, ''))
             item = self.datasets.item(index, 0)
             item.setData(USER_ROLE, ident)
             item.setFlags((item.flags() | QtCore.Qt.ItemFlag.ItemIsUserCheckable) & ~QtCore.Qt.ItemFlag.ItemIsEditable)
             item.setCheckState(checked)
             item = self.datasets.item(index, 1)
-            item.setText(sources.get(source, item.text()))
             item.setFlags(item.flags() & ~QtCore.Qt.ItemFlag.ItemIsEditable)
             self.datasets.item(index, 2).setText(group)
         self.datasets.blockSignals(False)

@@ -25,6 +25,7 @@ from .help import attach_help, image_help_button, install_image_help
 from .i18n import tr, get_language
 from .image_levels import grayscale_image
 from .project import atomic_json
+from .project_display import dataset_display_name, source_display_name
 from .qt import QtCore, QtGui, QtWidgets, Signal
 from .parameter_inputs import ParameterSpinBox
 from .service import tile_records, dataset_manifest
@@ -32,14 +33,18 @@ from .tile_pixels import read_original_tile_region, tile_origin, tile_source_set
 from .widgets import ImageViewer, image_pool
 
 
-def annotation_targets(project):
+def annotation_targets(project, *, microscopy=False):
     """List explicit TIFF selections and included, active native tiles."""
-    result = [(s['name'], dict(kind='source', id=s['id'])) for s in project.sources]
-    for dataset in project.datasets:
+    result = [(source_display_name(source, number), dict(kind='source', id=source['id']))
+              for number, source in enumerate(project.sources, 1)]
+    if microscopy:
+        return result
+    for number, dataset in enumerate(project.datasets, 1):
+        name = dataset_display_name(dataset, number)
         try:
             for record in tile_records(dataset):
                 if not record.get('excluded') and record.get('native_filename'):
-                    result.append((dataset['name'] + ' / ' + record['filename'],
+                    result.append((name + ' / ' + record['filename'],
                                    dict(kind='tile', id=dataset['id'], tile_name=record['filename'])))
         except (OSError, ValueError):
             continue
@@ -82,7 +87,7 @@ def read_annotation_region(project, target, channel, plane, bounds, *, microscop
         except BufferError as error:
             raise ValueError(tr('This TIFF needs a full decode larger than 64 MiB. Use an uncompressed TIFF or a prepared native tile.')) from error
         context.update(source_id=source['id'], experiment_id=source.get('experiment_id'),
-                       source_name=source['name'], image_path=str(path))
+                       source_name=source.get('name') or path.name, image_path=str(path))
         valid = np.ones(image.shape, bool)
     else:
         dataset = project.get_dataset(target['id'])
@@ -123,7 +128,7 @@ def read_annotation_region(project, target, channel, plane, bounds, *, microscop
         context.update(dataset_id=dataset['id'], tile_name=Path(record['filename']).stem,
                        source_id=dataset.get('source_id'),
                        experiment_id=dataset.get('experiment_id') or source.get('experiment_id'),
-                       source_name=dataset['name'], image_path=str(path),
+                       source_name=dataset.get('name') or Path(dataset['path']).name, image_path=str(path),
                        active_edit=record.get('edit_reference'), transform=deepcopy(transform),
                        validity_path=str(mask_path), validity_revision=list(mask_before),
                        channel=settings.get('channel', 0),
@@ -270,8 +275,7 @@ class TrainingEditor(QtWidgets.QDialog):
         outer = QtWidgets.QVBoxLayout(self)
         row = QtWidgets.QHBoxLayout()
         self.targets = QtWidgets.QComboBox()
-        targets = ([(source['name'], dict(kind='source', id=source['id'])) for source in project.sources]
-                   if microscopy else annotation_targets(project))
+        targets = annotation_targets(project, microscopy=microscopy)
         for label, target in targets:
             self.targets.addItem(label, target)
             if target['kind'] == 'source' and target['id'] == source_id:
@@ -1582,13 +1586,15 @@ class TrainingEditor(QtWidgets.QDialog):
             self._prompt_items.append(rectangle)
 
     def _build_sam(self, settings, controls):
-        from .sam_backend import SAM_PROFILES, installed_worker_python
+        from .sam_backend import SAM_PROFILES, installed_model_files, installed_worker_python
         self.sam_panel = QtWidgets.QGroupBox('SAM')
         prompt_layout = QtWidgets.QVBoxLayout(self.sam_panel)
         controls.addWidget(self.sam_panel)
         form = settings
         self.sam_profile=QtWidgets.QComboBox()
         for profile, spec in SAM_PROFILES.items():
+            if profile == 'sam3' and installed_model_files(profile, self.project.workspace) is None:
+                continue
             self.sam_profile.addItem(spec['label'], (spec['backend'],profile))
             if self.microscopy and profile == MICROSCOPY_DEFAULTS['sam_profile']:
                 self.sam_profile.setCurrentIndex(self.sam_profile.count() - 1)
@@ -1791,15 +1797,28 @@ class TrainingEditor(QtWidgets.QDialog):
 
     def _restore_settings(self, settings):
         from .project_relocation import resolve_project_path
-        from .sam_backend import installed_model_files, installed_worker_python
+        from .sam_backend import SAM_PROFILES, has_sam3_bundle, installed_model_files, installed_worker_python
         profile = settings.get('profile') or ['micro_sam',DEFAULTS['sam_profile']]
+        checkpoint = resolve_project_path(self.project, settings.get('checkpoint') or '')
+        if profile == ['sam3', 'sam3']:
+            if not has_sam3_bundle(checkpoint):
+                installed = installed_model_files('sam3', self.project.workspace)
+                if installed is None:
+                    return
+                checkpoint = installed['checkpoint']
+            spec = SAM_PROFILES['sam3']
+            if self.sam_profile.findText(spec['label']) < 0:
+                self.sam_profile.addItem(spec['label'], tuple(profile))
         for i in range(self.sam_profile.count()):
             if list(self.sam_profile.itemData(i)) == profile:
                 self.sam_profile.setCurrentIndex(i)
                 break
+        else:
+            return
         self.device.setCurrentText(settings.get('device', DEFAULTS['sam_device']))
         python = settings.get('python') or installed_worker_python(self.device.currentText(),profile=profile[1])
-        for field,value in ((self.sam_python,python),(self.sam_checkpoint,settings.get('checkpoint')),(self.sam_decoder,settings.get('decoder'))):
+        self.sam_checkpoint.setText(checkpoint)
+        for field,value in ((self.sam_python,python),(self.sam_decoder,settings.get('decoder'))):
             field.setText(resolve_project_path(self.project,value or ''))
         self.auto_preview.setChecked(settings.get('auto_preview',DEFAULTS['sam_auto_preview']) is True)
         installed = installed_model_files(profile[1],self.project.workspace)

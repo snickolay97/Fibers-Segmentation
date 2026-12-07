@@ -4,6 +4,7 @@ from pathlib import Path
 import sqlite3
 
 from .i18n import register_translations, tr
+from .project_display import dataset_display_name, source_display_name
 from .qt import QtCore, QtGui, QtWidgets
 from .table_style import configure_table
 from .storage_names import version_path
@@ -49,10 +50,8 @@ _TEXT = {
         'כאן מקוטלגים מטא־נתונים שמורים של הפרויקט. JSON נשאר המקור הקובע. תמונות, מסכות, תוויות ידניות, CSV של מדידות ומודלים נשמרים בנפרד. לגיבוי מלא סגרו את SoLoData והעתיקו את כל תיקיית הפרויקט.'),
     'Saved datasets': ('Сохранённые наборы', 'מערכים שמורים'),
     'Saved history': ('Сохранённая история', 'היסטוריה שמורה'),
-    'Dataset ID': ('ID набора', 'מזהה מערך'),
     'Dataset name': ('Название набора', 'שם המערך'),
     'Saved status': ('Сохранённое состояние', 'מצב שמור'),
-    'Source ID': ('ID исходника', 'מזהה מקור'),
     'Event time (UTC)': ('Время события (UTC)', 'זמן האירוע (UTC)'),
     'Action key': ('Ключ действия', 'מפתח הפעולה'),
     'Previous page': ('Предыдущая страница', 'העמוד הקודם'),
@@ -277,29 +276,41 @@ class DatabaseDialog(QtWidgets.QDialog):
         self.offset = max(0, self.offset + direction * self.PAGE_SIZE)
         self.refresh(check_integrity=False)
 
+    def _page_values(self, kind):
+        if kind == 'history':
+            events = self.project.history[self.offset:self.offset + self.PAGE_SIZE]
+            datasets = self.catalog.linked_records('datasets', (event.get('dataset_id') for event in events))
+            names = {key: dataset_display_name(record, record['number']) for key, record in datasets.items()}
+            return [(event.get('time', ''), event.get('action', ''), names.get(event.get('dataset_id'), '—'))
+                    for event in events]
+        datasets = self.catalog.records('datasets', offset=self.offset, limit=self.PAGE_SIZE)
+        sources = self.catalog.linked_records('sources', (record.get('source_id') for record in datasets))
+        names = {key: source_display_name(record, record['number']) for key, record in sources.items()}
+        return [(dataset_display_name(record, number), record.get('status') or '—',
+                 names.get(record.get('source_id'), '—'))
+                for number, record in enumerate(datasets, self.offset + 1)]
+
     def _load_page(self):
         kind = self.kind.currentData()
         total = self.report.get('counts', {}).get(kind, 0)
         self.offset = min(self.offset, max(0, (total - 1) // self.PAGE_SIZE * self.PAGE_SIZE))
-        fields = ('id', 'name', 'status', 'source_id') if kind == 'datasets' else ('time', 'action', 'dataset_id')
-        titles = ('Dataset ID', 'Dataset name', 'Saved status', 'Source ID') if kind == 'datasets' else (
-            'Event time (UTC)', 'Action key', 'Dataset ID')
+        titles = ('Dataset name', 'Saved status', 'Source TIFF') if kind == 'datasets' else (
+            'Event time (UTC)', 'Action key', 'Dataset name')
         rows = []
         if self.report['state'] == 'current':
             try:
-                rows = (self.project.history[self.offset:self.offset+self.PAGE_SIZE] if kind == 'history'
-                        else self.catalog.records(kind, offset=self.offset, limit=self.PAGE_SIZE))
+                rows = self._page_values(kind)
             except (OSError, ValueError, sqlite3.Error) as error:
                 self.report.update(state='unavailable', error=str(error))
                 self.backup_button.setEnabled(False)
                 self.rebuild_button.setEnabled(True)
                 self.state.setText(tr('SQLite catalog: unavailable') + '\n' + tr(str(error)))
-        self.table.setColumnCount(len(fields))
+        self.table.setColumnCount(len(titles))
         self.table.setHorizontalHeaderLabels([tr(title) for title in titles])
         self.table.setRowCount(len(rows))
-        for i, item in enumerate(rows):
-            for j, field in enumerate(fields):
-                self.table.setItem(i, j, QtWidgets.QTableWidgetItem(str(item.get(field, ''))))
+        for i, values in enumerate(rows):
+            for j, value in enumerate(values):
+                self.table.setItem(i, j, QtWidgets.QTableWidgetItem(str(value)))
         self.table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch)
         self.page_label.setText(tr('Rows {first}–{last} of {total}',
                                    first=self.offset + 1 if rows else 0,

@@ -29,6 +29,10 @@ class Sam3BundleTests(unittest.TestCase):
                 (folder / name).write_bytes(name.encode())
             selected = installed_model_files('sam3', root, application_root=root)
             self.assertEqual(Path(selected['checkpoint']), folder.resolve())
+            weight_file = folder / 'model.safetensors'
+            weight_file.write_bytes(b'')
+            self.assertIsNone(installed_model_files('sam3', root, application_root=root))
+            weight_file.write_bytes(b'synthetic weights')
             before = model.identity()
             for name in SAM3_REQUIRED_FILES:
                 (folder / name).write_bytes(b'modified')

@@ -9,6 +9,7 @@ from .i18n import register_translations, tr
 from .input_safety import install_parameter_wheel_guard
 from .model_evaluation import FOREST_TREE_COUNT_RANGE
 from .model_evaluation_ui import _class_name
+from .project_display import dataset_display_name
 from .qt import QtCore, QtGui, QtWidgets
 
 
@@ -69,12 +70,12 @@ class PixelSegmentationDialog(QtWidgets.QDialog):
         self.datasets = QtWidgets.QListWidget()
         train_layout.addWidget(self.datasets, 1)
         current_id = dataset['id'] if dataset else None
-        for source in project.datasets:
-            if not source.get('results_current'):
+        for number, record in enumerate(project.datasets, 1):
+            if not record.get('results_current'):
                 continue
-            item = QtWidgets.QListWidgetItem(source['name'])
-            item.setData(QtCore.Qt.ItemDataRole.UserRole, source['id'])
-            item.setCheckState(QtCore.Qt.CheckState.Checked if source['id'] == current_id
+            item = QtWidgets.QListWidgetItem(dataset_display_name(record, number))
+            item.setData(QtCore.Qt.ItemDataRole.UserRole, record['id'])
+            item.setCheckState(QtCore.Qt.CheckState.Checked if record['id'] == current_id
                                else QtCore.Qt.CheckState.Unchecked)
             self.datasets.addItem(item)
         classes = QtWidgets.QGridLayout()

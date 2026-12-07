@@ -6,6 +6,7 @@ import json
 import math
 from numbers import Real
 import os
+import stat
 import subprocess
 import threading
 import time
@@ -76,6 +77,17 @@ class SamError(RuntimeError):
         self.code = code
 
 
+def has_sam3_bundle(folder):
+    """Check for the local SAM 3 bundle without loading its weights."""
+    if not folder:
+        return False
+    try:
+        files = ((Path(folder) / name).stat() for name in SAM3_REQUIRED_FILES)
+        return all(stat.S_ISREG(file.st_mode) and file.st_size > 0 for file in files)
+    except OSError:
+        return False
+
+
 @dataclass(frozen=True)
 class SamModel:
     backend: str
@@ -97,7 +109,7 @@ class SamModel:
     def identity(self):
         if self.backend == 'sam3':
             folder = Path(self.checkpoint or '')
-            if not self.checkpoint or not all((folder / name).is_file() for name in SAM3_REQUIRED_FILES):
+            if not has_sam3_bundle(self.checkpoint):
                 raise SamError('Select the SAM 3 folder containing model.safetensors, config.json and processor_config.json.',
                                'checkpoint')
             return dict(backend=self.backend, profile=self.profile, device=self.device,
@@ -373,7 +385,7 @@ def installed_model_files(profile, workspace, *, application_root=None):
     for folder in folders:
         checkpoint = folder / OFFICIAL_WEIGHTS[profile]['filename']
         if profile == 'sam3':
-            if all((checkpoint / name).is_file() for name in SAM3_REQUIRED_FILES):
+            if has_sam3_bundle(checkpoint):
                 return dict(checkpoint=str(checkpoint.resolve()), decoder=None)
             continue
         if not checkpoint.is_file():

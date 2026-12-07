@@ -9,6 +9,7 @@ from .input_safety import install_parameter_wheel_guard
 from .model_evaluation_ui import _class_name, _fill, _table
 from .model_names import model_display_name
 from .object_labels import object_key
+from .project_display import dataset_display_name
 from .qt import QtCore, QtGui, QtWidgets
 from .widgets import ImageViewer
 
@@ -166,9 +167,9 @@ class PredictionSetupDialog(_ReviewDialog):
                     self.models.addItem(f'{report.parent.name} · {model_display_name(report, model)}', choice)
                     if choice == preferred_model:
                         self.models.setCurrentIndex(self.models.count() - 1)
-        for dataset in project.datasets:
+        for number, dataset in enumerate(project.datasets, 1):
             if dataset.get('last_csv') and dataset.get('results_current'):
-                self.datasets.addItem(dataset['name'], dataset['id'])
+                self.datasets.addItem(dataset_display_name(dataset, number), dataset['id'])
                 if dataset['id'] == project.active_dataset_id:
                     self.datasets.setCurrentIndex(self.datasets.count() - 1)
         form.addRow(tr('Saved model'), self.models)

@@ -199,6 +199,20 @@ class ProjectCatalog:
             self._fresh(connection)
             return [json.loads(row[0]) for row in connection.execute(query, parameters + [limit, offset])]
 
+    def linked_records(self, kind, identifiers):
+        """Resolve the names and one-based positions referenced by a browser page."""
+        key = {'sources': 'source_id', 'datasets': 'dataset_id'}[kind]
+        keys = {item for item in identifiers if item}
+        if not keys:
+            return {}
+        placeholders = ','.join('?' for _ in keys)
+        query = (f'SELECT {key} AS id, position + 1 AS number, name, path FROM {kind} '
+                 f'WHERE {key} IN ({placeholders})')
+        with closing(self._connect(readonly=True)) as connection, connection:
+            connection.execute('BEGIN')
+            self._fresh(connection)
+            return {row['id']: dict(row) for row in connection.execute(query, tuple(keys))}
+
     def backup(self, destination):
         """Create a new metadata-only backup with matching JSON and SQLite bytes.
 

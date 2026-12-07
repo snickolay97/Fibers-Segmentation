@@ -285,7 +285,9 @@ class DesktopTests(unittest.TestCase):
             self.window.refresh_project()
             self.assertEqual(self.window.dataset_combo.currentData(), "b123456")
             self.assertTrue(self.window.dataset_combo.isEnabled())
-            self.assertNotEqual(self.window.dataset_combo.itemText(0), self.window.dataset_combo.itemText(1))
+            self.assertEqual([self.window.dataset_combo.itemText(i).split(' · ')[0] for i in range(2)],
+                             ['1. same', '2. same'])
+            self.assertNotIn('a12345', self.window.dataset_combo.itemText(0))
             self.window.dataset_combo.setCurrentIndex(0)
             self.assertEqual(Project.load(self.project.path).active_dataset_id, "a123456")
 

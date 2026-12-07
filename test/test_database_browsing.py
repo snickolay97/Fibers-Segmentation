@@ -77,7 +77,7 @@ class DatabaseBrowsingTests(unittest.TestCase):
             self.assertEqual(status.call_args.kwargs, {'check_integrity': True})
             dialog.next.click()
             self.assertEqual(status.call_args.kwargs, {'check_integrity': False})
-            self.assertEqual(dialog.table.item(0, 0).text(), '100')
+            self.assertEqual(dialog.table.item(0, 0).text(), '101. Dataset 100')
             dialog.kind.setCurrentIndex(1)
             self.assertEqual(status.call_args.kwargs, {'check_integrity': False})
             dialog.refresh()

@@ -27,6 +27,7 @@ from src.app_settings import PipelineSettings, search_window_end_range, straight
 from src.default_settings import FACTORY_DEFAULTS, STRAIGHT_SHIFT_FIELDS, TIFF_VIEW_DEFAULTS, TILE_VIEW_DEFAULTS
 from src.image_io import fit_image_size
 from .settings_safety import recover_project_settings
+from .project_display import dataset_display_name, source_display_name
 from .help_center import HelpCenter
 from .parameter_reference import parameter_entry
 from .model_evaluation_ui import ModelEvaluationPage
@@ -1801,7 +1802,7 @@ class MainWindow(QtWidgets.QMainWindow):
             checked.setCheckState(selected_sources.get(source_id, QtCore.Qt.CheckState.Checked))
             checked.setData(QtCore.Qt.ItemDataRole.UserRole, source_id)
             self.source_table.setItem(row, 0, checked)
-            values = [source.get("name", Path(source.get("path", "")).name),
+            values = [source_display_name(source, row + 1),
                       _display(source.get("shape")), source.get("axes", "—"),
                       source.get("dtype", "—"), status_name(source.get("status", "new"), source.get("status", tr("Новый")))]
             for column, value in enumerate(values, 1):
@@ -1812,8 +1813,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.source_table.horizontalHeader().setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.Stretch)
         self.preview_source_combo.blockSignals(True)
         self.preview_source_combo.clear()
-        for source in self.project.sources:
-            self.preview_source_combo.addItem(source['name'], source['id'])
+        for number, source in enumerate(self.project.sources, 1):
+            self.preview_source_combo.addItem(source_display_name(source, number), source['id'])
         index = self.preview_source_combo.findData(self._preview_source_id)
         self.preview_source_combo.setCurrentIndex(max(0,index))
         self._set_preview_source(self.preview_source_combo.currentData())
@@ -1821,8 +1822,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.preview_source_combo.setEnabled(bool(self.project.sources) and not self._busy)
         self.dataset_combo.blockSignals(True)
         self.dataset_combo.clear()
-        for dataset in self.project.datasets:
-            label = f"{dataset.get('name', dataset['id'])} · {dataset['id'][:6]} · {status_name(dataset.get('status', 'ready'))}"
+        for number, dataset in enumerate(self.project.datasets, 1):
+            label = f"{dataset_display_name(dataset, number)} · {status_name(dataset.get('status', 'ready'))}"
             self.dataset_combo.addItem(label, dataset["id"])
             self.dataset_combo.setItemData(self.dataset_combo.count()-1, dataset.get("path", ""), QtCore.Qt.ItemDataRole.ToolTipRole)
         wanted = self.project.active_dataset_id
@@ -2660,7 +2661,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.service.mark_reviewed(self.project, dataset["id"])
                 self._dataset_changed()
                 self.sidebar.setCurrentRow(3)
-                self._log(tr("Проверка тайлов завершена: ") + dataset.get("name", dataset["id"]))
+                self._log(tr("Проверка тайлов завершена: ") + dataset_display_name(dataset, self.dataset_combo.currentIndex() + 1))
             except Exception as exc:
                 self._error(exc)
 

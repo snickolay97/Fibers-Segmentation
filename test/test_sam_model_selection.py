@@ -73,6 +73,10 @@ class InstalledModelUiTests(unittest.TestCase):
         QtCore.QCoreApplication.sendPostedEvents(self.editor, QtCore.QEvent.Type.DeferredDelete)
         self.app.processEvents()
 
+    def reopen(self, **options):
+        self.dispose()
+        self.editor = TrainingEditor(self.project, **options)
+
     def test_annotate_can_select_installed_weights_and_automatic_mode(self):
         profile = 'vit_b_lm'
         folder = Path(self.project.workspace) / 'models' / 'sam'
@@ -106,6 +110,7 @@ class InstalledModelUiTests(unittest.TestCase):
         editor = TrainingEditor(self.project, source_id=source['id'], initial_tab='dataset')
         try:
             self.assertEqual(editor.targets.currentData(), {'kind': 'source', 'id': source['id']})
+            self.assertEqual(editor.targets.currentText(), '2. second.tif')
             self.assertEqual(editor.tabs.tabText(editor.tabs.currentIndex()), tr('Dataset'))
         finally:
             editor.close()
@@ -123,6 +128,7 @@ class InstalledModelUiTests(unittest.TestCase):
                     (checkpoint / name).write_bytes(b'snapshot selection fixture')
             else:
                 checkpoint.write_bytes(b'file selection fixture; not model weights')
+        self.reopen()
         before = Path(self.project.path).read_bytes()
         with (patch('src.desktop.sam_backend.SamJob', side_effect=AssertionError('inference')),
               patch('src.desktop.sam_backend.download_official', side_effect=AssertionError('network'))):
@@ -184,6 +190,11 @@ class InstalledModelUiTests(unittest.TestCase):
         self.assertTrue(self.editor.status.text())
 
     def test_sam3_uses_dedicated_runtime_folder_picker_and_setup_help(self):
+        bundle = Path(self.project.workspace) / 'models' / 'sam' / 'sam3'
+        bundle.mkdir(parents=True)
+        for name in SAM3_REQUIRED_FILES:
+            (bundle / name).write_bytes(b'synthetic SAM3 bundle')
+        self.reopen()
         index = next(i for i in range(self.editor.sam_profile.count())
                      if self.editor.sam_profile.itemData(i)[1] == 'sam3')
         self.editor.sam_python.setText('cpu/python.exe')
@@ -207,6 +218,39 @@ class InstalledModelUiTests(unittest.TestCase):
             self.assertFalse(self.editor.download_weights.isHidden())
             self.assertEqual(self.editor.sam_help.text(), '?')
             self.assertEqual(self.editor.sam_python.text(), 'cuda/python.exe')
+
+    def test_sam3_requires_a_complete_installed_or_saved_bundle(self):
+        workspace = Path(self.project.workspace)
+        models = workspace / 'models'
+        models.mkdir(exist_ok=True)
+        custom = workspace / 'custom-tracker'
+        custom.mkdir()
+        settings = dict(profile=['sam3', 'sam3'], checkpoint=str(custom),
+                        python='tracker/python.exe', device='cuda')
+        def discover(profile, workspace):
+            return installed_model_files(profile, workspace, application_root=workspace)
+
+        with patch('src.desktop.sam_backend.installed_model_files', side_effect=discover):
+            for microscopy in (False, True):
+                with self.subTest(microscopy=microscopy):
+                    prefs = models / ('microscopy_sam_settings.json' if microscopy else 'sam_settings.json')
+                    prefs.write_text(json.dumps(settings), encoding='utf-8')
+                    raw = prefs.read_bytes()
+                    for name in SAM3_REQUIRED_FILES[:-1]:
+                        (custom / name).write_bytes(b'local test fixture')
+                    self.reopen(microscopy=microscopy)
+                    combo = self.editor.sam_profile
+                    self.assertEqual(combo.findText('SAM 3 · Meta'), -1)
+                    self.assertEqual(combo.currentData()[1], 'vit_b_lm' if microscopy else 'vit_b')
+                    self.assertEqual(self.editor.sam_checkpoint.text(), '')
+                    self.assertNotEqual(self.editor.sam_python.text(), settings['python'])
+                    (custom / SAM3_REQUIRED_FILES[-1]).write_bytes(b'local test fixture')
+                    self.reopen(microscopy=microscopy)
+                    self.assertEqual(self.editor.sam_profile.currentData()[1], 'sam3')
+                    self.assertEqual(self.editor.sam_checkpoint.text(), str(custom))
+                    self.assertEqual(self.editor.sam_python.text(), settings['python'])
+                    self.assertEqual(prefs.read_bytes(), raw)
+                    (custom / SAM3_REQUIRED_FILES[-1]).unlink()
 
     def test_copied_project_model_preferences_relocate_owned_paths_only(self):
         original = Path(self.project.workspace)

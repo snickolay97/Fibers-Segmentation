@@ -6,6 +6,7 @@ import re
 
 from .i18n import tr
 from .project import atomic_json
+from .project_display import source_display_name
 from .segmentation_lock import OperationLock
 from .storage_names import version_file
 
@@ -58,9 +59,10 @@ def edit_groups(parent, project):
     table.setHorizontalHeaderLabels([tr('Source TIFF'), tr('Experiment group')])
     table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch)
     for row, source in enumerate(sources):
-        label = QtWidgets.QTableWidgetItem(source.get('name') or source['id'])
+        label = QtWidgets.QTableWidgetItem(source_display_name(source, row + 1))
         label.setFlags(label.flags() & ~QtCore.Qt.ItemFlag.ItemIsEditable)
-        label.setToolTip(str(source.get('path') or source['id']))
+        if source.get('path'):
+            label.setToolTip(str(source['path']))
         table.setItem(row, 0, label)
         table.setItem(row, 1, QtWidgets.QTableWidgetItem(previous['assignments'].get(source['id'], '')))
     layout.addWidget(table)
