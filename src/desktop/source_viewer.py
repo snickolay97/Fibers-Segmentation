@@ -29,7 +29,7 @@ _TEXT = {
         'גררו לניווט ב־TIFF. השתמשו בגלגלת לזום או לחצו על מפת הניווט למעבר מהיר.'),
     'Display resolution': ('Разрешение просмотра', 'רזולוציית תצוגה'),
     'Up to {size} px': ('До {size} пкс', 'עד {size} פיקסלים'),
-    'Source pixels': ('Исходные пиксели', 'פיקסלי מקור'),
+    'Source pixels': ('Исходные пиксели', 'פיקסלים במקור'),
     'Loading visible area…': ('Загружается видимая область…', 'האזור הגלוי נטען…'),
     '{percent} of source scale': ('{percent} от исходного масштаба', '{percent} מקנה המידה המקורי'),
     'At 100%, one TIFF pixel uses one physical display pixel.': (

@@ -43,6 +43,8 @@ class DesktopTests(unittest.TestCase):
         self.window.close()
         QtCore.QThreadPool.globalInstance().waitForDone(5000)
         self.app.processEvents()
+        self.window.deleteLater()
+        QtCore.QCoreApplication.sendPostedEvents(self.window, QtCore.QEvent.Type.DeferredDelete)
         self.temporary.cleanup()
 
     def pump_until(self, predicate, timeout=25):
@@ -68,7 +70,9 @@ class DesktopTests(unittest.TestCase):
 
     def test_empty_project_and_settings_are_valid_without_processing(self):
         from src.app_settings import PipelineSettings
-        self.assertEqual(self.window.pages.count(), 7)
+        self.assertEqual(self.window.pages.count(), 6)
+        self.assertEqual(self.window.sidebar.count(), self.window.pages.count())
+        self.assertIs(self.window.pages.widget(4), self.window.analytics)
         self.assertIs(self.window.pages.widget(5), self.window.model_evaluation)
         self.assertEqual(self.window.source_table.rowCount(), 0)
         self.assertEqual(self.window.dataset_combo.count(), 0)
@@ -227,7 +231,7 @@ class DesktopTests(unittest.TestCase):
         window = MainWindow(second, preferences=self.preferences)
         try:
             self.assertEqual(window.language, "en")
-            self.assertEqual(window.page_title.text(), "Sources")
+            self.assertEqual(window.page_title.text(), "Data")
             self.assertEqual(window.dataset_combo.placeholderText(), "No prepared datasets")
             self.assertFalse(window.dataset_combo.isEnabled())
             self.assertIn("prepare", window.dataset_status.text().lower())
@@ -250,7 +254,7 @@ class DesktopTests(unittest.TestCase):
         reopened = MainWindow(Project.load(second.path), preferences=self.preferences)
         try:
             self.assertEqual(reopened.language, "ru")
-            self.assertEqual(reopened.page_title.text(), "Исходники")
+            self.assertEqual(reopened.page_title.text(), "Данные")
         finally:
             reopened.close()
 
@@ -299,7 +303,8 @@ class DesktopTests(unittest.TestCase):
         start.assert_called_once_with("connect", dataset_path=str(self.folder / "dataset"))
 
     def test_training_export_stays_visible_outside_classification_scroll(self):
-        self.window.sidebar.setCurrentRow(4)
+        self.window.sidebar.setCurrentRow(3)
+        self.window.object_modes.setCurrentIndex(3)
         self.window.show_log.setChecked(False)
         self.window.show()
         self.app.processEvents()

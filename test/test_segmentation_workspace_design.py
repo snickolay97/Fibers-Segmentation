@@ -24,12 +24,12 @@ class SegmentationWorkspaceDesignTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
-    def test_sam_actions_are_visible_on_their_workflow_pages(self):
+    def test_mask_editor_and_sam_training_are_visible_on_their_workflow_pages(self):
         self.addCleanup(set_language, get_language())
         labels = {
-            'en': ('SAM masks…', 'SAM data and fine-tuning…'),
-            'ru': ('Маски с SAM…', 'Данные и дообучение SAM…'),
-            'he': ('מסכות עם SAM…', 'נתונים וכוונון SAM…'),
+            'en': ('Mask editor…', 'SAM data and fine-tuning…'),
+            'ru': ('Редактор масок…', 'Данные и дообучение SAM…'),
+            'he': ('עורך המסכות…', 'נתונים וכוונון SAM…'),
         }
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder)
@@ -100,6 +100,13 @@ class SegmentationWorkspaceDesignTests(unittest.TestCase):
                     with self.subTest(language=language):
                         window.set_language(language, persist=False)
                         self.app.processEvents()
+                        settings = window._workspaces['segmentation'].panels['settings']
+                        if settings.isHidden():
+                            toggle = window.objects_page.settings
+                            self.assertTrue(toggle.isVisible())
+                            toggle.click()
+                        self.app.processEvents()
+                        self.assertTrue(settings.isVisible())
                         review = window.segmentation_review
                         tab_bar = review.tabs.tabBar()
                         comparison_tab = tab_bar.tabRect(review.tabs.indexOf(review.comparison))
@@ -109,7 +116,9 @@ class SegmentationWorkspaceDesignTests(unittest.TestCase):
                         button = review.label_button
                         self.assertTrue(button.visibleRegion().contains(button.rect()))
                 window.segmentation_review.label_button.click()
-                self.assertEqual(window.sidebar.currentRow(), 4)
+                self.assertEqual(window.sidebar.currentRow(), 3)
+                self.assertEqual(window.object_modes.currentIndex(), 3)
+                self.assertTrue(window.object_gallery.isVisible())
             finally:
                 window.close()
                 window.deleteLater()
@@ -151,7 +160,9 @@ class SegmentationWorkspaceDesignTests(unittest.TestCase):
                                 self.assertGreater(review.tabs.width(), review.list.width())
                 review = window.segmentation_review
                 QTest.mouseClick(review.label_button, QtCore.Qt.MouseButton.LeftButton)
-                self.assertEqual(window.sidebar.currentRow(), 4)
+                self.assertEqual(window.sidebar.currentRow(), 3)
+                self.assertEqual(window.object_modes.currentIndex(), 3)
+                self.assertTrue(window.object_gallery.isVisible())
             finally:
                 window.close()
                 window.deleteLater()

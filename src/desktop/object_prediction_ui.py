@@ -15,7 +15,7 @@ from .widgets import ImageViewer
 
 
 _TEXT = {
-    'Review new objects…': ('Проверка новых объектов…', 'בדיקת עצמים חדשים…'),
+    'Class predictions…': ('Прогноз классов…', 'חיזוי מחלקות…'),
     'Apply a saved model to measured objects without a manual class. Choose tiles or saved masks.': (
         'Примените сохранённую модель к измеренным объектам без ручного класса. Выберите тайлы или сохранённые маски.',
         'החילו מודל שמור על עצמים מדודים ללא מחלקה ידנית. בחרו אריחים או מסכות שמורות.'),
@@ -79,9 +79,9 @@ _TEXT = {
     'Predict on checked masks': ('Получить прогнозы для отмеченных масок', 'חיזוי למסכות המסומנות'),
     'Select all masks': ('Выбрать все маски', 'בחירת כל המסכות'),
     'Clear mask selection': ('Снять выделение масок', 'ניקוי בחירת המסכות'),
-    'No saved unclassified masks. Save masks in Object labeling first.': (
-        'Нет сохранённых масок без класса. Сначала отметьте маски в «Разметке объектов».',
-        'אין מסכות שמורות ללא מחלקה. סמנו תחילה מסכות בסיווג עצמים.'),
+    'No unclassified masks in the queue. Add masks under Objects → Classes.': (
+        'В очереди нет масок без класса. Добавьте их в разделе «Объекты → Классы».',
+        'אין בתור מסכות ללא מחלקה. הוסיפו מסכות בכרטיסיית המחלקות בדף העצמים.'),
     'Resize or maximize this window and drag the divider. Select a row to preview it; checkboxes choose what to predict.': (
         'Измените размер или разверните окно; перетаскивайте разделитель. Выберите строку для просмотра, отметьте флажками объекты для прогноза.',
         'שנו את גודל החלון או הגדילו אותו וגררו את המחיצה. בחרו שורה לתצוגה וסמנו בתיבות את הפריטים לחיזוי.'),
@@ -100,7 +100,7 @@ _DECISIONS = {'correct': 'Correct prediction', 'incorrect': 'Incorrect predictio
 class _ReviewDialog(QtWidgets.QDialog):
     def __init__(self, parent):
         super().__init__(parent)
-        self.setWindowTitle(tr('Review new objects…'))
+        self.setWindowTitle(tr('Class predictions…'))
         self.setWindowFlag(QtCore.Qt.WindowType.WindowMaximizeButtonHint, True)
         self.setSizeGripEnabled(True)
         self._help = None
@@ -292,7 +292,7 @@ class PredictionSetupDialog(_ReviewDialog):
             button.setText(tr(key))
         self.predict.setText(tr('Predict on checked masks' if masks else 'Predict on checked tiles'))
         self.status.setText((self._pool_error or ('' if self.objects.count() else tr(
-            'No saved unclassified masks. Save masks in Object labeling first.'))) if masks else self._tile_status)
+            'No unclassified masks in the queue. Add masks under Objects → Classes.'))) if masks else self._tile_status)
         self.status.setVisible(bool(self.status.text()))
         widget = self.objects if masks else self.tiles
         if widget.currentRow() < 0 and widget.count():
@@ -577,7 +577,7 @@ class PredictionReviewDialog(_ReviewDialog):
             self.decisions = save_review(self.project, self.path, row['tile_name'], row['object_id'],
                                          decision, actual_class=actual_class)
         except (OSError, ValueError, TypeError, KeyError) as error:
-            QtWidgets.QMessageBox.warning(self, tr('Review new objects…'), str(error))
+            QtWidgets.QMessageBox.warning(self, tr('Class predictions…'), str(error))
             return
         self.objects.item(index).setText(self._item_text(row))
         self._show_caption(row)

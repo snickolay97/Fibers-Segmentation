@@ -28,14 +28,16 @@ register_translations({
     'Publish training masks from an active native tile. Source TIFF annotations can be exported for training.':
         'Публикуйте маски активного native-тайла. Разметку исходного TIFF можно экспортировать для обучения.',
     'Confirm at least one training object before publication.': 'Перед публикацией подтвердите хотя бы один обучающий объект.',
-    'The reviewed mask must be one 8-connected component, within validity, outside ignore, and must not touch other objects.':
-        'Проверенная маска должна быть одной 8-связной компонентой внутри validity, вне ignore и не касаться других объектов.',
     'The training region no longer matches active native pixels. Save the draft and reopen the active version.':
         'Область разметки не совпадает с активными native-пикселями. Сохраните черновик и откройте активную версию.',
     'Existing measurements are stale. Recalculate or restore the matching active tile version before publication.':
         'Существующие измерения устарели. Пересчитайте их или восстановите соответствующую версию тайла перед публикацией.',
     'Measurement publication is limited to 32 MP native tiles. Region training export remains available.':
         'Публикация измерений ограничена native-тайлами до 32 Мп. Экспорт области для обучения доступен.',
+    'Mask {name} must be a single connected region inside the valid area and outside ignored pixels.':
+        'Маска «{name}» должна быть одной связной областью в допустимых границах и вне исключённых пикселей.',
+    'Mask {name} touches or overlaps another object. Leave at least one pixel between objects, including diagonally.':
+        'Маска «{name}» касается другого объекта или перекрывает его. Оставьте зазор хотя бы в один пиксель, в том числе по диагонали.',
 })
 
 
@@ -46,6 +48,16 @@ def _read(path, flag):
     return result
 
 
+def measurement_ready(obj):
+    """Both reviews are required, including after a change to a confirmed mask."""
+    return obj['reviewed'] and obj['shape_reviewed'] and obj['class_id'] is not None
+
+
+def validate_publication(project, dataset_id, tile_name, session, expected_signature=None):
+    """Run the worker's checks without producing or changing measurement data."""
+    return _process_publication(project, dataset_id, tile_name, session, expected_signature, None, None, check_only=True)
+
+
 def publish_annotations(project, dataset_id, tile_name, session, expected_signature=None, progress=None, cancelled=None):
     """Append confirmed masks, preserving unchanged IDs and authoritative targets.
 
@@ -53,6 +65,11 @@ def publish_annotations(project, dataset_id, tile_name, session, expected_signat
     linked object reuses its measured ID; changing its pixels creates a new ID.
     All checks happen before publishing the new version or changing the project.
     """
+    return _process_publication(project, dataset_id, tile_name, session, expected_signature,
+                                progress, cancelled, check_only=False)
+
+
+def _process_publication(project, dataset_id, tile_name, session, expected_signature, progress, cancelled, *, check_only):
     from . import service
     from .segmentation_measurements import (
         annotation_origin, archive_measurement_input, archive_sam_proposal, commit_measurement, file_sha256,
@@ -104,7 +121,7 @@ def publish_annotations(project, dataset_id, tile_name, session, expected_signat
             or not np.array_equal(session.image, annotation_image)
             or not np.array_equal(session.valid, valid[y0:y1, x0:x1])):
         raise ValueError(tr('The training region no longer matches active native pixels. Save the draft and reopen the active version.'))
-    selected = [obj for obj in session.objects.values() if obj['reviewed']]
+    selected = [obj for obj in session.objects.values() if measurement_ready(obj)]
     if not selected:
         raise ValueError(tr('Confirm at least one training object before publication.'))
     if expected_signature is not None and dataset.get('measurement_signature') != expected_signature:
@@ -139,16 +156,16 @@ def publish_annotations(project, dataset_id, tile_name, session, expected_signat
     source_ids = {obj['id']: publication_inputs(project, session, obj, dataset, old_by_id, old_links)
                   for obj in selected}
     replaced_ids = set().union(*source_ids.values())
-    full_masks = {}
+    local_masks = {}
     for obj in selected:
         mask = np.asarray(obj['mask'], dtype=bool)
+        if type(obj['class_id']) is not int or obj['class_id'] not in range(6):
+            raise ValueError(tr('Choose one of the six classes before confirming the object.'))
         if (mask.shape != session.image.shape or component_count(mask) != 1
-                or np.any(mask & (~session.valid | session.ignore)) or type(obj['class_id']) is not int
-                or obj['class_id'] not in range(6)):
-            raise ValueError(tr('The reviewed mask must be one 8-connected component, within validity, outside ignore, and must not touch other objects.'))
-        full = np.zeros(image.shape, bool)
-        full[y0:y1, x0:x1] = mask
-        full_masks[obj['id']] = full
+                or np.any(mask & (~session.valid | session.ignore))):
+            raise ValueError(tr('Mask {name} must be a single connected region inside the valid area and outside ignored pixels.',
+                                name=session.object_display_name(obj['id'])))
+        local_masks[obj['id']] = mask
     occupancy = np.zeros(image.shape, np.uint8)
     for old in old_objects:
         if int(old['row']['Object_ID']) in replaced_ids:
@@ -156,13 +173,19 @@ def publish_annotations(project, dataset_id, tile_name, session, expected_signat
         yy, xx = np.nonzero(old['mask']); ox, oy = old['origin']
         occupancy[yy+oy, xx+ox] = 1
     batches, replacement_events = publication_batches(session, selected)
+    # Dilate on the native tile so neighbours outside the crop still count.
+    # Check split siblings against the same prior occupancy before adding them.
+    region = occupancy[y0:y1, x0:x1]
     for ids in batches:
-        mask = full_masks[ids[0]].copy()
-        for ident in ids[1:]:
-            mask |= full_masks[ident]
-        if np.any(mask & (cv2.dilate(occupancy, np.ones((3, 3), np.uint8)) > 0)):
-            raise ValueError(tr('The reviewed mask must be one 8-connected component, within validity, outside ignore, and must not touch other objects.'))
-        occupancy[mask] = 1
+        service._check_cancel(cancelled)
+        blocked = cv2.dilate(occupancy, np.ones((3, 3), np.uint8))[y0:y1, x0:x1] > 0
+        for ident in ids:
+            if np.any(local_masks[ident] & blocked):
+                raise ValueError(tr('Mask {name} touches or overlaps another object. Leave at least one pixel between objects, including diagonally.',
+                                    name=session.object_display_name(ident)))
+            region[local_masks[ident]] = 1
+    if check_only:
+        return [(session.object_display_name(obj['id']), sorted(source_ids[obj['id']])) for obj in selected]
     new_rows = [row for row in rows if not (row['Tile_Name'] == tile_name and int(row['Object_ID']) in replaced_ids)]
     max_id = max((int(obj['row']['Object_ID']) for obj in old_objects), default=0)
     replacements, mapping = [], {}
@@ -170,7 +193,8 @@ def publish_annotations(project, dataset_id, tile_name, session, expected_signat
                   if key not in {object_key(tile_name, ident) for ident in replaced_ids}}
     for obj in selected:
         service._check_cancel(cancelled)
-        mask = full_masks[obj['id']]
+        mask = np.zeros(image.shape, bool)
+        mask[y0:y1, x0:x1] = local_masks[obj['id']]
         parents = source_ids[obj['id']]
         old_id = next(iter(parents)) if len(parents)==1 else None
         old = old_by_id.get(old_id)

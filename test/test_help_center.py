@@ -208,6 +208,37 @@ class HelpCenterTests(unittest.TestCase):
                 interval = '\u2066[1125, 1400)\u2069' if language == 'he' else '[1125, 1400)'
                 self.assertIn(interval, self.help.details.toPlainText())
 
+    def test_object_tools_have_localized_navigation_and_context_help(self):
+        from src.desktop.help import help_text
+
+        for lang, pages, find, queue, ready in (
+            ('en', 'Data Preparation Tiles Objects Results Models',
+             'Find and measure objects', 'Queue for class prediction', 'Ready for measurement'),
+            ('ru', 'Данные Подготовка Тайлы Объекты Результаты Модели',
+             'Найти и измерить объекты', 'В очередь прогноза класса', 'Готово к измерениям'),
+            ('he', 'נתונים הכנה אריחים עצמים תוצאות מודלים',
+             'חיפוש ומדידת עצמים', 'הוספה לתור חיזוי מחלקה', 'מוכנים למדידה'),
+        ):
+            with self.subTest(language=lang):
+                self.help.retranslate(lang)
+                folders = self.help.navigation
+                for index, page in enumerate(pages.split()):
+                    self.assertEqual(folders.topLevelItem(index).text(0), f'{index + 1:02d} · {page}')
+                for key in ('object_workspace', 'object_features', 'refresh_results'):
+                    self.assertNotEqual(help_text(key, lang), help_text('unknown_key', lang))
+                self.help.open_topic('open_measurements')
+                self.assertEqual(self.help._current_topic, 'object_workspace')
+                self.assertIn(find, self.help.browser.toPlainText())
+                self.assertIn('topic:object_features', self.help.browser.toHtml())
+                self.help.open_topic('object_features')
+                self.assertIn('Aspect_Ratio', self.help.browser.toPlainText())
+                self.help.open_topic('refresh_results')
+                self.assertEqual(self.help._current_topic, 'results')
+                for topic, term in (('manual_types', queue), ('training_annotations', ready)):
+                    self.help.search.setText(term)
+                    self.assertIn(('topic', topic), self.nav_payloads())
+                    self.help.search.clear()
+
     def test_first_run_navigation_and_troubleshooting_search_in_each_language(self):
         for language, heading, query in (
             ('en', 'First run, step by step', 'empty dataset list'),

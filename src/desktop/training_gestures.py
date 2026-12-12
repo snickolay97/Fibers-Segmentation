@@ -8,6 +8,9 @@ from .mask_connection import footprint
 from .qt import QtCore, QtGui, QtWidgets
 
 
+SAM_PROPOSAL_RGB = (0, 205, 255)
+
+
 def annotation_overlay(session, proposal, bounds=None, *, preview_tool=None):
     """Compose annotation layers in display order, optionally after a brush passes."""
     if bounds is None:
@@ -36,9 +39,9 @@ def annotation_overlay(session, proposal, bounds=None, *, preview_tool=None):
         rgba[session.ignore[crop]] = (245, 80, 80, 160)
     if proposal is not None:
         if preview_tool == 'paint':
-            rgba[:] = (245, 65, 170, 180)
+            rgba[:] = (*SAM_PROPOSAL_RGB, 180)
         elif preview_tool != 'erase':
-            rgba[proposal[crop]] = (245, 65, 170, 180)
+            rgba[proposal[crop]] = (*SAM_PROPOSAL_RGB, 180)
     return rgba
 
 

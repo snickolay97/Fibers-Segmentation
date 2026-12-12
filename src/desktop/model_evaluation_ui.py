@@ -113,7 +113,7 @@ class ModelEvaluationPage(QtWidgets.QWidget):
         hint = QtWidgets.QLabel(tr('Select one measured dataset per TIFF. Enter the same group for related TIFFs. Imported tiles require a confirmed group.'))
         hint.setWordWrap(True)
         inputs.addWidget(hint)
-        controls = QtWidgets.QHBoxLayout()
+        controls = QtWidgets.QGridLayout()
         self.area = QtWidgets.QComboBox()
         self.area.addItem(tr('Area in source pixels²'), 'Area')
         self.area.addItem(tr('Area in µm²'), 'Area_um2')
@@ -124,15 +124,15 @@ class ModelEvaluationPage(QtWidgets.QWidget):
         self.cv.addItem(tr('Cross-validation off'), 0)
         for k in range(2, 11):
             self.cv.addItem(f'K = {k}', k)
-        for label, field, signal in [
+        for column, (label, field, signal) in enumerate([
             ('Area units', self.area, self.area.currentIndexChanged),
             ('Random seed', self.seed, self.seed.valueChanged),
             ('Training-only K-fold', self.cv, self.cv.currentIndexChanged),
-        ]:
-            controls.addWidget(QtWidgets.QLabel(tr(label)))
-            controls.addWidget(attach_help(field, 'model_evaluation'))
+        ]):
+            controls.addWidget(QtWidgets.QLabel(tr(label)), 0, column)
+            controls.addWidget(attach_help(field, 'model_evaluation'), 1, column)
+            controls.setColumnStretch(column, 1)
             signal.connect(self.invalidate)
-        controls.addStretch()
         inputs.addLayout(controls)
 
         evaluation_controls = QtWidgets.QHBoxLayout()
@@ -319,10 +319,6 @@ class ModelEvaluationPage(QtWidgets.QWidget):
         self.train.clicked.connect(lambda: self.start(False))
         actions.addWidget(self.preview)
         actions.addWidget(self.train)
-        self.prediction_review = QtWidgets.QPushButton(tr('Review new objects…'))
-        self.prediction_review.clicked.connect(lambda: self.window.open_prediction_review())
-        actions.addWidget(attach_help(self.prediction_review, 'object_prediction_review'))
-        actions.addWidget(help_label('object_prediction_review'))
         actions.addWidget(help_label('model_evaluation'))
         self.status = QtWidgets.QLabel()
         self.status.setWordWrap(True)
@@ -423,7 +419,6 @@ class ModelEvaluationPage(QtWidgets.QWidget):
         valid_classes = sum(field.isChecked() for field in self.train_classes.values()) >= 2
         self.preview.setEnabled(not busy and valid_classes and bool(self.training_file or self.datasets.rowCount()))
         self.train.setEnabled(not busy and bool(self.signature))
-        self.prediction_review.setEnabled(not busy)
         self.rename_model.setEnabled(not busy and self._model_artifact() is not None)
 
     def start(self, preview):

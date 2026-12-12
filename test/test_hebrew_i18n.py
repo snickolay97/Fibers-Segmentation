@@ -40,6 +40,9 @@ class HebrewTranslationTests(unittest.TestCase):
             self.assertEqual(i18n.tr('Тестовая страница восстановления',language='en'),'Test recovery page')
 
     def test_all_existing_ui_catalogs_have_hebrew_translations(self):
+        # Load the same dynamic catalogues in isolated runs as in the application.
+        from src.desktop import main_window
+
         required=set()
         for path in (ROOT/'src/desktop').glob('*.py'):
             if path.stem in ('hebrew','help_center','parameter_reference'):

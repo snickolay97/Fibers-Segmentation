@@ -60,7 +60,15 @@ class WorkspaceDesignTests(unittest.TestCase):
                 self.app.processEvents()
                 self.app.processEvents()
                 workspace = self.window._workspaces[stage]
-                self.assertGreater(workspace.panels[image_key].width(), workspace.panels['settings'].width() * 1.35)
+                image = workspace.panels[image_key]
+                settings = workspace.panels['settings']
+                self.assertTrue(image.isVisible())
+                if stage == 'segmentation':
+                    self.assertTrue(settings.isHidden())
+                    settings.toggleViewAction().trigger()
+                    self.app.processEvents()
+                self.assertTrue(settings.isVisible())
+                self.assertGreater(image.width(), settings.width() * 1.35)
 
     def test_project_menu_is_available_at_the_supported_window_size(self):
         for language in ('ru', 'he', 'en'):
@@ -75,6 +83,32 @@ class WorkspaceDesignTests(unittest.TestCase):
                     rectangle = QtCore.QRect(button.mapTo(self.window, QtCore.QPoint()), button.size())
                     self.assertTrue(self.window.rect().contains(rectangle))
                 self.assertIn('archiveProject', {action.objectName() for action in menu_button.menu().actions()})
+
+    def test_object_navigation_fits_the_minimum_window_in_each_language(self):
+        captions = {
+            'ru': (['Данные', 'Подготовка', 'Тайлы', 'Объекты', 'Результаты', 'Модели'],
+                   ['Маски', 'Классы', 'Признаки', 'Галерея']),
+            'he': (['נתונים', 'הכנה', 'אריחים', 'עצמים', 'תוצאות', 'מודלים'],
+                   ['מסכות', 'מחלקות', 'מאפיינים', 'גלריה']),
+            'en': (['Data', 'Preparation', 'Tiles', 'Objects', 'Results', 'Models'],
+                   ['Masks', 'Classes', 'Features', 'Gallery']),
+        }
+        self.window.resize(1050, 710)
+        self.window.sidebar.setCurrentRow(3)
+        for language, (pages, modes) in captions.items():
+            with self.subTest(language=language):
+                self.window.set_language(language, persist=False)
+                self.app.processEvents()
+                sidebar = self.window.sidebar
+                tabs = self.window.object_modes
+                self.assertEqual([sidebar.item(i).text() for i in range(sidebar.count())], pages)
+                self.assertEqual(self.window.page_title.text(), pages[3])
+                self.assertEqual([tabs.tabText(i) for i in range(tabs.count())], modes)
+                self.assertTrue(tabs.isVisible())
+                for index, caption in enumerate(modes):
+                    rect = tabs.tabRect(index)
+                    self.assertTrue(tabs.rect().contains(rect), caption)
+                    self.assertGreaterEqual(rect.width(), tabs.fontMetrics().horizontalAdvance(caption), caption)
 
     def test_large_preferred_scale_recovers_when_the_window_grows(self):
         self.window.set_language('ru')

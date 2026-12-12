@@ -71,9 +71,11 @@ class ManualWorkflowTests(unittest.TestCase):
                 dataset = window.selected_dataset()
                 source_csv = Path(dataset['last_csv'])
                 before = source_csv.read_bytes()
-                # Object labeling is a distinct stage before training and Results.
-                window.sidebar.setCurrentRow(4)
-                self.assertEqual(window.page_title.text(), 'Object labeling')
+                # The gallery is a view of the same objects, independent of model training.
+                window.sidebar.setCurrentRow(3)
+                window.object_modes.setCurrentIndex(3)
+                self.assertEqual(window.page_title.text(), 'Objects')
+                self.assertEqual(window.object_modes.tabText(window.object_modes.currentIndex()), 'Gallery')
                 self.assertGreaterEqual(len(window.results_table.rows), 6)
                 window.results_table.table.selectRow(0)
                 for expected, definition in enumerate(CANONICAL_MANUAL_CLASSES, 1):
@@ -104,12 +106,14 @@ class ManualWorkflowTests(unittest.TestCase):
 
                 chosen = window.results_table.selected_row()
                 window.set_language('ru')
-                self.assertEqual(window.page_title.text(), 'Разметка объектов')
+                self.assertEqual(window.page_title.text(), 'Объекты')
+                self.assertEqual(window.object_modes.tabText(window.object_modes.currentIndex()), 'Галерея')
                 self.assertEqual(window.results_table.selected_row()['Object_ID'], chosen['Object_ID'])
                 self.assertEqual(service.get_object_labels(window.selected_dataset())['assigned'], 6)
                 self.assertEqual(preferences.value('language'), 'ru')
                 window.set_language('en')
-                self.assertEqual(window.page_title.text(), 'Object labeling')
+                self.assertEqual(window.page_title.text(), 'Objects')
+                self.assertEqual(window.object_modes.tabText(window.object_modes.currentIndex()), 'Gallery')
 
                 # A second preparation version must be selectable and distinguishable.
                 settings['gamma'] = 1.3

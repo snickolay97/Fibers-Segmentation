@@ -14,14 +14,14 @@ from .qt import QtCore, QtGui, QtWidgets
 
 
 _TEXT = {
-    'Pixel segmentation…': ('Сегментация по пикселям…', 'פילוח לפי פיקסלים…'),
+    'Pixel class map…': ('Карта классов пикселей…', 'מפת מחלקות פיקסלים…'),
     'Train pixel model': ('Обучить модель пикселей', 'אימון מודל פיקסלים'),
     'Apply pixel model': ('Применить модель пикселей', 'החלת מודל פיקסלים'),
     'Apply to selected tile': ('Применить к выбранному тайлу', 'החלה על האריח שנבחר'),
     'Number of trees': ('Число деревьев', 'מספר עצים'),
-    'Native masks with reviewed classes are the training input. The Excel features are used on the Model training page.': (
-        'Для обучения нужны native-маски с проверенными классами. Признаки из Excel используются на странице «Обучение модели».',
-        'קלט האימון הוא מסכות מקור עם מחלקות שעברו סקירה. תכונות Excel משמשות בדף אימון המודל.'),
+    'This experimental model learns from native masks with reviewed classes. Its pixel layer creates no measured objects.': (
+        'Для обучения нужны маски исходного разрешения с проверенными классами. Экспериментальная карта пикселей не создаёт измеренных объектов.',
+        'המודל הניסיוני לומד ממסכות ברזולוציית המקור עם מחלקות שנבדקו. מפת הפיקסלים אינה יוצרת עצמים מדודים.'),
     'Choose measurement datasets and foreground classes': (
         'Выберите наборы измерений и классы переднего плана',
         'בחרו מערכי מדידות ומחלקות קדמה'),
@@ -55,10 +55,10 @@ class PixelSegmentationDialog(QtWidgets.QDialog):
     def __init__(self, project, dataset, record, parent=None):
         super().__init__(parent)
         self.request = None
-        self.setWindowTitle(tr('Pixel segmentation…'))
+        self.setWindowTitle(tr('Pixel class map…'))
         self.resize(640, 510)
         layout = QtWidgets.QVBoxLayout(self)
-        hint = QtWidgets.QLabel(tr('Native masks with reviewed classes are the training input. The Excel features are used on the Model training page.'))
+        hint = QtWidgets.QLabel(tr('This experimental model learns from native masks with reviewed classes. Its pixel layer creates no measured objects.'))
         hint.setWordWrap(True)
         layout.addWidget(hint)
         tabs = QtWidgets.QTabWidget()
@@ -121,7 +121,7 @@ class PixelSegmentationDialog(QtWidgets.QDialog):
         apply_layout.addStretch()
         actions = QtWidgets.QHBoxLayout()
         guide = QtWidgets.QPushButton('?')
-        guide.setAccessibleName(tr('Pixel segmentation…'))
+        guide.setAccessibleName(tr('Pixel class map…'))
         guide.clicked.connect(self._show_help)
         actions.addWidget(guide)
         actions.addStretch()

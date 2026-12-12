@@ -115,8 +115,10 @@ class UsabilityTests(unittest.TestCase):
         self.pump(lambda: self.window.process is None)
         self.assertIsNone(self.window._job_error)
         self.assertEqual(self.window.sidebar.currentRow(), 3)
-        # Review segmentation first, then enter the separate labeling stage.
-        self.window.sidebar.setCurrentRow(4)
+        # Review masks first, then switch to the gallery without changing stages.
+        self.assertEqual(self.window.object_modes.currentIndex(), 0)
+        self.window.object_modes.setCurrentIndex(3)
+        self.assertTrue(self.window.object_gallery.isVisible())
         self.assertEqual(self.window.selected_dataset()['labels_mode'], 'auto')
         gallery = self.window.object_gallery
         self.assertGreaterEqual(len(gallery.visible_rows), 6)
@@ -163,7 +165,8 @@ class UsabilityTests(unittest.TestCase):
         self.assertTrue(dock.isVisible())
         self.window.sidebar.setCurrentRow(1)
         self.assertTrue(dock.isHidden())
-        self.window.sidebar.setCurrentRow(4)
+        self.window.sidebar.setCurrentRow(3)
+        self.assertEqual(self.window.object_modes.currentIndex(), 3)
         self.assertTrue(dock.isVisible())
         self.window.set_language('ru')
         self.assertTrue(self.window.object_gallery.unclassified_only.isChecked())
@@ -176,7 +179,8 @@ class UsabilityTests(unittest.TestCase):
         QtCore.QCoreApplication.sendPostedEvents(self.window, QtCore.QEvent.Type.DeferredDelete)
         self.window = MainWindow(Project.load(project_path), preferences=self.preferences)
         self.window.show()
-        self.window.sidebar.setCurrentRow(4)
+        self.window.sidebar.setCurrentRow(3)
+        self.window.object_modes.setCurrentIndex(3)
         self.app.processEvents()
         self.assertTrue(self.window._workspaces['results'].panels['preview'].isFloating())
         self.assertEqual(service.get_object_labels(self.window.selected_dataset())['assigned'], total_objects)

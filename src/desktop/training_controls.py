@@ -32,9 +32,9 @@ _MICROSCOPY_TEXT = {
         'סיימו או בטלו את פעולת SAM לפני ייבוא או ייצוא המסכות.'),
     'Finish or cancel the current mask edit first.': (
         'Сначала завершите или отмените текущую правку маски.', 'סיימו או בטלו תחילה את עריכת המסכה הנוכחית.'),
-    'Imported {count} draft masks. Use Confirm shape after inspecting each mask.': (
-        'Импортировано масок в черновик: {count}. После проверки каждой маски нажмите «Подтвердить форму».',
-        'יובאו {count} מסכות טיוטה. לאחר בדיקת כל מסכה לחצו על אישור צורה.'),
+    'Imported {count} draft masks. Use Confirm mask after inspecting each mask.': (
+        'Импортировано масок в черновик: {count}. После проверки каждой маски нажмите «Подтвердить маску».',
+        'יובאו {count} מסכות טיוטה. לאחר בדיקת כל מסכה לחצו על אישור מסכה.'),
     'Accepted {count} AIS proposals as draft masks.': ('Принято предложений AIS в черновик: {count}.',
                                                       'התקבלו {count} הצעות AIS כמסכות טיוטה.'),
     'Exclude uncertain shape': ('Исключить неоднозначную форму', 'החרגת צורה לא ודאית'),
@@ -77,8 +77,8 @@ _ACTIONS = [
      ('Name the selected object. F2 and double-click also open the name field.', 'Изменить имя выбранного объекта. Поле имени также открывается по F2 или двойному щелчку.', 'שינוי שם העצם שנבחר. גם F2 או לחיצה כפולה פותחים את שדה השם.')),
     (('Delete object', 'Удалить объект', 'מחיקת עצם'), 'delete', 'training_annotations',
      ('Remove the selected object from this draft. Undo restores it.', 'Удалить выбранный объект из черновика. Кнопка отмены вернёт его.', 'הסרת העצם שנבחר מהטיוטה. ביטול משחזר אותו.')),
-    (('Review object', 'Подтвердить объект', 'אישור עצם'), 'apply', 'training_annotations',
-     ('After checking the outline and class, mark this object as reviewed for training.', 'После проверки границ и класса подтвердить объект для обучения.', 'לאחר בדיקת המתאר והמחלקה, סמנו את העצם כמאושר לאימון.')),
+    (('Confirm mask and class', 'Подтвердить маску и класс', 'אישור מסכה ומחלקה'), 'apply', 'training_annotations',
+     ('Confirm the mask and its class for training and measurement.', 'Подтвердить маску и её класс для обучения и измерений.', 'אישור המסכה והמחלקה שלה לאימון ולמדידה.')),
     (('Save draft', 'Сохранить черновик', 'שמירת טיוטה'), 'save', 'training_annotations',
      ('Save a new version of this region with objects and pending proposals (Ctrl+S).', 'Сохранить новую версию области с объектами и предложениями модели (Ctrl+S).', 'שמירת גרסה של האזור עם העצמים וההצעות הממתינות (Ctrl+S).')),
     (('Open saved version…', 'Открыть версию…', 'פתיחת גרסה שמורה…'), 'open', 'training_annotations',
@@ -110,13 +110,13 @@ _ACTIONS = [
     (('Publish to measurements', 'Передать в измерения', 'העברה למדידות'), 'merge', 'training_annotations',
      ('Create a measurement version from the reviewed masks on this tile.', 'Создать версию измерений по проверенным маскам этого тайла.', 'יצירת גרסת מדידות מהמסכות המאושרות באריח הזה.')),
     (('Generate mask', 'Построить маску', 'יצירת מסכה'), 'run', 'local_sam',
-     ('Run the selected model with the current points and box. The result appears in pink.', 'Запустить выбранную модель по текущим точкам и рамке. Предложенная маска появится розовым.', 'הפעלת המודל שנבחר בעזרת הנקודות והמלבן הנוכחיים. המסכה המוצעת תופיע בוורוד.')),
+     ('Run the selected model with the current points and box. The result appears in cyan.', 'Запустить выбранную модель по текущим точкам и рамке. Предложенная маска появится голубым.', 'הפעלת המודל שנבחר בעזרת הנקודות והמלבן הנוכחיים. המסכה המוצעת תופיע בתכלת.')),
     (('Cancel SAM', 'Отменить SAM', 'ביטול SAM'), 'close', 'local_sam',
      ('Stop inference and release the model from memory.', 'Остановить расчёт и освободить память модели.', 'עצירת החישוב ושחרור המודל מהזיכרון.')),
     (('Clear prompts', 'Очистить подсказки', 'ניקוי הנחיות'), 'delete', 'local_sam',
      ('Remove all input points and the box before starting another object.', 'Удалить все точки и рамку перед разметкой следующего объекта.', 'הסרת כל הנקודות והמלבן לפני תחילת עצם נוסף.')),
-    (('Accept as object', 'Принять как объект', 'קבלה כעצם'), 'apply', 'local_sam',
-     ('Turn the selected pink proposal into an editable draft object.', 'Создать редактируемый объект из выбранной розовой маски.', 'הפיכת ההצעה הוורודה שנבחרה לטיוטת עצם שניתנת לעריכה.')),
+    (('Add to draft', 'Добавить в черновик', 'הוספה לטיוטה'), 'apply', 'local_sam',
+     ('Turn the selected cyan proposal into an editable draft object.', 'Создать редактируемый объект из выбранной голубой маски.', 'הפיכת ההצעה שנבחרה בצבע תכלת לטיוטה הניתנת לעריכה.')),
     (('Reject proposal', 'Отклонить предложение', 'דחיית הצעה'), 'close', 'local_sam',
      ('Discard the selected proposal and keep existing objects.', 'Убрать выбранную маску модели, сохранив размеченные объекты.', 'מחיקת ההצעה שנבחרה ושמירה על העצמים הקיימים.')),
     (('Use installed weights', 'Выбрать установленные веса', 'בחירת משקולות מותקנות'), 'open', 'local_sam',
@@ -130,6 +130,30 @@ _ACTIONS = [
 ]
 
 _UI = [
+    ('Mask editor', 'Редактор масок', 'עורך המסכות'),
+    ('Confirm mask', 'Подтвердить маску', 'אישור מסכה'),
+    ('Measurement masks', 'Маски для измерений', 'מסכות למדידה'),
+    ('Training dataset', 'Данные для обучения', 'נתוני אימון'),
+    ('Temporary SAM proposal', 'Временное предложение SAM', 'הצעת SAM זמנית'),
+    ('Review the cyan proposal before adding it to the draft.',
+     'Проверьте голубую маску SAM перед добавлением в черновик.',
+     'בדקו את הצעת SAM בצבע תכלת לפני הוספתה לטיוטה.'),
+    ('Publish reviewed objects ({n})', 'Передать проверенные объекты ({n})', 'העברת עצמים מאושרים ({n})'),
+    ('New objects', 'Новые объекты', 'עצמים חדשים'),
+    ('Update measured objects?', 'Обновить измеренные объекты?', 'לעדכן עצמים מדודים?'),
+    ('Measured IDs on the left will be replaced by the masks on the right. Changed masks receive new IDs.',
+     'Слева указаны номера измеренных объектов, справа — маски, которые их заменят. При изменении формы объект получит новый номер.',
+     'מזהי העצמים המדודים יוחלפו במסכות המפורטות. מסכה שצורתה השתנתה תקבל מזהה חדש.'),
+    ('Ready for measurement: {ready} of {total}', 'Готово к измерениям: {ready} из {total}',
+     'מוכנים למדידה: {ready} מתוך {total}'),
+    ('Create a mask or add a SAM proposal to the draft.',
+     'Создайте маску или добавьте предложение SAM в черновик.',
+     'צרו מסכה או הוסיפו הצעת SAM לטיוטה.'),
+    ('Select a class and click “Confirm mask and class”.',
+     'Выберите класс и нажмите «Подтвердить маску и класс».',
+     'בחרו מחלקה ולחצו על ״אישור מסכה ומחלקה״.'),
+    ('Checking masks and existing measurements…', 'Проверка масок и текущих измерений…',
+     'בדיקת המסכות והמדידות הקיימות…'),
     ('Annotated tile', 'Тайл с разметкой', 'אריח עם תיוג'),
     ('Tile without overlays', 'Тайл без наложений', 'אריח ללא שכבות תיוג'),
     ('Show tile without overlays', 'Показать тайл без наложений', 'הצגת האריח ללא שכבות סימון'),
@@ -183,7 +207,7 @@ _rows = _UI + [row for caption, _, _, help_text in _ACTIONS for row in (caption,
 register_translations({en: ru for en, ru, he in _rows}, hebrew={en: he for en, ru, he in _rows})
 _specs = {caption[0]: (icon, topic, tip[0]) for caption, icon, topic, tip in _ACTIONS}
 _specs.update({
-    'Confirm shape': ('apply','segmentation_feedback_training','Review this mask for binary training without assigning a class.'),
+    'Confirm mask': ('apply','segmentation_feedback_training','Review this mask for binary training without assigning a class.'),
     'Confirm separation': ('apply','segmentation_feedback_training','Keep both colored parts and the drawn line as a new revision.'),
     'Merge marked objects': ('contour','segmentation_feedback_training','Choose another object to combine with the selected mask.'),
     'Mark as a missed object': ('new','segmentation_feedback_training','Record that a model missed this manually drawn object.'),
@@ -205,6 +229,9 @@ class _ActionButton(QtWidgets.QPushButton):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self.wrap_caption()
+
+    def wrap_caption(self):
         caption = self.accessibleName()
         if not caption or not self.text():
             return

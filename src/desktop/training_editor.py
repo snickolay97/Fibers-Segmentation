@@ -17,6 +17,7 @@ from . import training_text
 from . import segmentation_ui_text
 from .annotation_effort_capture import AnnotationEffort
 from .training_annotations import MICROSCOPY_WORKFLOW
+from .training_publication import measurement_ready
 from .training_controls import action_button, action_help, tab_page
 from .image_controls import tool_icon
 from .training_navigation import RegionNavigation, restored_region
@@ -224,6 +225,7 @@ class TrainingEditor(QtWidgets.QDialog):
         self.microscopy_contrast = None
         self._help_topic = 'microscopy_2d' if microscopy else 'training_annotations'
         self.request = None
+        self._publication_task = None
         self.session = None
         self._tile_frame = None
         self.effort = None
@@ -257,7 +259,7 @@ class TrainingEditor(QtWidgets.QDialog):
         self.points, self.box = [], None
         self._dirty = False
         self.setWindowFlag(QtCore.Qt.WindowType.WindowMaximizeButtonHint, True)
-        self.setWindowTitle(tr('2D Microscopy' if microscopy else 'Training annotation editor'))
+        self.setWindowTitle(tr('2D Microscopy' if microscopy else 'Mask editor'))
         self.setLayoutDirection(QtCore.Qt.LayoutDirection.RightToLeft if get_language() == 'he'
                                 else QtCore.Qt.LayoutDirection.LeftToRight)
         # Load the inherited palette before painting any button glyphs.
@@ -336,7 +338,13 @@ class TrainingEditor(QtWidgets.QDialog):
         views = QtWidgets.QSplitter()
         self.viewer = ImageViewer()
         self.viewer.set_view_help(self._help_topic)
-        from .training_gestures import TrainingGestures
+        from .training_gestures import SAM_PROPOSAL_RGB, TrainingGestures
+        # Restoring a saved SAM profile can trigger a redraw during construction.
+        swatch = QtGui.QColor(*SAM_PROPOSAL_RGB).name()
+        self.proposal_legend = QtWidgets.QLabel(
+            f'<span style="color:{swatch}">■</span> ' + tr('Temporary SAM proposal'))
+        self.proposal_legend.setAccessibleName(tr('Temporary SAM proposal'))
+        self.proposal_legend.hide()
         self.gestures = TrainingGestures(self)
         self.viewer.polygon.changed.connect(self._sync_tools)
         self.viewer.ruler.changed.connect(self._sync_tools)
@@ -396,16 +404,16 @@ class TrainingEditor(QtWidgets.QDialog):
         row.addWidget(self.rename_button)
         row.addWidget(self.delete_button)
         controls.addLayout(row)
+        self.shape_button = self._button('Confirm mask', self._confirm_shape)
+        controls.addWidget(self.shape_button)
         self.classes = QtWidgets.QComboBox()
         self.classes.addItem(tr('Unclassified'), None)
         for item in OBJECT_CLASS_CATALOG:
             self.classes.addItem(tr(item['label_en']), item['id'])
         self.classes.currentIndexChanged.connect(self._class_changed)
         controls.addWidget(self.classes)
-        self.confirm_button = self._button('Review object', self.confirm_object)
+        self.confirm_button = self._button('Confirm mask and class', self.confirm_object)
         controls.addWidget(self.confirm_button)
-        self.shape_button = self._button('Confirm shape', self._confirm_shape)
-        controls.addWidget(self.shape_button)
         self.classes.setHidden(microscopy)
         self.confirm_button.setHidden(microscopy)
         if microscopy:
@@ -427,7 +435,19 @@ class TrainingEditor(QtWidgets.QDialog):
         if microscopy:
             self._build_microscopy_controls(exports)
         else:
+            measurement_heading = QtWidgets.QLabel(tr('Measurement masks'))
+            measurement_heading.setObjectName('sectionTitle')
+            exports.addWidget(measurement_heading)
             exports.addWidget(self._button('Import measurement masks', self._import_measurements))
+        self.publication_status = QtWidgets.QLabel()
+        self.publication_status.setWordWrap(True)
+        exports.addWidget(self.publication_status)
+        self.publish_button = self._button('Publish to measurements', self.publish_annotations)
+        exports.addWidget(self.publish_button)
+        if not microscopy:
+            training_heading = QtWidgets.QLabel(tr('Training dataset'))
+            training_heading.setObjectName('sectionTitle')
+            exports.addWidget(training_heading)
             exports.addWidget(self._button('Train segmentation model…', self._open_training))
         self.shape_complete = QtWidgets.QCheckBox(tr('All shapes and background reviewed'))
         action_help(self.shape_complete,'training_annotations','Confirm binary coverage after checking every object in the valid region.')
@@ -455,11 +475,9 @@ class TrainingEditor(QtWidgets.QDialog):
         self.effort_export_button = self._button('Export annotation effort CSV…', self._export_effort)
         exports.addWidget(self.effort_export_button)
         exports.addWidget(self._button('Open saved version…', self._reopen))
-        self.publish_button = self._button('Publish to measurements', self.publish_annotations)
-        exports.addWidget(self.publish_button)
         if microscopy:
             for widget in (self.complete, self.dataset_export_button, self.effort_export_button,
-                           self.publish_button, region_export):
+                           self.publication_status, self.publish_button, region_export):
                 widget.hide()
         if microscopy or initial_tab == 'dataset':
             self.tabs.setCurrentIndex(2)
@@ -491,7 +509,9 @@ class TrainingEditor(QtWidgets.QDialog):
         self.tile_details.setWordWrap(True)
         self.tile_details.hide()
         outer.addWidget(self.tile_details)
+        outer.addWidget(self.proposal_legend)
         self.status = QtWidgets.QLabel(self._region_hint())
+        self.status.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
         outer.addWidget(self.status)
         self._shortcuts = []
@@ -699,7 +719,7 @@ class TrainingEditor(QtWidgets.QDialog):
                 self._check_microscopy_region()
                 count = import_microscopy_instances(self.session, filename)
                 self._changed()
-                self.status.setText(tr('Imported {count} draft masks. Use Confirm shape after inspecting each mask.', count=count))
+                self.status.setText(tr('Imported {count} draft masks. Use Confirm mask after inspecting each mask.', count=count))
         except (OSError, ValueError) as error:
             self._error(error)
 
@@ -1469,28 +1489,87 @@ class TrainingEditor(QtWidgets.QDialog):
                 self.status.setText(tr('Reviewed training set exported: {path}', path=str(path)))
             except Exception as error: self._error(error)
 
+    def _publication_state(self):
+        objects = self.session.objects if self.session else {}
+        context = self.session.context if self.session else {}
+        if not context.get('dataset_id') or not context.get('tile_name'):
+            return 0, tr('Measurement publication requires an active native tile. TIFF annotations can be saved and exported directly.')
+        if not objects:
+            return 0, tr('Create a mask or add a SAM proposal to the draft.')
+        ready = sum(measurement_ready(obj) for obj in objects.values())
+        return ready, '' if ready else tr('Select a class and click “Confirm mask and class”.')
+
     def publish_annotations(self):
-        if self.session is None: return
+        if self.microscopy or self._publication_task is not None or self.request is not None:
+            return
         if self._export_task is not None:
             self._error(tr('Finish or cancel the dataset export before closing.'))
             return
+        ready, reason = self._publication_state()
+        if not ready:
+            self._error(reason)
+            return
+        if self.viewer.polygon.active or self.viewer.polygon.closed or self._split_preview is not None:
+            self._error(tr('Finish or cancel the current mask edit first.'))
+            return
         try:
-            context = self.session.context
-            if not context.get('dataset_id'):
-                raise ValueError(tr('Measurement publication requires an active native tile. TIFF annotations can be saved and exported directly.'))
+            from .training_annotations import AnnotationSession
+            from .training_publication import validate_publication
             self.gestures.cancel()
             self.cancel_sam()
-            self._end_effort_prompt('published')
-            self._abandon_contour()
+            self._end_effort_prompt('publication_requested')
             path = self.save_annotations()
-            if path is None: return
+            if path is None:
+                return
+            context = self.session.context
             dataset = self.project.get_dataset(context['dataset_id'])
-            self.request = ('publish_training_annotations', dict(dataset_id=context['dataset_id'],
-                            tile_name=context['tile_name'], session_path=str(path),
-                            expected_signature=dataset.get('measurement_signature')))
-            self.accept()
+            request = dict(dataset_id=context['dataset_id'], tile_name=context['tile_name'],
+                           expected_signature=dataset.get('measurement_signature'))
+
+            def check():
+                # Check exactly the saved version that the measurement worker will read.
+                plan = validate_publication(self.project, session=AnnotationSession.load(path), **request)
+                return dict(request, session_path=str(path)), plan
+
+            self._publication_task = _RegionTask(0, check)
+            self._publication_task.signals.done.connect(self._publication_checked)
+            self.status.setText(tr('Checking masks and existing measurements…'))
+            self.setEnabled(False)
+            image_pool().start(self._publication_task)
         except Exception as error:
+            self._publication_checked(0, None, str(error))
+
+    def _confirm_replacements(self, plan):
+        dialog = QtWidgets.QMessageBox(self)
+        dialog.setWindowTitle(tr('Update measured objects?'))
+        dialog.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        dialog.setText(tr('Measured IDs on the left will be replaced by the masks on the right. Changed masks receive new IDs.'))
+        updates = [', '.join(f'#{i}' for i in ids) + ' → ' + name for name, ids in plan if ids]
+        added = [name for name, ids in plan if not ids]
+        if added:
+            updates.append(tr('New objects') + ' · ' + ', '.join(added))
+        dialog.setInformativeText('\n'.join(updates[:6]))
+        if len(updates) > 6:
+            dialog.setDetailedText('\n'.join(updates))
+        buttons = QtWidgets.QMessageBox.StandardButton
+        dialog.setStandardButtons(buttons.Yes | buttons.No)
+        dialog.setDefaultButton(buttons.No)
+        return dialog.exec() == buttons.Yes
+
+    def _publication_checked(self, _token, result, error):
+        self._publication_task = None
+        self.setEnabled(True)
+        if result is None:
             self._error(error)
+            return
+        request, plan = result
+        if any(ids for name, ids in plan):
+            if not self._confirm_replacements(plan):
+                self.status.setText(self.publication_status.text())
+                return
+        self._release_sam_worker()
+        self.request = ('publish_training_annotations', request)
+        self.accept()
 
     def _refresh(self):
         selected = self.session.selected_id if self.session else None
@@ -1498,7 +1577,7 @@ class TrainingEditor(QtWidgets.QDialog):
             self.objects.clear()
             if self.session:
                 for ident,obj in self.session.objects.items():
-                    state = tr('Reviewed') if obj['reviewed'] else tr('Shape reviewed') if obj.get('shape_reviewed') else tr('Draft')
+                    state = tr('Reviewed') if measurement_ready(obj) else tr('Shape reviewed') if obj.get('shape_reviewed') else tr('Draft')
                     class_name = self.classes.itemText(max(0, self.classes.findData(obj['class_id'])))
                     name = self.session.object_display_name(ident)
                     text = f'{name} · {state}' if self.microscopy else f'{name} · {class_name} · {state}'
@@ -1518,10 +1597,20 @@ class TrainingEditor(QtWidgets.QDialog):
             self.classes.setCurrentIndex(max(0, self.classes.findData(obj['class_id'] if obj else None)))
         with QtCore.QSignalBlocker(self.complete):
             self.complete.setChecked(self.session.complete if self.session else False)
-        for button in (self.confirm_button, self.classes, self.rename_button, self.delete_button): button.setEnabled(obj is not None)
+        self.confirm_button.setEnabled(bool(obj and obj['class_id'] is not None))
+        for button in (self.classes, self.rename_button, self.delete_button):
+            button.setEnabled(obj is not None)
         self.save_button.setEnabled(self.session is not None)
-        self.publish_button.setEnabled(self.session is not None and bool(self.session.context.get('dataset_id')))
-        if self.microscopy:
+        if not self.microscopy:
+            ready, reason = self._publication_state()
+            count = tr('Ready for measurement: {ready} of {total}', ready=ready, total=self.objects.count())
+            self.publication_status.setText(count + ('\n' + reason if reason else ''))
+            caption = tr('Publish reviewed objects ({n})', n=ready)
+            self.publish_button.setAccessibleName(caption)
+            self.publish_button.wrap_caption()
+            self.publish_button.setAccessibleDescription(self.publication_status.text())
+            self.publish_button.setEnabled(bool(ready))
+        else:
             self.microscopy_import.setEnabled(self.session is not None)
             if self.session is None:
                 self.microscopy_export.setEnabled(False)
@@ -1542,6 +1631,7 @@ class TrainingEditor(QtWidgets.QDialog):
         items.clear()
 
     def _draw(self):
+        self.proposal_legend.setVisible(self._proposal is not None)
         self._remove_items(self._items)
         self._draw_prompts()
         if not self.session or self.viewer._pixmap_item is None: return
@@ -1648,7 +1738,7 @@ class TrainingEditor(QtWidgets.QDialog):
         self.proposal_list=QtWidgets.QComboBox(); self.proposal_list.currentIndexChanged.connect(self._proposal_selected)
         prompt_layout.addWidget(self.proposal_list)
         row = QtWidgets.QHBoxLayout()
-        self.accept_button = self._button('Accept as object', self.accept_proposal)
+        self.accept_button = self._button('Add to draft', self.accept_proposal)
         self.reject_button = self._button('Reject proposal', self.reject_proposal)
         row.addWidget(self.accept_button)
         row.addWidget(self.reject_button)
@@ -2046,7 +2136,7 @@ class TrainingEditor(QtWidgets.QDialog):
             if not self._proposals:
                 self.status.setText(tr('The model returned an empty mask. Try a tighter box or another point inside the object.'))
                 return
-            self.status.setText(tr('Pink is a model proposal. Review, edit, then accept it as a draft.')+' '+
+            self.status.setText(tr('Review the cyan proposal before adding it to the draft.')+' '+
                                 tr('Returned: {count} · Omitted by memory limit: {omitted}',
                                    count=len(self._proposals),omitted=result.provenance.get('omitted_proposals',0)))
         except Exception as error:
@@ -2190,6 +2280,9 @@ class TrainingEditor(QtWidgets.QDialog):
             self.status.setText(tr('Official weights saved: {path}',path=str(result)))
 
     def closeEvent(self,event):
+        if self._publication_task is not None:
+            event.ignore()
+            return
         if self._export_task is not None:
             self._error(tr('Finish or cancel the dataset export before closing.'))
             event.ignore()
@@ -2207,6 +2300,8 @@ class TrainingEditor(QtWidgets.QDialog):
         super().closeEvent(event)
 
     def reject(self):
+        if self._publication_task is not None:
+            return
         if self._export_task is not None:
             self._error(tr('Finish or cancel the dataset export before closing.'))
             return

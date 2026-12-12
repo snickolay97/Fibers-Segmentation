@@ -26,7 +26,8 @@ class IncrementalLabelUiTests(unittest.TestCase):
         self.addCleanup(set_language,get_language())
         preferences=QtCore.QSettings(str(self.fixture.root/'label_ui.ini'),QtCore.QSettings.Format.IniFormat)
         self.window=MainWindow(self.project,language='en',preferences=preferences)
-        self.window.sidebar.setCurrentRow(4)
+        self.window.sidebar.setCurrentRow(3)
+        self.window.object_modes.setCurrentIndex(3)
         self.window.results_table.table.selectRow(0)
         self.addCleanup(self.dispose,self.window)
 

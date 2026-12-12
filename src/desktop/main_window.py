@@ -34,6 +34,8 @@ from .model_evaluation_ui import ModelEvaluationPage
 from .object_prediction_ui import PredictionReviewDialog, PredictionSetupDialog
 from .segmentation_review import SegmentationReview
 from .analysis_page import AnalysisPage
+from .object_workspace import (ObjectWorkspace, MASKS, CLASSES, FEATURES, GALLERY,
+                               OBJECTS, RESULTS, MODELS, row_key)
 from . import black_tile_text
 from .tile_edit import TileEditContext
 from .image_ruler import measurement_ruler_scale, tile_ruler_scale
@@ -188,10 +190,10 @@ _STAGES = {
     'undo_object_merge': 'Restoring previous segmentation',
     'tile_edit': 'Edit tile…',
     'model_evaluation': 'Model training',
-    'object_prediction': 'Review new objects…',
+    'object_prediction': 'Class predictions…',
     'train_pixel_segmentation': 'Train pixel model',
     'apply_pixel_segmentation': 'Apply pixel model',
-    'pixel_segmentation': 'Pixel segmentation…',
+    'pixel_segmentation': 'Pixel class map…',
     'add_sources': 'Adding TIFFs', 'sources': 'Adding TIFFs',
     "prepare": tr("Подготовка"), "extract": tr("Измерения"), "overview": tr("Обзорная карта"),
     "preview": tr("Предпросмотр"), "connect": tr("Подключение набора"), "pick_tile": tr("Выбор тайла"),
@@ -203,12 +205,11 @@ _STAGES = {
     "filter": tr("Фильтрация"), "slice": tr("Нарезка"), "dataset": tr("Набор"),
     "validate": tr("Проверка набора"), "pipeline": tr("Обработка"),
 }
-_PAGE_TITLES = ("Исходники", "Подготовка", "Тайлы", "Segmentation", "Object labeling", "Model training", "Результаты")
-_PAGE_ICONS = ('open', 'levels', 'grid', 'contour', 'edit', 'model', 'chart')
-_PAGE_HELP = ("sources", "preparation", "tiles", "segmentation", "manual_types", "model_evaluation", "results")
+_PAGE_TITLES = ("Data", "Подготовка", "Тайлы", "Objects", "Результаты", "Models")
+_PAGE_ICONS = ('open', 'levels', 'grid', 'contour', 'chart', 'model')
+_PAGE_HELP = ("sources", "preparation", "tiles", "object_workspace", "results", "model_evaluation")
+_PAGE_WORKSPACE = ('sources', 'preparation', 'tiles', 'segmentation', None, None)
 _MINIMUM_WINDOW_SIZE = (1050, 710)
-# Keep saved dock identities from the former Results review page.
-_PAGE_WORKSPACE = ('sources', 'preparation', 'tiles', 'segmentation', 'results', None, None)
 _STATUS = {
     "complete": tr("Готов"), "completed": tr("Готов"), "prepared": tr("Готов к проверке"),
     "running": tr("Выполняется"), "cancelled": tr("Остановлен"), "failed": tr("Ошибка"),
@@ -379,6 +380,9 @@ class MainWindow(QtWidgets.QMainWindow):
         source_checks = {self.source_table.item(row, 0).data(QtCore.Qt.ItemDataRole.UserRole):
                          self.source_table.item(row, 0).checkState() for row in range(self.source_table.rowCount())}
         state = dict(page=self.sidebar.currentRow(), tile_search=self.tile_search.text(),
+                     class_colors=self.segmentation_review.class_colors.isChecked(),
+                     object_mode=self.object_modes.currentIndex(), advance=self.classifier.auto_advance.isChecked(),
+                     object_queue=list(self.objects_page.queue),
                      segmentation_tile=self.segmentation_review.record['id'] if self.segmentation_review.record else None,
                      segmentation_ids=self.segmentation_review.selected_ids(), segmentation_tab=self.segmentation_review.tabs.currentIndex(),
                      analysis_tab=self.analytics.tabs.currentIndex(), analysis_search=self.analytics.table.search.text(),
@@ -398,6 +402,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._persist_settings(skip_invalid=True)
         self._save_panel_layouts(dispose=True)
         self.language = language
+        status = self.findChild(QtWidgets.QStatusBar)
+        if status:
+            status.clearMessage()
         set_language(language)
         self._apply_language_direction()
         if persist:
@@ -449,6 +456,19 @@ class MainWindow(QtWidgets.QMainWindow):
             self.segmentation_review.select_tile(state['segmentation_tile'])
             self.segmentation_review.select_ids(state['segmentation_ids'])
         self.segmentation_review.tabs.setCurrentIndex(state['segmentation_tab'])
+        self.segmentation_review.class_colors.setChecked(state['class_colors'])
+        self.object_modes.setCurrentIndex(state['object_mode'])
+        self.classifier.auto_advance.setChecked(state['advance'])
+        if state['object_mode'] in (CLASSES, FEATURES):
+            self.objects_page.queue = state['object_queue']
+            self.objects_page._populate()
+            context = self.objects_page._identity()
+            if state['segmentation_ids'] and context:
+                ident = state['segmentation_ids'][0]
+                if ident in self.objects_page.available:
+                    self.objects_page.pick(context[2], ident)
+                else:
+                    self.objects_page.pending = (*context, ident)
         if self._help_center is not None:
             self._help_center.retranslate(language)
             self._help_center.refresh_settings(self.collect_settings())
@@ -627,7 +647,7 @@ class MainWindow(QtWidgets.QMainWindow):
         content_layout.setContentsMargins(0, 0, 0, 0)
         content_layout.setSpacing(6)
         heading = QtWidgets.QHBoxLayout()
-        self.page_title = QtWidgets.QLabel(tr("Исходники"))
+        self.page_title = QtWidgets.QLabel(tr("Data"))
         self.page_title.setObjectName("pageTitle")
         heading.addWidget(self.page_title, 1)
         self.panels_button = QtWidgets.QToolButton()
@@ -664,18 +684,30 @@ class MainWindow(QtWidgets.QMainWindow):
         self.pages.addWidget(self._sources_page())
         self.pages.addWidget(self._prepare_page())
         self.pages.addWidget(self._tiles_page())
-        self.pages.addWidget(self._labels_page())
-        self.pages.addWidget(self._results_page())
-        self.model_evaluation = ModelEvaluationPage(self)
-        sam_training = self._button(tr('SAM data and fine-tuning…'),
-                                    lambda: self.open_training_editor(initial_tab='dataset'))
-        self.model_evaluation.layout().insertWidget(
-            0, attach_help(sam_training, 'segmentation_feedback_training'), 0, QtCore.Qt.AlignmentFlag.AlignLeading)
-        self.pages.addWidget(self.model_evaluation)
+        self.objects_page = ObjectWorkspace(self, self._labels_page(), self._results_page())
+        self.object_modes = self.objects_page.modes
+        self.pages.addWidget(self.objects_page)
         self.analytics = AnalysisPage()
         self.pages.addWidget(self.analytics)
+        self.model_evaluation = ModelEvaluationPage(self)
+        model_tools = QtWidgets.QHBoxLayout()
+        heading = QtWidgets.QLabel(tr('Object classifiers'))
+        heading.setObjectName('sectionTitle')
+        model_tools.addWidget(heading, 1)
+        sam_training = self._button(tr('SAM data and fine-tuning…'),
+                                    lambda: self.open_training_editor(initial_tab='dataset'))
+        model_tools.addWidget(attach_help(sam_training, 'segmentation_feedback_training'))
+        model_tools.addWidget(self._pixel_map_button())
+        self.model_evaluation.layout().insertLayout(0, model_tools)
+        self.pages.addWidget(self.model_evaluation)
+        self.open_analysis_object = self._button(tr('Open object'), self.objects_page.open_result)
+        self.open_analysis_object.setEnabled(False)
+        self.analytics.table.table.itemSelectionChanged.connect(self._update_analysis_target)
+        self.analytics.tabs.currentChanged.connect(self._update_analysis_target)
+        self.analytics.table.layout().addWidget(attach_help(self.open_analysis_object, 'object_features'))
+        self.analytics.table.table.itemDoubleClicked.connect(self.objects_page.open_result)
         for label, callback, key in (
-                ('Обновить результаты', self.refresh_results, 'open_measurements'),
+                ('Обновить результаты', self.refresh_results, 'refresh_results'),
                 ('Экспорт всей таблицы', self.export_results, 'results'),
                 ('Экспорт видимых строк', self.export_analysis_filtered, 'results'),
                 ('Export Excel workbook', self.export_excel, 'excel_export'),
@@ -746,8 +778,17 @@ class MainWindow(QtWidgets.QMainWindow):
         self._workspaces[key] = workspace
         return workspace
 
+    def _update_analysis_target(self, *_):
+        self.open_analysis_object.setEnabled(not self._busy and bool(row_key(self.analytics.table.selected_row())))
+
+    def _workspace_key(self, row):
+        # Preserve the persisted gallery docks under their original key.
+        if row == OBJECTS and self.object_modes.currentIndex() == GALLERY:
+            return 'results'
+        return _PAGE_WORKSPACE[row]
+
     def _populate_panels_menu(self):
-        key = _PAGE_WORKSPACE[self.pages.currentIndex()]
+        key = self._workspace_key(self.pages.currentIndex())
         if key in self._workspaces:
             self._workspaces[key].populate_menu(self.panels_menu)
 
@@ -1017,8 +1058,9 @@ class MainWindow(QtWidgets.QMainWindow):
         actions.addWidget(self._button(tr("К подготовке →"), lambda: self.sidebar.setCurrentRow(1)))
         layout.addLayout(actions)
         editors = QtWidgets.QHBoxLayout()
-        sam = self._button(tr('SAM masks…'), lambda: self.open_training_editor(source_id=self._selected_source_id()))
+        sam = self._button(tr('Mask editor…'), lambda: self.open_training_editor(source_id=self._selected_source_id()))
         editors.addWidget(attach_help(sam, 'local_sam'))
+        sam.setToolTip(tr('Manual drawing and SAM on the selected TIFF'))
         microscopy = self._button(tr('2D Microscopy…'), self.open_microscopy)
         editors.addWidget(attach_help(microscopy, 'microscopy_2d'))
         editors.addWidget(help_label('microscopy_2d'))
@@ -1316,7 +1358,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.ownership_view.view.setBackgroundBrush(QtGui.QColor('#34454d'))
         self.ownership_view.view.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform, False)
         self._tile_views = (self.overview_view, self.model_view, self.native_view, self.ownership_view)
-        for viewer, title in zip(self._tile_views, (tr('Карта'), tr('Model'), 'Native', tr('Tile mask'))):
+        for viewer, title in zip(self._tile_views, (tr('Карта'), tr('Model grid'), tr('Source scale'), tr('Valid pixels'))):
             self.tile_tabs.addTab(viewer, title)
         for index, key in enumerate(('tile_overview', 'tile_model', 'tile_native', 'tile_ownership')):
             viewer = self.tile_tabs.widget(index)
@@ -1432,11 +1474,6 @@ class MainWindow(QtWidgets.QMainWindow):
         workspace = self._workspace("segmentation")
         settings_panel = QtWidgets.QWidget()
         settings_layout = QtWidgets.QVBoxLayout(settings_panel)
-        intro = QtWidgets.QHBoxLayout()
-        intro.addWidget(self._note(tr('Choose a prepared dataset to measure objects.')), 1)
-        intro.addWidget(attach_help(self._button(tr('SAM masks…'), self.open_training_editor), 'local_sam'))
-        intro.addWidget(self._button(tr("Segmentation guide"), lambda: self.show_help("segmentation"), job_sensitive=False))
-        layout.addLayout(intro)
         self.segmentation_review = SegmentationReview()
         saved_split = self.preferences.value('workspaces/segmentation/comparison')
         if isinstance(saved_split, QtCore.QByteArray):
@@ -1450,7 +1487,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self.segmentation_review.delete_requested.connect(self.delete_segmented_objects)
         self.segmentation_review.add_requested.connect(self.add_segmented_object)
         self.segmentation_review.undo_requested.connect(self.undo_segment_merge)
-        self.segmentation_review.labeling_requested.connect(lambda:self.sidebar.setCurrentRow(4))
+        self.detect_objects_button = self._button(tr('Find and measure objects'), self.extract_features, True)
+        self.scope_label = self._note(tr('Choose a prepared dataset to measure objects.'))
+        self.measurement_bar = QtWidgets.QStackedLayout()
+        toolbar = QtWidgets.QWidget()
+        intro = QtWidgets.QHBoxLayout(toolbar)
+        intro.setContentsMargins(0, 0, 0, 0)
+        intro.addWidget(self.scope_label, 1)
+        intro.addWidget(attach_help(self.detect_objects_button, 'measure_objects'))
+        self.measurement_bar.addWidget(toolbar)
+        layout.addLayout(self.measurement_bar)
         measurement = QtWidgets.QGroupBox(tr('Measurement settings'))
         form = QtWidgets.QFormLayout(measurement)
         form.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapLongRows)
@@ -1461,10 +1507,10 @@ class MainWindow(QtWidgets.QMainWindow):
         ):
             self._form_row(form, title, self._spin(key, lo, hi, value, decimal), key)
         settings_layout.addWidget(measurement)
-        settings_layout.addWidget(attach_help(self._button(tr("Open object labeling"), lambda: self.sidebar.setCurrentRow(4)), 'open_measurements'))
-        pixel_model = self._button(tr('Pixel segmentation…'), self.open_pixel_segmentation)
-        settings_layout.addWidget(attach_help(pixel_model, 'pixel_segmentation'))
-        settings_layout.addWidget(help_label('pixel_segmentation'))
+        settings_layout.addWidget(self._note(tr(
+            'All active tiles · local threshold within saved polygons or automatically detected regions.')))
+        settings_layout.addWidget(self._pixel_map_button())
+        settings_layout.addWidget(self._note(tr('Experimental pixel layer. It does not create measured objects.')))
         settings_layout.addStretch()
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
@@ -1474,11 +1520,11 @@ class MainWindow(QtWidgets.QMainWindow):
         dock_layout = QtWidgets.QVBoxLayout(dock_content)
         dock_layout.setContentsMargins(0, 0, 0, 0)
         dock_layout.addWidget(scroll, 1)
-        self.detect_objects_button = self._button(tr('Measure objects'), self.extract_features, True)
-        dock_layout.addWidget(attach_help(self.detect_objects_button, 'measure_objects'))
-        workspace.add_panel("settings", "Segmentation settings", dock_content)
-        workspace.add_panel("image", "Segmentation preview", self.segmentation_review, QtCore.Qt.DockWidgetArea.RightDockWidgetArea)
-        workspace.finish_layout(default_widths={'settings': 335, 'image': 845})
+        settings = workspace.add_panel("settings", "Search settings", dock_content)
+        workspace.add_panel("image", "Object workspace", self.segmentation_review, QtCore.Qt.DockWidgetArea.RightDockWidgetArea)
+        if not self.preferences.contains('workspaces/segmentation'):
+            settings.hide()
+        workspace.finish_layout(default_widths={'settings': 300, 'image': 900})
         layout.addWidget(workspace, 1)
         return page
 
@@ -1516,6 +1562,12 @@ class MainWindow(QtWidgets.QMainWindow):
             action, options = request
             self.start_job(action, **options)
 
+    def _pixel_map_button(self):
+        button = self._button(tr('Pixel class map…'), self.open_pixel_segmentation)
+        attach_help(button, 'pixel_segmentation')
+        button.setToolTip(tr('Experimental pixel layer. It does not create measured objects.'))
+        return button
+
     def open_pixel_segmentation(self):
         if self.process is not None:
             return
@@ -1533,9 +1585,6 @@ class MainWindow(QtWidgets.QMainWindow):
         layout.setContentsMargins(0, 8, 0, 0)
         self.results_summary = self._note(tr("Признаки ещё не рассчитаны"))
         layout.addWidget(self.results_summary)
-        measurement_note = self._note(tr("Area: source pixels · AR: major / minor mask axis"))
-        measurement_note.setToolTip(tr("AR = большая / малая ось маски. Площади v3 измерены в исходных пикселях; µm² доступны при заданной калибровке. Скелет даёт концы и количество пикселей ветвления."))
-        layout.addWidget(measurement_note)
         workspace = self._workspace("results")
         self.review_tabs = QtWidgets.QTabWidget()
         self.object_gallery = ObjectReviewGallery()
@@ -1546,22 +1595,17 @@ class MainWindow(QtWidgets.QMainWindow):
         self.results_table.table.itemSelectionChanged.connect(self._update_result_tile_button)
         self.review_tabs.addTab(self.object_gallery, tr("Object gallery"))
         self.review_tabs.addTab(self.results_table, tr("Feature table"))
+        self.review_tabs.setTabToolTip(1, tr("AR = большая / малая ось маски. Площади v3 измерены в исходных пикселях; µm² доступны при заданной калибровке. Скелет даёт концы и количество пикселей ветвления."))
         self.object_view = ImageViewer(empty_text=tr("Выберите объект в таблице для проверки маски"))
-        preview_panel = QtWidgets.QWidget()
-        preview_layout = QtWidgets.QVBoxLayout(preview_panel)
-        preview_layout.setContentsMargins(0, 0, 0, 0)
         self.open_object_tile_button = self._button(tr("Open object's tile"), self.open_result_tile)
         self.open_object_tile_button.setObjectName('openObjectTile')
         self.open_object_tile_button.setToolTip(tr('Open the full tile for the selected object. Native pixels are preferred; the model canvas is a fallback.'))
         self.open_object_tile_button.setProperty('helpKey', 'result_tile')
         self.open_object_tile_button.setEnabled(False)
-        preview_layout.addWidget(self.open_object_tile_button)
         self.edit_object_mask_button = self._button(tr('Edit object mask…'), self.edit_result_mask)
         self.edit_object_mask_button.setObjectName('editObjectMask')
         attach_help(self.edit_object_mask_button, 'edit_object_mask')
         self.edit_object_mask_button.setEnabled(False)
-        preview_layout.addWidget(self.edit_object_mask_button)
-        preview_layout.addWidget(self.object_view, 1)
         self.classifier = ObjectClassifier()
         # Its dock already names the task; keep narrow panels focused on the
         # object identity and six class buttons rather than a repeated title.
@@ -1572,51 +1616,53 @@ class MainWindow(QtWidgets.QMainWindow):
         self.classifier.snapshot_export_requested.connect(self.export_manual_label_snapshot)
         self.classifier.review_selection_changed.connect(self.save_mask_for_review)
         object_panel = QtWidgets.QWidget()
-        object_panel.setMinimumWidth(305)
+        object_panel.setMinimumWidth(315)
         object_layout = QtWidgets.QVBoxLayout(object_panel)
         object_layout.setContentsMargins(0, 0, 0, 0)
         classifier_scroll = QtWidgets.QScrollArea()
         classifier_scroll.setWidgetResizable(True)
         classifier_scroll.setWidget(self.classifier)
         classifier_scroll.setMinimumHeight(90)
-        classifier_scroll.setMaximumHeight(330)
-        object_layout.addWidget(classifier_scroll)
+        self.classifier_scroll = classifier_scroll
+        self.gallery_class_layout = object_layout
+        object_layout.addWidget(classifier_scroll, 1)
         # Keep the main training action visible while the review controls scroll.
         self.classifier.layout().removeWidget(self.classifier.export_button)
         object_layout.addWidget(self.classifier.export_button)
         gallery_dock = workspace.add_panel("objects", "Detected objects", self.review_tabs)
-        preview_dock = workspace.add_panel("preview", "Object preview", preview_panel, QtCore.Qt.DockWidgetArea.RightDockWidgetArea)
-        class_dock = workspace.add_panel("classes", "Assign object type", object_panel, QtCore.Qt.DockWidgetArea.RightDockWidgetArea)
-        workspace.splitDockWidget(preview_dock, class_dock, QtCore.Qt.Orientation.Vertical)
-        workspace.resizeDocks([gallery_dock, preview_dock], [720, 360], QtCore.Qt.Orientation.Horizontal)
-        workspace.resizeDocks([preview_dock, class_dock], [260, 340], QtCore.Qt.Orientation.Vertical)
-        workspace.finish_layout()
+        preview_dock = workspace.add_panel("preview", "Object preview", self.object_view)
+        workspace.add_panel("classes", "Object class", object_panel, QtCore.Qt.DockWidgetArea.RightDockWidgetArea)
+        workspace.tabifyDockWidget(gallery_dock, preview_dock)
+        gallery_dock.raise_()
+        workspace.finish_layout(default_widths={'objects': 700, 'classes': 350})
         self.classifier.set_shortcut_scope(page)
         self.review_tabs.currentChanged.connect(self._review_mode_changed)
         layout.addWidget(workspace, 1)
         actions = QtWidgets.QHBoxLayout()
-        actions.addWidget(self._button(tr("Обновить результаты"), self.refresh_results))
+        actions.addWidget(attach_help(self._button(tr("Обновить результаты"), self.refresh_results), 'refresh_results'))
         actions.addStretch()
-        actions.addWidget(self._button(tr("Train a model"), lambda:self.sidebar.setCurrentRow(5)))
-        actions.addWidget(self._button(tr("Open final results"), lambda:self.sidebar.setCurrentRow(6)))
+        actions.addWidget(self.open_object_tile_button)
+        actions.addWidget(self.edit_object_mask_button)
         layout.addLayout(actions)
         return page
 
     def _change_page(self, row):
         if row >= 0:
-            key = _PAGE_WORKSPACE[row]
+            key = self._workspace_key(row)
             for name, workspace in self._workspaces.items():
                 workspace.activate() if name == key else workspace.deactivate()
             self.pages.setCurrentIndex(row)
+            if row == OBJECTS:
+                self.objects_page.update_search_visibility()
             self.page_title.setText(tr(_PAGE_TITLES[row]))
             self.panels_button.setVisible(key in self._workspaces)
             for widget in self._dataset_heading:
                 widget.setVisible(_PAGE_HELP[row] != 'model_evaluation')
-            self.open_tiles_in_header.setVisible(row not in (0, 5))
-            self.dataset_status.setVisible(row not in (0, 5))
+            self.open_tiles_in_header.setVisible(row not in (0, MODELS))
+            self.dataset_status.setVisible(row not in (0, OBJECTS, MODELS))
             if row == 1:
                 self._request_quick_preview()
-            if row == 6:
+            if row == RESULTS:
                 self.analytics.ensure_plot()
             if row == 2:
                 if self._dataset_error:
@@ -1690,6 +1736,9 @@ class MainWindow(QtWidgets.QMainWindow):
             QTabWidget::pane {{ border: none; padding-top: 8px; }}
             QTabBar::tab {{ padding: 8px 12px; border-bottom: 2px solid {border}; }}
             QTabBar#segmentationViewTabs::tab {{ padding: 7px 4px; }}
+            QTabBar#objectModes::tab {{ padding: 7px 12px; border-radius: 5px; border: 1px solid transparent; }}
+            QTabBar#objectModes::tab:selected, QToolButton:checked {{ background: {selected_nav}; color: {accent}; border: 1px solid {accent}; }}
+            QTabBar#objectModes::tab:hover {{ border: 1px solid {accent}; }}
             QTabBar::tab:selected {{ border-bottom-color: {accent}; color: {accent}; font-weight: 600; }}
             QTabBar#tileViewTabs::tab {{ padding: 6px 9px; margin: 0 3px; background: {surface}; border: 1px solid {border}; border-radius: 5px; }}
             QTabBar#tileViewTabs::tab:hover {{ border-color: {accent}; }}
@@ -1910,6 +1959,7 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             self._persist_settings()
             self._log(tr("Проект сохранён: ") + str(self.project.path))
+            self.save_feedback.setText(tr('Project saved'))
             self.save_feedback.show()
             self._save_feedback_timer.start()
         except Exception as exc:
@@ -2282,7 +2332,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def prepare_sources(self):
         ids = self.selected_source_ids()
         if not ids:
-            self._error(tr("Выберите хотя бы один TIFF галочкой на странице «Исходники»."))
+            self._error(tr("Check at least one TIFF on the Data page."))
             return
         self.start_job("prepare", source_ids=ids, settings=self.collect_settings())
 
@@ -2301,7 +2351,7 @@ class MainWindow(QtWidgets.QMainWindow):
         previous_id = self.project.active_dataset_id
         self.project.active_dataset_id = dataset["id"] if dataset else None
         if dataset:
-            reviewed = tr("Проверен") if dataset.get("reviewed") else tr("Нужна проверка тайлов")
+            reviewed = tr("Tiles reviewed") if dataset.get("reviewed") else tr("Нужна проверка тайлов")
             self.dataset_status.setText(reviewed)
             self.dataset_status.setToolTip(dataset.get('path', ''))
         else:
@@ -2660,14 +2710,27 @@ class MainWindow(QtWidgets.QMainWindow):
             try:
                 self.service.mark_reviewed(self.project, dataset["id"])
                 self._dataset_changed()
-                self.sidebar.setCurrentRow(3)
+                self._open_objects(MASKS)
                 self._log(tr("Проверка тайлов завершена: ") + dataset_display_name(dataset, self.dataset_combo.currentIndex() + 1))
             except Exception as exc:
                 self._error(exc)
 
+    def _open_objects(self, mode):
+        self.sidebar.setCurrentRow(OBJECTS)
+        self.object_modes.setCurrentIndex(mode)
+
     def extract_features(self):
         dataset = self._require_dataset()
         if dataset:
+            if dataset.get('results_dir'):
+                buttons = QtWidgets.QMessageBox.StandardButton
+                answer = QtWidgets.QMessageBox.question(self, tr('Find and measure again'),
+                    tr('Recalculate all {count} active tiles? A new measurement version will be created. '
+                       'Earlier mask edits and manual classes will stay in the previous version.',
+                       count=sum(not r.get('excluded') for r in self._tile_records)),
+                    buttons.Yes | buttons.No, buttons.No)
+                if answer != buttons.Yes:
+                    return
             self.start_job('extract', dataset_id=dataset['id'], labels_mode='auto', settings=self.collect_settings())
 
     def refresh_results(self, checked=False, quiet=False, *, preferred_tile=None, select_first=True):
@@ -2726,6 +2789,19 @@ class MainWindow(QtWidgets.QMainWindow):
         dataset = self.selected_dataset()
         current = bool(self.results_table.source_path)
         rows = self.results_table.rows if current else []
+        caption = tr('Choose a prepared dataset to measure objects.')
+        if dataset:
+            active = sum(not r.get('excluded') for r in self._tile_records)
+            caption = tr('Active tiles: {n}', n=active)
+            if current:
+                caption += ' · ' + tr('Objects: {n}', n=len(rows)) + ' · ' + Path(dataset['results_dir']).name
+            elif dataset.get('results_dir'):
+                caption += ' · ' + self.results_summary.text()
+        self.scope_label.setText(caption)
+        self.detect_objects_button.setText(tr('Find and measure again' if dataset and dataset.get('results_dir')
+                                               else 'Find and measure objects'))
+        self.detect_objects_button.setProperty('primary', not current)
+        self.detect_objects_button.style().polish(self.detect_objects_button)
         self.segmentation_review.set_context(dataset, self._tile_records, rows, current, preferred_tile=preferred_tile)
         self.analytics.set_data(dataset, self.results_table.headers if current else [], rows, self._manual_report,
                                 project_datasets=self.project.datasets)
@@ -2998,6 +3074,10 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def save_mask_for_review(self, selected):
         from .object_review_selection import save_review_selection
+        if (self.objects_page.mode == CLASSES and
+                row_key(self.objects_page.current_row()) != row_key(self.classifier._row)):
+            self.refresh_review_selection()
+            return
         dataset, row = self.selected_dataset(), self.classifier._row
         if dataset is None or row is None or self.process is not None:
             self.refresh_review_selection()
@@ -3010,8 +3090,17 @@ class MainWindow(QtWidgets.QMainWindow):
             self._error(error)
 
     def assign_manual_class(self, class_key, save_and_next=False):
-        dataset, row = self.selected_dataset(), self.results_table.selected_row()
-        if dataset is None or row is None or self.process is not None:
+        dataset = self.selected_dataset()
+        compact = self.objects_page.mode == CLASSES
+        row = self.objects_page.current_row() if compact else self.results_table.selected_row()
+        if dataset is None or self.process is not None:
+            return
+        key = row_key(row)
+        gallery = self.objects_page.mode == GALLERY and self.review_tabs.currentIndex() == 0
+        if (not key or key != row_key(self.classifier._row)
+                or (gallery and key != row_key(self.object_gallery.selected_row()))):
+            self.classifier.set_object(None)
+            self.statusBar().showMessage(tr('Select the object again in the current measurement.'), 8000)
             return
         try:
             delta = self.service.assign_object_class(self.project, dataset["id"],
@@ -3029,10 +3118,20 @@ class MainWindow(QtWidgets.QMainWindow):
             self._manual_report = report
             previous = dict(row)
             self.results_table.update_manual_label(key, label)
+            if self.segmentation_review.class_colors.isChecked():
+                self.segmentation_review.refresh_class_colors()
             self.object_gallery.update_manual_label(key, label, report['assigned'])
             self.classifier.set_progress(report.get("assigned", 0), report.get("total", 0))
             selected = self.results_table.selected_row()
             self.analytics.update_manual_label(report, key, label)
+            if compact:
+                self.objects_page._show_target()
+                self.save_feedback.setText(tr('Object #{id} · class saved', id=previous['Object_ID']))
+                self.save_feedback.show()
+                self._save_feedback_timer.start()
+                if save_and_next:
+                    self.objects_page.navigate('next')
+                return
             self.classifier.set_object(selected)
             if selected is None:
                 self.object_view.clear(tr("Выберите объект в таблице для проверки маски"))
@@ -3073,6 +3172,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._error(error)
 
     def navigate_objects(self, direction):
+        if self.objects_page.mode == CLASSES:
+            self.objects_page.navigate(direction)
+            return
         target = self.object_gallery if self.review_tabs.currentIndex() == 0 else self.results_table
         row = target.navigate(direction)
         if row is None and direction == "unlabeled":
@@ -3282,6 +3384,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.model_evaluation.set_busy(busy)
         for button in self._job_buttons:
             button.setEnabled(not busy)
+        self._update_analysis_target()
         self.project_menu_button.setEnabled(not busy)
         self.preparation_resolution.setEnabled(not busy and self._preview_source_id is not None)
         self.preparation_quality.setEnabled(not busy and self._preview_source_id is not None)
@@ -3474,19 +3577,19 @@ class MainWindow(QtWidgets.QMainWindow):
             selected = summary.get('changed_object_ids', [])
             if 'object_id' in summary:
                 selected = [summary['object_id']]
-                self._log(tr('Created object #{id}. Review its type on Object labeling.' if self._job_action == 'add_object' else 'Merged object #{id}. Review its type on Object labeling.', id=selected[0]))
+                self._log(tr('Object #{id}', id=selected[0]) + ' · ' + tr('Objects') + ' → ' + tr('Classes'))
                 if self._job_action == 'add_object':
                     self.segmentation_review.objects_view.polygon.clear()
             elif self._job_action == 'delete_objects':
                 self._log(tr('Deleted masks: {count}. Undo restores the previous version.', count=summary.get('deleted_count', 0)))
             elif selected:
-                self._log(tr('Edited masks: {count}. Review the updated types on Object labeling.', count=len(selected)))
+                self._log(tr('Objects: {n}', n=len(selected)) + ' · ' + tr('Objects') + ' → ' + tr('Classes'))
             self.segmentation_review.select_ids(selected)
             if return_to_labeling:
-                self.sidebar.setCurrentRow(4)
+                self._open_objects(GALLERY)
                 self._restore_labeling_review(labeling_target)
             else:
-                self.sidebar.setCurrentRow(3)
+                self._open_objects(MASKS)
             if self._job_action == 'add_object' and selected:
                 tile_name, object_id = summary['tile_name'], selected[0]
                 self.object_gallery.search.clear()
@@ -3496,7 +3599,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.review_tabs.setCurrentIndex(0)
                 self.object_gallery.select_object(tile_name,object_id)
                 self.results_table.select_object(tile_name,object_id)
-                self.sidebar.setCurrentRow(4)
+                self._open_objects(GALLERY)
 
     def _process_finished(self, exit_code, exit_status):
         """Drain late events and load the worker's persisted project state."""
@@ -3607,7 +3710,7 @@ class MainWindow(QtWidgets.QMainWindow):
             elif succeeded and self._job_action == 'add_sources':
                 self._log(tr('Добавлено исходников: {v0}', v0=result.get('summary', {}).get('added', 0)))
             elif succeeded and self._job_action == "extract":
-                self.sidebar.setCurrentRow(3)
+                self._open_objects(MASKS)
             elif succeeded and self._job_action == "pick_tile":
                 self._select_tile_id(result.get("summary", {}).get("tile_id"))
         except Exception as exc:

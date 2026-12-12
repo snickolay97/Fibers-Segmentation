@@ -145,8 +145,10 @@ HEBREW = {
     'Publish training masks from an active native tile. Source TIFF annotations can be exported for training.':
         'פרסמו מסכות אימון מאריח מקור פעיל. תיוגי מקור TIFF ניתנים לייצוא לאימון.',
     'Confirm at least one training object before publication.': 'אשרו לפחות עצם אימון אחד לפני פרסום.',
-    'The reviewed mask must be one 8-connected component, within validity, outside ignore, and must not touch other objects.':
-        'המסכה שנבדקה חייבת להיות רכיב קשיר אחד בשכנות 8, בתוך validity, מחוץ ל־ignore וללא מגע בעצמים אחרים.',
+    'Mask {name} must be a single connected region inside the valid area and outside ignored pixels.':
+        'המסכה {name} חייבת להיות אזור רציף אחד בתוך התחום התקין ומחוץ לפיקסלים שהוחרגו.',
+    'Mask {name} touches or overlaps another object. Leave at least one pixel between objects, including diagonally.':
+        'המסכה {name} נוגעת בעצם אחר או חופפת לו. השאירו רווח של פיקסל אחד לפחות בין העצמים, גם באלכסון.',
     'The training region no longer matches active native pixels. Save the draft and reopen the active version.':
         'אזור האימון כבר אינו תואם לפיקסלי המקור הפעילים. שמרו את הטיוטה ופתחו מחדש את הגרסה הפעילה.',
     'Existing measurements are stale. Recalculate or restore the matching active tile version before publication.':

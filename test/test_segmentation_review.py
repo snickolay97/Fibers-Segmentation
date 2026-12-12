@@ -156,10 +156,12 @@ class SegmentationReviewTests(unittest.TestCase):
         obj=next(o for o in exact_objects(self.dataset,self.tile,rows) if int(o['row']['Object_ID'])==summary['object_id'])
         actual=np.zeros(expected.shape,bool);ys,xs=np.nonzero(obj['mask']);x,y=obj['origin'];actual[ys+y,xs+x]=True
         np.testing.assert_array_equal(actual,expected)
-        self.window=MainWindow(self.project)
+        preferences = QtCore.QSettings(str(self.root / 'prefs.ini'), QtCore.QSettings.Format.IniFormat)
+        self.window = MainWindow(self.project, language='en', preferences=preferences)
         self.window._job_action='add_object'
         self.window._refresh_mask_job(dict(self.dataset),summary,True)
-        self.assertEqual(self.window.sidebar.currentRow(),4)
+        self.assertEqual(self.window.sidebar.currentRow(), 3)
+        self.assertEqual(self.window.object_modes.currentIndex(), 3)
         self.assertEqual(int(self.window.object_gallery.selected_row()['Object_ID']),summary['object_id'])
         self.assertEqual(int(self.window.results_table.selected_row()['Object_ID']),summary['object_id'])
 
@@ -248,9 +250,11 @@ class SegmentationReviewTests(unittest.TestCase):
         while time.monotonic() < until and (len(review._objects)!=3 or review.objects_view._pixmap_item is None):
             self.app.processEvents(); time.sleep(.01)
         self.assertEqual(len(review._objects),3)
-        self.assertEqual(self.window.pages.count(),7)
-        self.assertIn('Object labeling',self.window.sidebar.item(4).text())
-        self.assertIn('Results',self.window.sidebar.item(6).text())
+        self.assertEqual(self.window.pages.count(), 6)
+        self.assertEqual(self.window.sidebar.item(3).text(), 'Objects')
+        self.assertEqual(self.window.sidebar.item(4).text(), 'Results')
+        self.assertEqual(self.window.object_modes.tabText(3), 'Gallery')
+        self.assertEqual(self.window.object_modes.currentIndex(), 0)
         self.assertEqual(review.objects_view.original_size,(120,80))
         review.tabs.setCurrentIndex(0)
         self.app.processEvents()
@@ -258,11 +262,12 @@ class SegmentationReviewTests(unittest.TestCase):
         review.tabs.setCurrentIndex(2)
         self.app.processEvents()
         self.assertTrue(review.objects_view.isVisible())
-        self.assertEqual([review.tabs.tabText(i) for i in range(review.tabs.count())],
-                         ['Native', 'Model', 'Objects', 'Compare'])
+        self.assertIn([review.tabs.tabText(i) for i in range(review.tabs.count())],
+                      (['Source scale', 'Model grid', 'Masks', 'Compare'],
+                       ['Source', 'Grid', 'Masks', 'Compare']))
         tiles = self.window.tile_tabs
         self.assertEqual([tiles.tabText(i) for i in range(tiles.count())],
-                         ['Overview', 'Model', 'Native', 'Tile mask'])
+                         ['Overview', 'Model grid', 'Source scale', 'Valid pixels'])
         review.tabs.setCurrentIndex(review.tabs.count() - 1)
         self.app.processEvents()
         self.assertTrue(review.native_view.isVisible())
@@ -281,7 +286,8 @@ class SegmentationReviewTests(unittest.TestCase):
         review.merge_requested.disconnect(self.window.merge_segmented_objects)
         emitted=[]; review.merge_requested.connect(lambda *args:emitted.append(args)); review.merge_button.click()
         self.assertEqual(len(emitted),1)
-        self.window.sidebar.setCurrentRow(6); self.app.processEvents()
+        self.window.sidebar.setCurrentRow(4); self.app.processEvents()
+        self.assertIs(self.window.pages.currentWidget(), self.window.analytics)
         self.assertIsNotNone(self.window.analytics._plot)
         self.assertEqual(len(self.window.analytics.table.rows),3)
 

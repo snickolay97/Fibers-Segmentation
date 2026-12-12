@@ -19,7 +19,7 @@ from src.desktop.qt import BINDING, QtCore, QtGui, QtWidgets, show_centered_wind
 from src.desktop.widgets import ImageViewer, image_pool
 
 QTest = import_module(f'{BINDING}.QtTest').QTest
-STAGES = {'sources': 0, 'preparation': 1, 'tiles': 2, 'segmentation': 3, 'results': 4}
+STAGES = {'sources': 0, 'preparation': 1, 'tiles': 2, 'segmentation': 3, 'results': 3}
 
 
 class WindowLifecycleTests(unittest.TestCase):
@@ -55,6 +55,18 @@ class WindowLifecycleTests(unittest.TestCase):
 
     def _tick(self):
         self.ticks += 1
+
+    def show_workspace(self, name):
+        self.window.sidebar.setCurrentRow(STAGES[name])
+        # The gallery keeps the original 'results' layout key for saved panels.
+        if name in ('segmentation', 'results'):
+            self.window.object_modes.setCurrentIndex(3 if name == 'results' else 0)
+
+    def show_search_settings(self):
+        dock = self.window._workspaces['segmentation'].panels['settings']
+        if dock.isHidden():
+            dock.toggleViewAction().trigger()
+        self.assertTrue(dock.isVisible())
 
     def fill_images(self):
         for viewer in self.window.findChildren(ImageViewer):
@@ -124,8 +136,10 @@ class WindowLifecycleTests(unittest.TestCase):
         self.assertEqual(sum(len(stage.panels) for stage in self.window._workspaces.values()), 10)
         settings = deepcopy(self.project.settings)
         for name, stage in self.window._workspaces.items():
-            self.window.sidebar.setCurrentRow(STAGES[name])
+            self.show_workspace(name)
             QTest.qWait(40)
+            if name == 'segmentation':
+                self.show_search_settings()
             for key, dock in stage.panels.items():
                 with self.subTest(stage=name, panel=key):
                     content = dock.widget()
@@ -161,7 +175,9 @@ class WindowLifecycleTests(unittest.TestCase):
 
     def test_all_floating_panels_survive_stage_switch_and_application_reopen(self):
         for name, stage in self.window._workspaces.items():
-            self.window.sidebar.setCurrentRow(STAGES[name])
+            self.show_workspace(name)
+            if name == 'segmentation':
+                self.show_search_settings()
             for dock in stage.panels.values():
                 dock.setFloating(True)
             QTest.qWait(60)
@@ -180,7 +196,7 @@ class WindowLifecycleTests(unittest.TestCase):
         self.pulse.start()
         self.fill_images()
         for name, stage in self.window._workspaces.items():
-            self.window.sidebar.setCurrentRow(STAGES[name])
+            self.show_workspace(name)
             QTest.qWait(60)
             for key, dock in stage.panels.items():
                 with self.subTest(stage=name, panel=key):
@@ -278,7 +294,7 @@ class WindowLifecycleTests(unittest.TestCase):
             self.assertIsNotNone(viewer._pixmap_item)
 
     def test_results_training_charts_and_all_five_training_tables_reopen(self):
-        self.window.sidebar.setCurrentRow(6)
+        self.window.sidebar.setCurrentRow(4)
         fields = ['Area', 'Aspect_Ratio']
         rows = [dict(Area=20 + i * 4, Aspect_Ratio=1 + i / 4, Tile_Name='fixture', Object_ID=i + 1)
                 for i in range(8)]
