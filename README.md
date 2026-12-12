@@ -227,10 +227,18 @@ Use **Brush (B)** and **Eraser (E)** for freehand corrections. **Pan (H)**, whee
 
 Panel headers provide a **Detach or return panel** button. Double-click a docked header to open a separate resizable window; double-click either its system title or panel header to maximize or restore its previous size. Use the return button to dock it again, or **Panels** to reopen hidden panels. Closing cancels unfinished dragging and retains the loaded view. Segmentation tile navigation uses graphic arrow buttons with **Previous tile / Next tile** tooltips.
 
+Run from the repository root in a dedicated PowerShell session. Use a fresh temporary project for the window check. Omitting `--project` can open or create the default project. Offscreen mode still uses Qt preferences. See [verification and launcher checks](docs/agents/application.md#development-and-verification).
+
 ```powershell
-$env:QT_QPA_PLATFORM='offscreen'
-& ".venv\Scripts\python.exe" -B -m unittest discover -s test -p 'test_*.py' -v
-& .\launch_app.ps1 -SmokeTest
+$env:QT_QPA_PLATFORM = 'offscreen'
+$python = (Resolve-Path '.\.venv\Scripts\python.exe' -ErrorAction Stop).Path
+& $python -B -m unittest discover -s test -p 'test_*.py' -v
+if ($LASTEXITCODE -ne 0) { throw 'Regression tests failed' }
+
+$smokeDir = Join-Path ([IO.Path]::GetTempPath()) ('SoLoData-smoke-' + [guid]::NewGuid().ToString('N'))
+$smokeProject = Join-Path $smokeDir 'project.json'
+& $python -B .\app.py --smoke-test --project $smokeProject
+if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $smokeProject -PathType Leaf)) { throw 'Smoke test failed' }
 ```
 
 The complete application guide, parameter reference, settings recovery and keyboard shortcuts are available offline through **Help / F1**. See the [SoLoData release notes](docs/SOLODATA_RELEASE_2026-11-11_RU.md) for the current publication. Scientific images, derived examples, local audit reports and verification artifacts remain local and are excluded from this public repository.

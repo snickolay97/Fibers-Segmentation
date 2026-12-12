@@ -200,11 +200,19 @@ python -m venv .venv
 
 ## Проверки
 
-```powershell
-& ".venv\Scripts\python.exe" -B -m unittest discover -s test -p "test_*.py" -v
-```
+Запускайте команды из корня репозитория в отдельном сеансе PowerShell. Для проверки окна укажите новый временный проект. Без `--project` программа может открыть или создать проект по умолчанию. Даже скрытое окно использует настройки Qt. См. [порядок проверки приложения и лаунчера](docs/agents/application.md#development-and-verification).
 
-Для проверки окна без появления на экране задайте `QT_QPA_PLATFORM=offscreen` и выполните `app.py --smoke-test --project <временный project.json> --no-auto-sources`.
+```powershell
+$env:QT_QPA_PLATFORM = 'offscreen'
+$python = (Resolve-Path '.\.venv\Scripts\python.exe' -ErrorAction Stop).Path
+& $python -B -m unittest discover -s test -p 'test_*.py' -v
+if ($LASTEXITCODE -ne 0) { throw 'Regression tests failed' }
+
+$smokeDir = Join-Path ([IO.Path]::GetTempPath()) ('SoLoData-smoke-' + [guid]::NewGuid().ToString('N'))
+$smokeProject = Join-Path $smokeDir 'project.json'
+& $python -B .\app.py --smoke-test --project $smokeProject
+if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $smokeProject -PathType Leaf)) { throw 'Smoke test failed' }
+```
 
 Справка, восстановление настроек, интерфейс и новые возможности описаны в [актуальном обновлении](docs/SOLODATA_RELEASE_2026-11-11_RU.md) и встроенном руководстве **Справка / F1**. Прежние локальные отчёты и первоначальный план приложения находятся в `Archive/Application/Historical_documents` и относятся к историческим версиям.
 

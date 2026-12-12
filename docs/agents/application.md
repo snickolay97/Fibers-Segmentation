@@ -24,6 +24,14 @@ Read the sections relevant to changes in processing, storage, editing, labels, t
 - `segmentation_review.py` shows native/model images, exact masks and polygons. Ordinary Merge preserves gaps. `mask_connection.py` and `mask_correction_dialog.py` offer ranked skeleton ends, image-cost routing or straight bridges, width previews and binary paint/erase on the native grid. Accepted corrections require one 8-connected component; additions respect active validity and cannot contact unselected masks. `object_corrections.py` publishes unions, connected corrections and selected-mask deletions as new measurement versions; `object_merging.py` retains exact-mask loading and undo compatibility. All six predictors are recalculated for changed masks; unchanged IDs/labels survive and new IDs require class review. Native intensities and YOLO stay unchanged. Manual additions are stored separately and remain pink after reopening and later unions. Undo restores the intact parent, including deletion of every object. Full extraction starts fresh rather than silently reusing corrections. Mask-editor defaults have their own immutable catalog/version in `default_settings.py`. The seven-page workflow ends with Results (`analysis_page.py`); Object labeling precedes Model training.
 - `test/test_*.py`: unittest regression suite. Discover the actual test modules and confirm a nonzero test count before reporting a successful regression run.
 
+## Segmentation and learning
+
+Start with the relevant section of [README.md](../../README.md) and [README_RU.md](../../README_RU.md). Identify the workflow before choosing an environment, test or model. The six-feature classifier in Scientific invariants is a separate task.
+
+- **Interactive SAM and annotation.** Follow `main_window.py` → `training_editor.py` → `sam_backend.py` and `sam_worker.py`. Check local model availability and the active native image, plane and validity mask. A proposal becomes a draft on acceptance. Geometry and class review are separate. `training_annotations.py` writes versioned annotations and `segmentation_feedback/blobs/`. Publishing reviewed tile objects as a measurement is a separate step in `training_publication.py`. Check `test/test_sam_backend.py`, `test/test_training_annotations.py` and `test/test_training_publication.py`.
+- **Segmentation fine-tuning.** Start with `segmentation_panel.py` or `tools/segmentation_training.py`. Check `segmentation_snapshot.py` for review eligibility, ignored pixels and source splits. `within_source_demo` cannot demonstrate transfer to a new source. `segmentation_runs.py` and `segmentation_trainer.py` use `.seg-training-env` for SAM1 mask-decoder training. Preserve snapshots, runs and deployments under `models/segmentation/`. Check `segmentation_compare.py` before comparing candidates. Keep the one-time final test sealed during development. Activation requires explicit review and a passing independent comparison unless experimental activation is explicitly selected. Check `test/test_segmentation_snapshot.py`, `test/test_segmentation_runs.py` and, in the training environment, `test/test_segmentation_trainer.py`.
+- **Pixel segmentation.** Follow `pixel_segmentation_ui.py` → `service.py` → `pixel_segmentation.py`. This Random Forest demonstration samples reviewed masks, assumes background outside a margin and skips training tiles with synthetic signal. Model and prediction outputs under `pixel_segmentation/` are separate from measurements. Check `test/test_pixel_segmentation.py`. The demonstration has no independent evaluation.
+
 ## Scientific invariants
 
 1. Distinguish the grayscale processing image, protective routing mask, annotation polygon, and thresholded measurement mask. Closing/dilation change dimensions; the protective mask is not a physical diameter mask.
@@ -41,14 +49,26 @@ Read the sections relevant to changes in processing, storage, editing, labels, t
 
 ## Development and verification
 
-Use Python 3.10+ with the versions in `requirements.txt`. On Windows, use the interpreter configured in ignored local_runtime.json, or the project virtual environment, as the launcher does.
-
-Typical checks from this directory:
+Use Python 3.10+ with `requirements.txt`. From the repository root, use a dedicated PowerShell session and the same verified interpreter for tests and the window check. If needed, substitute its absolute path for `$python`. Record `sys.executable` and the version. Check the test count and skips as well as the exit status.
 
 ```powershell
-$env:QT_QPA_PLATFORM='offscreen'
-& ".venv\Scripts\python.exe" -B -m unittest discover -s test -p 'test_*.py' -v
-& .\launch_app.ps1 -SmokeTest
+$env:QT_QPA_PLATFORM = 'offscreen'
+$python = (Resolve-Path '.\.venv\Scripts\python.exe' -ErrorAction Stop).Path
+& $python -B -m unittest discover -s test -p 'test_*.py' -v
+if ($LASTEXITCODE -ne 0) { throw 'Regression tests failed' }
+
+$smokeDir = Join-Path ([IO.Path]::GetTempPath()) ('SoLoData-smoke-' + [guid]::NewGuid().ToString('N'))
+$smokeProject = Join-Path $smokeDir 'project.json'
+& $python -B .\app.py --smoke-test --project $smokeProject
+if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $smokeProject -PathType Leaf)) { throw 'Smoke test failed' }
+```
+
+Always pass a fresh project path. Without it, `--smoke-test` can open or create `data/projects/default/project.json`. Offscreen rendering hides the window but still uses Qt preferences. To test startup with private settings, run `test/test_desktop_startup.py` through unittest. For a separate launcher check, generate a fresh path as above and use `& .\launch_app.ps1 -ProjectFile $smokeProject -SmokeTest` instead of the direct app invocation. Check the interpreter selected by [the launcher](../../launch_app.ps1) since import probing can select a fallback. Verify the temporary manifest was created and the default project remained unchanged.
+
+For targeted checks use discovery with a specific filename. For example, run decoder tests in the optional training environment from the repository root.
+
+```powershell
+& ".\.seg-training-env\Scripts\python.exe" -B -m unittest discover -s test -p 'test_segmentation_trainer.py' -v
 ```
 
 If sandbox ACLs prevent temporary-file creation, run tests with `tempfile.tempdir` set to a dedicated writable local temporary directory. Record that workaround separately from project defects. For targeted changes, run the relevant test modules before broadening checks. Scientific validation against expert masks is distinct from software regression tests.
