@@ -10,12 +10,13 @@ import re
 import tempfile
 import uuid
 
+import cv2
 import numpy as np
 
 from src.default_settings import ROI_DEFAULTS, ROI_DEFAULTS_VERSION, TIFF_VIEW_DEFAULTS
 from src.image_io import inspect_tiff, read_tiff_overview
 from src.mask_metrics import METHODS
-from src.roi_geometry import validate_roi
+from src.roi_geometry import MAX_RASTER_PIXELS, MAX_VERTICES, validate_roi
 from src.tile_edits import file_sha256
 from . import service
 from .file_revision import file_revision
@@ -26,6 +27,7 @@ from .storage_names import version_path
 _FORMAT = 'solodata-roi-set-v1'
 _LIMIT = 64 * 1024**2
 _POS = ('c', 'z', 't', 'legacy')
+_MASK_LAYERS = {'mask': 'bits', 'manual_added': 'manual_added_bits', 'clipped': 'clipped_bits'}
 
 
 def _source(project, path):
@@ -140,6 +142,36 @@ def _validate(grid, roi):
             or roi.get('source_sha256', grid['source_sha256']) != grid['source_sha256']):
         raise ValueError('Invalid ROI identity or position')
     validate_roi(roi, (grid['height'], grid['width']))
+    if any(packed in roi for packed in _MASK_LAYERS.values()):
+        raise ValueError('Unexpected packed mask data')
+    for key in ('manual_added', 'clipped'):
+        layer = roi.get(key)
+        if layer is not None and (roi['kind'] != 'mask' or not isinstance(layer, np.ndarray)
+                or layer.dtype != np.bool_ or layer.shape != roi['mask'].shape
+                or np.any(layer & ~roi['mask'])):
+            raise ValueError('Invalid ROI mask layer')
+    if roi.get('trace_xy') is not None and (roi['kind'] != 'mask' or not trace_inside_mask(
+            roi['trace_xy'], roi['origin'], roi['mask'])):
+        raise ValueError('Invalid mask trace')
+
+
+def trace_inside_mask(points, origin, mask):
+    """Check a recorded native-grid stroke, including pixels between its vertices."""
+    if (not isinstance(points, list) or not 2 <= len(points) <= MAX_VERTICES
+            or any(not isinstance(p, list) or len(p) != 2 or any(type(i) is not int for i in p)
+                   for p in points)):
+        return False
+    x, y = origin
+    h, w = mask.shape
+    if any(not (x <= a < x+w and y <= b < y+h) for a, b in points):
+        return False
+    local = np.asarray([[a-x, b-y] for a, b in points], dtype=np.int32)
+    steps = np.max(np.abs(np.diff(local, axis=0)), axis=1)
+    if (steps == 0).any() or steps.sum() > MAX_RASTER_PIXELS:
+        return False
+    stroke = np.zeros_like(mask, dtype=np.uint8, order='C')
+    cv2.polylines(stroke, [local], False, 1, 1, cv2.LINE_8)
+    return not np.any(stroke & ~mask)
 
 
 def legacy_contour(path, source_path, grid, frame_sha256=None):
@@ -167,21 +199,33 @@ def legacy_contour(path, source_path, grid, frame_sha256=None):
 def _pack(roi):
     obj = roi.copy()
     if obj['kind'] == 'mask':
-        mask = obj.pop('mask')
-        obj['bits'] = base64.b64encode(np.packbits(mask).tobytes()).decode('ascii')
-        obj['mask_shape'] = list(mask.shape)
+        obj['mask_shape'] = list(obj['mask'].shape)
+        for key, packed in _MASK_LAYERS.items():
+            layer = obj.pop(key, None)
+            if layer is not None:
+                obj[packed] = base64.b64encode(np.packbits(layer).tobytes()).decode('ascii')
     return obj
 
 
 def _unpack(obj):
     if obj['kind'] == 'mask':
         h, w = obj.pop('mask_shape')
-        if type(h) is not int or type(w) is not int or min(h, w) <= 0 or h*w > 32_000_000:
+        if type(h) is not int or type(w) is not int or min(h, w) <= 0 or h*w > MAX_RASTER_PIXELS:
             raise ValueError('Invalid mask size')
-        data = base64.b64decode(obj.pop('bits'), validate=True)
-        if len(data) != (h*w+7)//8:
-            raise ValueError('Invalid mask data')
-        obj['mask'] = np.unpackbits(np.frombuffer(data, np.uint8), count=h*w).view(bool).reshape(h, w)
+        padding = (-h*w) % 8
+        for key, packed in _MASK_LAYERS.items():
+            if key in obj:
+                raise ValueError('Unexpected unpacked mask data')
+            if key != 'mask' and packed not in obj:
+                # Older snapshots have no pixel-level evidence for this layer.
+                continue
+            value = obj.pop(packed, None)
+            if not isinstance(value, str):
+                raise ValueError('Invalid mask data')
+            data = base64.b64decode(value, validate=True)
+            if len(data) != (h*w+7)//8 or data[-1] & ((1 << padding) - 1):
+                raise ValueError('Invalid mask data')
+            obj[key] = np.unpackbits(np.frombuffer(data, np.uint8), count=h*w).view(bool).reshape(h, w)
     return obj
 
 

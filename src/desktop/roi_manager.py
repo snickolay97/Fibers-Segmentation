@@ -4,7 +4,7 @@ from pathlib import Path
 from src.default_settings import ROI_DEFAULTS
 from src.imagej_roi import read_rois, write_rois
 from src.roi_geometry import combine
-from . import roi_sets as sets, roi_text  # Register all controls before constructing widgets.
+from . import fiber_text, roi_sets as sets, roi_text  # Register all controls before constructing widgets.
 from .help import image_help_button, install_image_help
 from .i18n import get_language, tr
 from .input_safety import install_parameter_wheel_guard
@@ -207,7 +207,9 @@ class RegionManager(_Q.QDialog):
         _row(side, self.width_label, self.width_box, self.interpolation)
         self.measure_button = _button('Measure', self._measure)
         self.measure_button.setToolTip(tr('This measurement uses the selected rows, including hidden outlines.'))
-        side.addWidget(self.measure_button)
+        self.fiber_button = _button('Fiber…', self._fiber)
+        self.fiber_button.setToolTip(tr('Select one measured mask and optionally one line in its channel.'))
+        _row(side, self.measure_button, self.fiber_button)
         scroll.setWidget(content)
         scroll.setMinimumWidth(296)
         splitter.addWidget(scroll)
@@ -251,6 +253,28 @@ class RegionManager(_Q.QDialog):
             self.list.scrollToItem(self.list.selectedItems()[-1])
         self._sync()
 
+    @staticmethod
+    def _fiber_selection(selection):
+        masks = [r for r in selection if r['kind'] == 'mask']
+        lines = [r for r in selection if r['kind'] in ('line', 'polyline')]
+        if len(masks) != 1 or len(lines) > 1 or len(selection) != 1 + len(lines):
+            return None
+        mask = masks[0]
+        if not all(k in mask.get('reference', {}) for k in ('dataset_id', 'tile_name', 'object_id', 'mask_sha256')):
+            return None
+        if lines and lines[0]['creation_channel'] != mask['creation_channel']:
+            return None
+        return mask, lines[0] if lines else None
+
+    def _fiber(self):
+        from .fiber_dialog import open_fiber
+        pair = self._fiber_selection(self._selection())
+        if pair:
+            mask, line = pair
+            ref = mask['reference']
+            open_fiber(self, self.project, ref['dataset_id'], (ref['tile_name'], ref['object_id']),
+                       stored=mask, line=line, scale=self.scale)
+
     def _sync(self):
         selection = self._selection()
         self.canvas.set_rois(self.rois, {r['id'] for r in selection})
@@ -261,6 +285,7 @@ class RegionManager(_Q.QDialog):
         self.remove_button.setEnabled(n > 0)
         self.exchange.setEnabled(n > 0)
         self.measure_button.setEnabled(n > 0)
+        self.fiber_button.setEnabled(self._fiber_selection(selection) is not None)
         areas = n > 1 and all(r['kind'] not in ('line', 'polyline') for r in selection)
         self.union.setEnabled(areas)
         self.intersection.setEnabled(areas)

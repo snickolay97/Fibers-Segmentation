@@ -17,6 +17,7 @@ from src.tile_edits import file_sha256, tile_artifact_path
 from . import service
 from .file_revision import file_revision
 from .i18n import register_translations, tr
+from .object_labels import object_key
 from .tile_pixels import read_original_tile_region, tile_origin
 
 
@@ -159,7 +160,7 @@ def _version(files, dataset, *, require_digests=False):
     if (calibration.get('pixel_size_um') != scale or scale is not None
             and calibration.get('status') not in (None, 'valid', 'manual')):
         raise ValueError(_STALE)
-    return manifest, records, indexed, verification, calibration
+    return manifest, records, indexed, verification, calibration, run
 
 
 def _tile(files, dataset, record, source_shape):
@@ -235,11 +236,13 @@ def _verified_mask(files, verification, row, entry, valid, info):
     manual = None
     if entry.get('manual_added_mask'):
         manual, manual_hash = files.binary(dataset_path(verification, entry['manual_added_mask']), mask.shape)
-        if manual.shape != mask.shape or np.any(manual & ~mask):
+        if (manual.shape != mask.shape or np.any(manual & ~mask)
+                or entry.get('manual_added_sha256') not in (None, manual_hash)):
             raise ValueError(_MASK)
         info['manual_added_sha256'] = manual_hash
         manual = manual[inside]
-    elif entry.get('mask_origin'):
+    elif entry.get('mask_origin') in ('automatic_threshold', 'yolo_assisted_threshold',
+                                      'manual_union', 'manual_correction'):
         # Old exports with no edit provenance leave the manual count unknown.
         manual = np.broadcast_to(False, mask[inside].shape)
     tx, ty = info['tile_origin_xy']
@@ -294,6 +297,126 @@ def _roi_source(files, project, dataset, manifest):
     return path, channel, plane, digest
 
 
+def _clipped_pixels(mask, valid, local_xy, source_shape, ref, bounds, ignore):
+    """Use the eight neighbours in the native tile, including a halo outside the tight crop."""
+    x, y = local_xy
+    h, w = mask.shape
+    height, width = valid.shape
+    tx, ty = ref['tile_origin_xy']
+    left, top = max(0, x-1), max(0, y-1)
+    halo = valid[top:y+h+1, left:x+w+1]
+    # Distinguish invalid pixels inside the tile from edges beyond the tile.
+    interior = cv2.erode(halo.view(np.uint8), np.ones((3, 3), np.uint8),
+                         borderType=cv2.BORDER_CONSTANT, borderValue=1)
+    clipped = mask & (interior[y-top:y-top+h, x-left:x-left+w] == 0)
+    reasons = {'invalid_neighbor'} if clipped.any() else set()
+    if bounds is None:
+        reasons.add('unknown_annotation_bounds')
+        bounds = (0, 0, width, height)
+    elif ref['input_region_fingerprint']:
+        if ignore is None:
+            reasons.add('unknown_annotation_ignore')
+        else:
+            recorded, pixels, digest = ignore
+            if recorded != bounds:
+                raise ValueError(_MASK)
+            ref['annotation_ignore_sha256'] = digest
+            u, v = x-bounds[0], y-bounds[1]
+            if (mask & pixels[v:v+h, u:u+w]).any():
+                raise ValueError(_MASK)
+            a, b = max(0, u-1), max(0, v-1)
+            halo = pixels[b:v+h+1, a:u+w+1]
+            near = cv2.dilate(halo.view(np.uint8), np.ones((3, 3), np.uint8))
+            affected = mask & (near[v-b:v-b+h, u-a:u-a+w] != 0)
+            if affected.any():
+                reasons.add('ignored_neighbor')
+                clipped |= affected
+    for side, at_image, at_tile, at_annotation in (
+            (np.s_[:, 0], tx+x == 0, x == 0, x == bounds[0]),
+            (np.s_[0, :], ty+y == 0, y == 0, y == bounds[1]),
+            (np.s_[:, -1], tx+x+w == source_shape[1], x+w == width, x+w == bounds[2]),
+            (np.s_[-1, :], ty+y+h == source_shape[0], y+h == height, y+h == bounds[3])):
+        if at_tile or at_annotation:
+            clipped[side] |= mask[side]
+            reasons.add('source_edge' if at_image else 'tile_edge' if at_tile else 'annotation_edge')
+    ref['clipping_reasons'] = sorted(reasons)
+    return clipped
+
+
+def _annotation_ignore(files, folder, run, tile, shape):
+    """Use only the archive created by this publication, never an active training draft."""
+    lineage = run.get('segmentation_lineage') or {}
+    archive = lineage.get('native_input') or {}
+    if (run.get('operation') != 'publish_training_annotations' or lineage.get('tile_name') != tile
+            or 'ignore' not in archive):
+        return None
+    record = archive['ignore']
+    pixels, digest = files.binary(dataset_path(folder, record['path']), shape)
+    x0, y0, x1, y1 = archive['bounds']
+    if digest != record['sha256'] or pixels.shape != (y1-y0, x1-x0):
+        raise ValueError(_MASK)
+    return archive['bounds'], pixels, digest
+
+
+def _annotation_bounds(annotation, entry, ref):
+    """Only the matching publication can establish an annotation's native crop."""
+    height, width = ref['tile_shape']
+    if not entry.get('input_region_fingerprint'):
+        return [0, 0, width, height]
+    context = annotation.get('context') or {}
+    ident = entry.get('annotation_object_id')
+    obj = annotation['objects'].get(ident)
+    if (annotation.get('image_fingerprint') != entry['input_region_fingerprint']
+            or context.get('dataset_id') != ref['dataset_id'] or context.get('tile_name') != ref['tile_name']
+            or not obj or not entry.get('annotation_revision_id')
+            or obj.get('revision_id') != entry['annotation_revision_id']
+            or annotation['links'].get(ident) != dict(tile_name=ref['tile_name'], object_id=ref['object_id'],
+                                                      annotation_id=annotation.get('id'))):
+        return None
+    bounds = context.get('local_bounds', [0, 0, width, height])
+    if (not isinstance(bounds, list) or len(bounds) != 4 or any(type(v) is not int for v in bounds)
+            or not (0 <= bounds[0] < bounds[2] <= width and 0 <= bounds[1] < bounds[3] <= height)):
+        raise ValueError(_MASK)
+    ref.update(annotation_bounds_xyxy=bounds, annotation_object_id=ident,
+               annotation_revision_id=obj['revision_id'], manually_corrected=obj.get('manually_corrected'))
+    return bounds
+
+
+def _trace_candidate(roi, bounds, annotation):
+    """Reuse only the reviewed, unedited first child of a recorded crossing-fiber split."""
+    from .roi_sets import trace_inside_mask
+    from .segmentation_feedback import mask_key
+
+    ref = roi['reference']
+    ident = ref['annotation_object_id']
+    obj = annotation['objects'][ident]
+    event = annotation['events'].get(obj.get('replacement_event_id'))
+    if (not event or event.get('kind') != 'split' or obj.get('manually_corrected') is not False
+            or obj.get('reviewed') is not True or obj.get('shape_reviewed') is not True
+            or obj.get('ambiguous_crossing') is not False or ref['shape_reviewed'] is not True
+            or ref['ambiguous_crossing'] is not False or ref['manual_class'] != 'fiber'
+            or len(event.get('children', [])) != 2 or event['children'][0] != ident
+            or len(event.get('child_masks', [])) != 2):
+        return
+    geometry = event.get('geometry') or {}
+    if geometry.get('convention') != 'native-local-xy;foreground-tube-first;remainder-second-v1':
+        return
+    # The feedback digest covers the entire native annotation region, not the padded PNG.
+    x0, y0, x1, y1 = bounds
+    tx, ty = ref['tile_origin_xy']
+    x, y = roi['origin'][0]-tx-x0, roi['origin'][1]-ty-y0
+    h, w = roi['mask'].shape
+    if (x1-x0)*(y1-y0) > 32_000_000:
+        return
+    child = np.zeros((y1-y0, x1-x0), bool)
+    child[y:y+h, x:x+w] = roi['mask']
+    points = geometry.get('line_xy')
+    if (mask_key(child) == event['child_masks'][0]
+            and trace_inside_mask(points, (x, y), roi['mask'])):
+        roi['trace_xy'] = [[tx+x0+a, ty+y0+b] for a, b in points]
+        ref.update(trace_event_id=event['id'], trace_child_sha256=event['child_masks'][0])
+
+
 def selected_mask_rois(project, dataset, keys):
     """Return independent tight masks in the original TIFF grid, or fail the entire selection."""
     if (not isinstance(keys, (list, tuple)) or not keys
@@ -310,11 +433,17 @@ def selected_mask_rois(project, dataset, keys):
         signature = dataset['measurement_signature']
         if active['measurement_signature'] != signature:
             raise ValueError(_STALE)
-        manifest, records, indexed, verification, calibration = _version(files, active, require_digests=True)
+        manifest, records, indexed, verification, calibration, run = _version(files, active, require_digests=True)
         _, rows = service.read_results(active)
         by_key = {(r['Tile_Name'], int(r['Object_ID'])): r for r in rows}
         if len(rows) != len(by_key) or not by_key.keys() >= set(requested):
             raise ValueError(_STALE)
+        # Manual targets are mutable and version-scoped. Never infer them from YOLO Class_ID.
+        labels = service.get_object_labels(active, current=True)
+        training = run.get('training_annotation') or {}
+        annotation = dict(training, links=run.get('training_annotation_links', {}),
+                          objects={obj['id']: obj for obj in training.get('objects', [])},
+                          events={event['id']: event for event in training.get('replacement_events', [])})
         reason = _ROI_SOURCE
         path, channel, plane, digest = _roi_source(files, project, active, manifest)
         groups = defaultdict(list)
@@ -324,19 +453,39 @@ def selected_mask_rois(project, dataset, keys):
         for tile, ids in groups.items():
             reason = _TILE
             valid, details = _tile(files, active, records[tile], manifest['image_shape'])
+            reason = _MASK
+            ignore = None
+            if any(indexed[tile, i].get('input_region_fingerprint') for i in ids):
+                ignore = _annotation_ignore(files, verification.parent, run, tile, valid.shape)
             for ident in ids:
-                reason = _MASK
                 entry = indexed[tile, ident]
-                if not entry.get('mask_sha256'):
+                if (not entry.get('mask_sha256') or any(entry.get(k) is not None and type(entry[k]) is not bool
+                        for k in ('ambiguous_crossing', 'shape_reviewed'))):
                     raise ValueError(_MASK)
+                label = labels['labels'].get(object_key(tile, ident), {})
                 ref = dict(details, dataset_id=active['id'], measurement_signature=signature,
                            tile_name=tile, object_id=ident, source_id=active['source_id'],
+                           manual_class_id=label.get('Manual_Class_ID'), manual_class=label.get('Manual_Class'),
+                           class_catalog_version=labels['class_catalog_version'],
                            channel=channel, plane=plane, source_sha256=digest, calibration=calibration)
-                mask, (ox, oy), _, _ = _verified_mask(files, verification, by_key[tile, ident], entry, valid, ref)
+                mask, (ox, oy), manual, _ = _verified_mask(files, verification, by_key[tile, ident], entry, valid, ref)
                 x, y, w, h = cv2.boundingRect(mask.view(np.uint8))
-                regions[tile, ident] = dict(kind='mask', points=[], origin=[ox+x, oy+y],
-                                            mask=mask[y:y+h, x:x+w].copy(), name=f'{tile} #{ident}',
-                                            reference=ref, source_sha256=digest)
+                crop = np.s_[y:y+h, x:x+w]
+                roi = dict(kind='mask', points=[], origin=[ox+x, oy+y], mask=mask[crop].copy(),
+                           name=f'{tile} #{ident}', reference=ref, source_sha256=digest)
+                if manual is not None:
+                    roi['manual_added'] = manual[crop].copy()
+                ref['manually_corrected'] = True if ref['mask_origin'] == 'manual_correction' else None
+                bounds = _annotation_bounds(annotation, entry, ref)
+                tx, ty = ref['tile_origin_xy']
+                u, v = ox+x-tx, oy+y-ty
+                if bounds and not (bounds[0] <= u and u+w <= bounds[2] and bounds[1] <= v and v+h <= bounds[3]):
+                    raise ValueError(_MASK)
+                roi['clipped'] = _clipped_pixels(roi['mask'], valid, (u, v), manifest['image_shape'],
+                                                 ref, bounds, ignore)
+                if 'annotation_object_id' in ref:
+                    _trace_candidate(roi, bounds, annotation)
+                regions[tile, ident] = roi
         reason = _STALE
         if (active['measurement_signature'] != signature or not service.results_are_current(active)
                 or not inputs_are_current(project, files.snapshots)):
@@ -363,7 +512,7 @@ def iter_measurements(project, dataset, rows, keys=None, *, include_intensity=Tr
                 source_id=dataset.get('source_id'), series=0)
     error = ''
     try:
-        manifest, records, indexed, verification, calibration = _version(files, dataset)
+        manifest, records, indexed, verification, calibration, _ = _version(files, dataset)
         prep = manifest.get('run_info', {}).get('settings') or dataset.get('settings') or {}
         source = manifest.get('run_info', {}).get('source_image') or {}
         info.update(calibration=calibration, source_shape=manifest['image_shape'],

@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from .help import attach_help, help_label
-from . import roi_text  # Register the shared region action.
+from . import fiber_text, roi_text  # Register the shared measurement actions.
 from .i18n import register_translations, tr
 from .qt import QtCore, QtWidgets
 
@@ -118,12 +118,15 @@ class FeaturePanel(QtWidgets.QWidget):
         layout.addWidget(attach_help(self.measure_button, 'mask_measurements'))
         self.regions_button = QtWidgets.QPushButton(tr('Regions…'))
         layout.addWidget(attach_help(self.regions_button, 'roi_manager'))
+        self.fiber_button = QtWidgets.QPushButton(tr('Fiber…'))
+        layout.addWidget(attach_help(self.fiber_button, 'fiber_analysis'))
         layout.addStretch()
         self.set_row(None)
 
     def set_row(self, row):
         self.measure_button.setEnabled(bool(row))
         self.regions_button.setEnabled(bool(row))
+        self.fiber_button.setEnabled(bool(row))
         self.title.setText(tr('Object #{id}', id=row['Object_ID']) if row else
                            tr('Select an object to view its measured features.'))
         for key, label in self.values.items():
@@ -190,6 +193,7 @@ class ObjectWorkspace(QtWidgets.QWidget):
         self.class_layout.setContentsMargins(4, 0, 0, 0)
         self.features = FeaturePanel()
         self.features.regions_button.clicked.connect(self._regions)
+        self.features.fiber_button.clicked.connect(self._fiber)
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(self.features)
@@ -293,6 +297,15 @@ class ObjectWorkspace(QtWidgets.QWidget):
     def _label_selection(self):
         self.modes.setCurrentIndex(CLASSES if self.review.selected_ids() else GALLERY)
 
+    def _fiber(self):
+        from .fiber_dialog import open_fiber
+        key = row_key(self.current_row())
+        host = self.host
+        dataset = host.selected_dataset()
+        if (key and dataset and host.results_table.source_path and len(self.queue) <= 1
+                and not host._busy and not getattr(host, '_archiving', False)):
+            open_fiber(host, host.project, dataset['id'], key)
+
     def _regions(self):
         from .roi_manager import open_regions
         key = row_key(self.current_row())
@@ -326,6 +339,7 @@ class ObjectWorkspace(QtWidgets.QWidget):
     def _show_target(self):
         row = self.current_row()
         self.features.set_row(row)
+        self.features.fiber_button.setEnabled(bool(row) and len(self.queue) <= 1)
         self.choose.setCurrentIndex(self.choose.findData(int(row['Object_ID'])) if row else -1)
         if self.mode == CLASSES:
             self.host.classifier.set_object(row)

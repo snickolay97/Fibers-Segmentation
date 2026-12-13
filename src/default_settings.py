@@ -66,6 +66,19 @@ MICROSCOPY_DEFAULTS = MappingProxyType({
     'contrast_percentiles': (1.0, 99.8),
     'sam_profile': 'vit_b_lm',
 })
+FIBER_DEFAULTS_VERSION = 1
+FIBER_DEFAULTS = MappingProxyType({
+    'step': 2,
+    'radius': 32,
+    'max_step': 100,
+    'max_radius': 512,
+    'max_vertices': 10_000,
+    'max_crop_pixels': 4_000_000,
+    'max_skeleton_pixels': 50_000,
+    'max_sections': 25_000,
+    'max_strip_pixels': 4_000_000,
+    'orientation_bins': 36,
+})
 ROI_DEFAULTS_VERSION = 1
 ROI_DEFAULTS = MappingProxyType({
     'width': 1,

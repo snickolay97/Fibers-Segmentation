@@ -264,6 +264,10 @@ from .roi_help import HINT as _ROI_HELP
 _HELP['roi_manager'] = _ROI_HELP[:2]
 HELP_HEBREW['roi_manager'] = _ROI_HELP[2]
 
+from .fiber_help import HINT as _FIBER_HELP
+_HELP['fiber_analysis'] = _FIBER_HELP[:2]
+HELP_HEBREW['fiber_analysis'] = _FIBER_HELP[2]
+
 
 def help_text(key, language=None):
     language = language or get_language()
