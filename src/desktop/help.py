@@ -260,6 +260,10 @@ from .mask_measurement_help import HINT as _MASK_MEASUREMENT_HELP
 _HELP['mask_measurements'] = _MASK_MEASUREMENT_HELP[:2]
 HELP_HEBREW['mask_measurements'] = _MASK_MEASUREMENT_HELP[2]
 
+from .roi_help import HINT as _ROI_HELP
+_HELP['roi_manager'] = _ROI_HELP[:2]
+HELP_HEBREW['roi_manager'] = _ROI_HELP[2]
+
 
 def help_text(key, language=None):
     language = language or get_language()

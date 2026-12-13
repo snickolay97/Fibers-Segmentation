@@ -2,6 +2,7 @@
 from pathlib import Path
 
 from .help import attach_help, help_label
+from . import roi_text  # Register the shared region action.
 from .i18n import register_translations, tr
 from .qt import QtCore, QtWidgets
 
@@ -115,11 +116,14 @@ class FeaturePanel(QtWidgets.QWidget):
         layout.addLayout(self.form)
         self.measure_button = QtWidgets.QPushButton(tr('Measure selected…'))
         layout.addWidget(attach_help(self.measure_button, 'mask_measurements'))
+        self.regions_button = QtWidgets.QPushButton(tr('Regions…'))
+        layout.addWidget(attach_help(self.regions_button, 'roi_manager'))
         layout.addStretch()
         self.set_row(None)
 
     def set_row(self, row):
         self.measure_button.setEnabled(bool(row))
+        self.regions_button.setEnabled(bool(row))
         self.title.setText(tr('Object #{id}', id=row['Object_ID']) if row else
                            tr('Select an object to view its measured features.'))
         for key, label in self.values.items():
@@ -185,6 +189,7 @@ class ObjectWorkspace(QtWidgets.QWidget):
         self.class_layout = QtWidgets.QVBoxLayout(self.class_area)
         self.class_layout.setContentsMargins(4, 0, 0, 0)
         self.features = FeaturePanel()
+        self.features.regions_button.clicked.connect(self._regions)
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(self.features)
@@ -287,6 +292,13 @@ class ObjectWorkspace(QtWidgets.QWidget):
 
     def _label_selection(self):
         self.modes.setCurrentIndex(CLASSES if self.review.selected_ids() else GALLERY)
+
+    def _regions(self):
+        from .roi_manager import open_regions
+        key = row_key(self.current_row())
+        if key and self.host.results_table.source_path:
+            tile, ident = key
+            open_regions(self.host, keys=[(tile, i) for i in self.queue or [ident]])
 
     def current_row(self):
         """Refuse stale, hidden or ambiguous targets before a write."""

@@ -10,12 +10,13 @@ import cv2
 import numpy as np
 
 from src.default_settings import TILE_VIEW_DEFAULTS
+from src.image_io import inspect_tiff
 from src.mask_metrics import METRIC_FIELDS, mask_metrics
 from src.partition_geometry import dataset_path, png_shape
 from src.tile_edits import file_sha256, tile_artifact_path
 from . import service
 from .file_revision import file_revision
-from .i18n import register_translations
+from .i18n import register_translations, tr
 from .tile_pixels import read_original_tile_region, tile_origin
 
 
@@ -23,7 +24,13 @@ _STALE = 'This measurement version is missing, outdated or inconsistent. Recalcu
 _TILE = 'The tile is excluded, damaged or missing its original coordinate mapping.'
 _MASK = 'The exact mask is missing, damaged or outside the owned pixels of the tile.'
 _SOURCE = 'Original pixels are unavailable or have changed. Only geometry was measured.'
+_ROI_SOURCE = 'The original project TIFF or its saved channel and plane could not be verified. No regions were added.'
+_ROI_KEYS = 'Choose one or more current objects without duplicates.'
 _TEXT = {
+    _ROI_SOURCE: ('Не удалось проверить исходный TIFF проекта, его канал или плоскость. Области не добавлены.',
+                  'לא ניתן לאמת את קובץ ה־TIFF המקורי של הפרויקט, את הערוץ או את המישור שנשמרו. לא נוספו אזורים.'),
+    _ROI_KEYS: ('Выберите один или несколько текущих объектов без повторов.',
+                'בחרו עצם עדכני אחד או יותר ללא כפילויות.'),
     _STALE: ('Версия измерений отсутствует, устарела или повреждена. Пересчитайте признаки.',
              'גרסת המדידות חסרה, מיושנת או פגומה. חשבו מחדש את המאפיינים.'),
     _TILE: ('Тайл исключён, повреждён или потерял привязку к исходным координатам.',
@@ -116,13 +123,14 @@ class _Files:
         return mask != 0, digest
 
 
-def _version(files, dataset):
+def _version(files, dataset, *, require_digests=False):
     files.owned(dataset['path'])
     folder = files.owned(dataset['results_dir'])
     if dataset.get('labels_dir'):
         files.owned(dataset['labels_dir'])
     run = json.loads(files.read(dataset_path(folder, 'measurement_run.json'))[0])
-    if (run['dataset_id'] != dataset['id'] or service.fingerprint(run) != dataset['measurement_signature']
+    if (require_digests and not (run.get('csv_sha256') and run.get('object_locations_sha256'))
+            or run['dataset_id'] != dataset['id'] or service.fingerprint(run) != dataset['measurement_signature']
             or not service.results_are_current(dataset)):
         raise ValueError(_STALE)
     csv = files.owned(dataset['last_csv'])
@@ -200,7 +208,7 @@ def _original(files, project, dataset, manifest, record, valid, info):
     return pixels
 
 
-def _measure(files, verification, row, entry, valid, pixels, info):
+def _verified_mask(files, verification, row, entry, valid, info):
     """Align the padded mask crop with the owned native grid, never the model canvas."""
     height, width = valid.shape
     if (entry['tile_shape'] != [height, width] or entry['measurement_space'] != 'source_pixels'
@@ -243,9 +251,99 @@ def _measure(files, verification, row, entry, valid, pixels, info):
     scale = info['calibration'].get('pixel_size_um')
     if row.get('Area_um2') and (not scale or not math.isclose(float(row['Area_um2']), area*scale*scale)):
         raise ValueError(_MASK)
-    return mask_metrics(mask[inside], origin_xy=(tx+x0, ty+y0), source_shape=tuple(info['source_shape']),
+    return mask[inside], (tx+x0, ty+y0), manual, tile
+
+
+def _measure(files, verification, row, entry, valid, pixels, info):
+    mask, origin, manual, tile = _verified_mask(files, verification, row, entry, valid, info)
+    scale = info['calibration'].get('pixel_size_um')
+    return mask_metrics(mask, origin_xy=origin, source_shape=tuple(info['source_shape']),
                         pixel_size_xy_um=(scale, scale) if scale else None,
                         image=None if pixels is None else pixels[tile], manual_added=manual)
+
+
+def _roi_source(files, project, dataset, manifest):
+    """Bind regions to a registered project TIFF, never to a RAW tile or a path in run_info."""
+    source, = [s for s in project.sources if s['id'] == dataset['source_id']]
+    path = files.owned(source['path'])
+    if dataset.get('source_path') and files.owned(dataset['source_path']) != path:
+        raise ValueError(_ROI_SOURCE)
+    revision = file_revision(path)
+    run = manifest.get('run_info', {})
+    saved = run.get('source') or dataset.get('source_signature') or {}
+    stat = path.stat()
+    if (saved.get('size_bytes', saved.get('size')) != stat.st_size
+            or saved.get('mtime_ns') != stat.st_mtime_ns):
+        raise ValueError(_ROI_SOURCE)
+    current = inspect_tiff(path)
+    if [current['height'], current['width']] != manifest['image_shape']:
+        raise ValueError(_ROI_SOURCE)
+    for snapshot in (source, run.get('source_image') or {}):
+        for key in ('axes', 'shape', 'dtype'):
+            if key in snapshot and snapshot[key] != current[key]:
+                raise ValueError(_ROI_SOURCE)
+    settings = run.get('settings') or dataset.get('settings') or {}
+    channel = settings.get('channel', 0 if current['channels'] == 1 else None)
+    plane = settings.get('plane', 0 if current['plane_count'] == 1 else None)
+    if (type(channel) is not int or not 0 <= channel < current['channels']
+            or type(plane) is not int or not 0 <= plane < current['plane_count']):
+        raise ValueError(_ROI_SOURCE)
+    digest = files.record(path, revision)
+    if saved.get('sha256', digest) != digest or source.get('sha256', digest) != digest:
+        raise ValueError(_ROI_SOURCE)
+    return path, channel, plane, digest
+
+
+def selected_mask_rois(project, dataset, keys):
+    """Return independent tight masks in the original TIFF grid, or fail the entire selection."""
+    if (not isinstance(keys, (list, tuple)) or not keys
+            or any(not isinstance(k, (list, tuple)) or len(k) != 2 or type(k[0]) is not str
+                   or type(k[1]) is not int or k[1] <= 0 for k in keys)):
+        raise ValueError(tr(_ROI_KEYS))
+    requested = [tuple(k) for k in keys]
+    if len(set(requested)) != len(requested):
+        raise ValueError(tr(_ROI_KEYS))
+    files = _Files(project, {}, None)
+    reason = _STALE
+    try:
+        active = project.get_dataset(dataset['id'])
+        signature = dataset['measurement_signature']
+        if active['measurement_signature'] != signature:
+            raise ValueError(_STALE)
+        manifest, records, indexed, verification, calibration = _version(files, active, require_digests=True)
+        _, rows = service.read_results(active)
+        by_key = {(r['Tile_Name'], int(r['Object_ID'])): r for r in rows}
+        if len(rows) != len(by_key) or not by_key.keys() >= set(requested):
+            raise ValueError(_STALE)
+        reason = _ROI_SOURCE
+        path, channel, plane, digest = _roi_source(files, project, active, manifest)
+        groups = defaultdict(list)
+        for tile, ident in requested:
+            groups[tile].append(ident)
+        regions = {}
+        for tile, ids in groups.items():
+            reason = _TILE
+            valid, details = _tile(files, active, records[tile], manifest['image_shape'])
+            for ident in ids:
+                reason = _MASK
+                entry = indexed[tile, ident]
+                if not entry.get('mask_sha256'):
+                    raise ValueError(_MASK)
+                ref = dict(details, dataset_id=active['id'], measurement_signature=signature,
+                           tile_name=tile, object_id=ident, source_id=active['source_id'],
+                           channel=channel, plane=plane, source_sha256=digest, calibration=calibration)
+                mask, (ox, oy), _, _ = _verified_mask(files, verification, by_key[tile, ident], entry, valid, ref)
+                x, y, w, h = cv2.boundingRect(mask.view(np.uint8))
+                regions[tile, ident] = dict(kind='mask', points=[], origin=[ox+x, oy+y],
+                                            mask=mask[y:y+h, x:x+w].copy(), name=f'{tile} #{ident}',
+                                            reference=ref, source_sha256=digest)
+        reason = _STALE
+        if (active['measurement_signature'] != signature or not service.results_are_current(active)
+                or not inputs_are_current(project, files.snapshots)):
+            raise ValueError(_STALE)
+        return path, channel, plane, [regions[k] for k in requested]
+    except _INPUT_ERRORS as error:
+        raise ValueError(tr(reason)) from error
 
 
 def iter_measurements(project, dataset, rows, keys=None, *, include_intensity=True,

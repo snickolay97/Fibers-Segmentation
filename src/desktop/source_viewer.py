@@ -10,6 +10,7 @@ from .i18n import register_translations, tr
 from .image_controls import size_action, tool_icon
 from .image_levels import display_image, grayscale_image
 from .input_safety import install_parameter_wheel_guard
+from . import roi_text  # Register the shared region action.
 from .qt import QtCore, QtGui, QtWidgets, Signal
 from .widgets import ImageViewer, image_pool
 
@@ -195,6 +196,14 @@ class SourceViewer(QtWidgets.QDialog):
         external = QtWidgets.QPushButton(tr('Open TIFF file in Windows'))
         external.clicked.connect(self._open_file)
         actions.addWidget(external)
+        self.regions_button = QtWidgets.QPushButton(tr('Regions…'))
+        self.regions_button.setAutoDefault(False)
+        self.regions_button.setEnabled(False)
+        self.regions_button.setVisible(not binary and any(
+            Path(s['path']).resolve() == self.filename.resolve()
+            for s in getattr(getattr(parent, 'project', None), 'sources', ()) if s.get('path')))
+        self.regions_button.clicked.connect(self._regions)
+        actions.addWidget(attach_help(self.regions_button, 'roi_manager'))
         actions.addWidget(image_help_button(self, 'source_viewer', self.overview.language))
         actions.addStretch()
         close = QtWidgets.QPushButton(tr('Close'))
@@ -233,6 +242,13 @@ class SourceViewer(QtWidgets.QDialog):
             tr('Drag to move through the TIFF. Use the wheel to zoom or click the navigation overview to jump.'),
             ruler_scale=(1, 1, self.pixel_um), original_size=(width, height))
         self._actual_size(center=True)
+        self.regions_button.setEnabled(True)
+
+    def _regions(self):
+        from .roi_manager import open_regions
+        frame = self.detail.polygon._image_identity().get('frame_sha256')
+        open_regions(self.parentWidget(), path=self.filename, channel=self.channel, plane=self.plane,
+                     parent=self, frame_sha256=frame)
 
     def _source_factors(self):
         width, height = self._source_size

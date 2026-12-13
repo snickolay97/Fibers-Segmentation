@@ -370,7 +370,10 @@ class ObjectClassifier(QtWidgets.QWidget):
                 start = line.textStart()
                 lines.append(label[start:start + line.textLength()].strip())
             layout.endLayout()
-            self.class_buttons[definition['key']].setText('\n'.join(lines))
+            button = self.class_buttons[definition['key']]
+            button.setText('\n'.join(lines))
+            # A scrollable inspector must reserve the full wrapped label height.
+            button.setMinimumHeight(max(48, button.sizeHint().height()))
         self._update_identity()
 
     def resizeEvent(self, event):

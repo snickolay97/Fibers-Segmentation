@@ -66,6 +66,12 @@ MICROSCOPY_DEFAULTS = MappingProxyType({
     'contrast_percentiles': (1.0, 99.8),
     'sam_profile': 'vit_b_lm',
 })
+ROI_DEFAULTS_VERSION = 1
+ROI_DEFAULTS = MappingProxyType({
+    'width': 1,
+    'interpolation': 'bilinear',
+    'color': '#16b69a',
+})
 TIFF_VIEW_DEFAULTS_VERSION = 1
 TIFF_VIEW_DEFAULTS = MappingProxyType({
     'preview_side': 2400,

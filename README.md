@@ -216,6 +216,18 @@ When a test split is unavailable, the split plan and chart show the reason and n
 
 The class catalog is shared with YOLO. IDs 0–4 retain the original numbering: `Sphere` means particle and `Curve` means fiber. Adhered objects is the additional class 5. `Class_Catalog_Version=2` records this mapping. Earlier manual labels are interpreted using their saved class key and migrated to these IDs on the next save; read-only viewing and export preserve the old label file.
 
+## Regions of interest and intensity profiles
+
+Open **Preparation → View whole TIFF… → Regions…** on a registered source. Alternatively, select objects on one tile in **Objects → Masks**, then open **Features → Regions…** to transfer verified mask snapshots, including holes, to the native grid. For older runs without a saved SHA-256, checks use available source attributes including size and modification time. New sets bind to the current SHA-256.
+
+1. Draw a point, line, polyline, rectangle, oval or polygon. Enter finishes a path and Backspace undoes a vertex. Set names, groups and colors in **Edit region…**. Checkboxes control visibility. Select **rows** for measurement. Union and intersection create separate exact masks.
+2. Choose measurement channels independently of the preview. SoLoData uses zero-based indices. Three regions over two channels yield six rows. Verify registration before confirming incomplete OME positions. Conflicting positions prevent measurement. Register misaligned images separately first.
+3. Select a straight reference line and click **Set scale…**. For example, 10 µm across 20 px gives 0.5 µm/px on both axes. Compare with TIFF metadata. **TIFF** restores available X/Y sizes. Local calibration leaves the project scale and previous measurements untouched.
+4. Click **Measure** and select a line row to explore the intensity profile. Samples include both ends at arc length intervals up to one pixel. Select an odd strip width of 1–101 px and bilinear or nearest sampling. Outside samples are omitted and `count` reports the number used. Measure again after changing the selection or settings.
+5. **Export CSV…** creates a new folder with `measurements.csv`, optional `profiles.csv` and `manifest.json`. **Save set** publishes a new version under `measurements/Regions` with a project-relative link. **Open version…** restores geometry, masks, local scale and settings on the same source and plane.
+
+**ImageJ exchange.** Use **Import…** and **ImageJ…** for points, straight lines, rectangles and simple integer polygons in `.roi` or ZIP. Confirm the association and check the overlay. Names, coordinates, C/Z/T or a linear stack index are preserved. Zero means unbound in ImageJ. Skipped shapes are reported. Keep ovals, polylines, exact masks and styling in a project set. Legacy contour JSON requires a matching image. Limits per measurement are 10,000 rows and 250,000 profile locations.
+
 ## Measure saved masks
 
 1. In **Objects → Masks**, select one or more objects on a tile. Switch to **Features → Measure selected…**. To process a whole dataset, use **Results → Measurements → Measure all…**.
