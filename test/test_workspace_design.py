@@ -147,6 +147,27 @@ class WorkspaceDesignTests(unittest.TestCase):
                 actions_scroll = self.window.tile_splitter.widget(1)
                 self.assertEqual(actions_scroll.horizontalScrollBar().maximum(), 0)
 
+    def test_automatic_search_labels_fit_beside_step_buttons(self):
+        for language in ('en', 'ru', 'he'):
+            self.window.set_language(language)
+            self.window.sidebar.setCurrentRow(1)
+            for scale in (100, 150, 200):
+                self.preferences.setValue('appearance/scale', str(scale))
+                self.window.resize(1050 * scale // 100, 710 * scale // 100)
+                self.window._update_interface_scale()
+                self.assertEqual(self.window._ui_scale, scale / 100)
+                self.app.processEvents()
+                self.app.processEvents()
+                for key in ('search_window_end', 'straight_shift_left'):
+                    with self.subTest(language=language, scale=scale, key=key):
+                        field = self.window._settings_fields[key]
+                        editor = field.lineEdit()
+                        self.assertTrue(field.isVisible())
+                        self.assertEqual(editor.text(), field.specialValueText())
+                        # Leave room for QLineEdit's text inset and caret at either end.
+                        width = editor.fontMetrics().horizontalAdvance(editor.text())
+                        self.assertGreaterEqual(editor.contentsRect().width(), width + 5)
+
     def test_tile_resolution_labels_fit_in_the_image_dock(self):
         self.window.set_language('ru')
         self.window.resize(1050, 710)

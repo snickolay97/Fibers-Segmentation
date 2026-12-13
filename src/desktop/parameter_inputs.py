@@ -3,6 +3,27 @@ from .qt import QtCore, QtGui, QtWidgets
 
 
 class _StepSymbols:
+    def _fit_special_text(self, hint):
+        # Qt's spin box hint can underestimate the space taken by styled step buttons.
+        text = self.specialValueText()
+        if not text:
+            return hint
+        option = QtWidgets.QStyleOptionSpinBox()
+        self.initStyleOption(option)
+        option.rect = QtCore.QRect(QtCore.QPoint(), hint)
+        edit = self.style().subControlRect(QtWidgets.QStyle.ComplexControl.CC_SpinBox,
+                                           option, QtWidgets.QStyle.SubControl.SC_SpinBoxEditField, self)
+        metrics = self.lineEdit().fontMetrics()
+        # Allow for the editor's inset and caret in both writing directions.
+        required = metrics.horizontalAdvance(text) + max(6, metrics.horizontalAdvance('  '))
+        return hint + QtCore.QSize(max(0, required - edit.width()), 0)
+
+    def sizeHint(self):
+        return self._fit_special_text(super().sizeHint())
+
+    def minimumSizeHint(self):
+        return self._fit_special_text(super().minimumSizeHint())
+
     def paintEvent(self, event):
         # Paint over the native button rectangles so the original hit areas,
         # keyboard behavior and step constraints stay in charge.
