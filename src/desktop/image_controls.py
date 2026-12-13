@@ -62,6 +62,29 @@ def tool_icon(widget, name):
             line((x, 3), (x, y - 2))
             painter.drawEllipse(x - 2, y - 2, 4, 4)
             line((x, y + 2), (x, 21))
+    elif name == 'moon':
+        crescent = QtGui.QPainterPath(QtCore.QPointF(10, 3))
+        crescent.cubicTo(0, 5, 1, 21, 12, 21)
+        crescent.cubicTo(16.5, 21, 20, 18, 21, 14)
+        crescent.cubicTo(14, 16, 8, 10, 10, 3)
+        painter.drawPath(crescent)
+    elif name == 'sun':
+        painter.translate(12, 12)
+        painter.drawEllipse(-5, -5, 10, 10)
+        for _ in range(8):
+            line((0, 8), (0, 10))
+            painter.rotate(45)
+    elif name == 'help':
+        painter.drawEllipse(2, 2, 20, 20)
+        question = QtGui.QPainterPath(QtCore.QPointF(9, 9))
+        question.cubicTo(9.5, 5.5, 15, 5.5, 15, 9)
+        question.cubicTo(15, 12, 12, 11.5, 12, 14)
+        painter.drawPath(question)
+        painter.drawPoint(12, 17)
+    elif name == 'language':
+        painter.drawEllipse(2, 2, 20, 20)
+        painter.drawEllipse(8, 2, 8, 20)
+        line((2, 12), (22, 12))
     elif name == 'save':
         line((4, 3), (17, 3), (20, 6), (20, 21), (4, 21), (4, 3))
         line((8, 3), (8, 9), (16, 9), (16, 3))

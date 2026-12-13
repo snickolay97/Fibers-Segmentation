@@ -594,6 +594,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.help_button = QtWidgets.QToolButton()
         self.help_button.setText(tr("Help"))
         self.help_button.setObjectName("applicationHelp")
+        self.help_button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.help_button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         self.help_button.clicked.connect(lambda: self.show_help())
         self.help_menu = QtWidgets.QMenu(self.help_button)
@@ -608,6 +609,9 @@ class MainWindow(QtWidgets.QMainWindow):
         top.addWidget(self.help_button)
         top.addWidget(QtWidgets.QLabel(tr("Language")))
         self.language_combo = QtWidgets.QComboBox()
+        # Qt clips the Hebrew label beside an item icon in a mirrored combo.
+        # Keep the multilingual picker stable while the header itself mirrors.
+        self.language_combo.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
         self.language_combo.addItem("English", "en")
         self.language_combo.addItem("Русский", "ru")
         self.language_combo.addItem("עברית", "he")
@@ -1713,6 +1717,7 @@ class MainWindow(QtWidgets.QMainWindow):
             QFrame[noticeKind=error] {{ border: 1px solid #c54d42; border-radius: 6px; }}
             QFrame[noticeKind=recovered] {{ border: 1px solid {accent}; border-radius: 6px; }}
             QToolButton {{ background: {surface}; border: 1px solid {border}; border-radius: 6px; padding: 5px 8px; }}
+            QToolButton#applicationHelp {{ padding-left: {18 if self.language == 'he' else 8}px; }}
             QToolButton[annotationTool=true]:checked {{ background: {selected_nav}; border-color: {accent}; color: {accent}; }}
             QPushButton:focus, QToolButton:focus, QLineEdit:focus, QComboBox:focus {{ border-color: {accent}; }}
             QMenu {{ background: {surface}; border: 1px solid {border}; padding: 4px; }}
@@ -1770,8 +1775,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self.sidebar.setIconSize(QtCore.QSize(icon_size, icon_size))
         for row, icon in enumerate(_PAGE_ICONS):
             self.sidebar.item(row).setIcon(tool_icon(self.sidebar, icon))
-        self.project_menu_button.ensurePolished()
-        self.project_menu_button.setIcon(tool_icon(self.project_menu_button, 'open'))
+        for button, icon in ((self.project_menu_button, 'open'), (self.help_button, 'help'),
+                             (self.theme_button, 'sun' if self._dark else 'moon')):
+            button.ensurePolished()
+            button.setIconSize(QtCore.QSize(icon_size, icon_size))
+            button.setIcon(tool_icon(button, icon))
+        self.language_combo.ensurePolished()
+        self.language_combo.setIconSize(QtCore.QSize(icon_size, icon_size))
+        globe = tool_icon(self.language_combo, 'language')
+        for index in range(self.language_combo.count()):
+            self.language_combo.setItemIcon(index, globe)
         for workspace in self._workspaces.values():
             for dock in workspace.panels.values():
                 dock.titleBarWidget().refresh_icons()

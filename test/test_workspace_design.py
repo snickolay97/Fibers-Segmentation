@@ -88,11 +88,26 @@ class WorkspaceDesignTests(unittest.TestCase):
                 self.app.processEvents()
                 menu_button = self.window.findChild(QtWidgets.QToolButton, 'projectMenu')
                 self.assertIsNotNone(menu_button)
-                for button in (menu_button, self.window.save_button, self.window.help_button, self.window.language_combo):
+                for button in (menu_button, self.window.save_button, self.window.theme_button,
+                               self.window.help_button, self.window.language_combo):
                     self.assertTrue(button.isVisible())
                     rectangle = QtCore.QRect(button.mapTo(self.window, QtCore.QPoint()), button.size())
                     self.assertTrue(self.window.rect().contains(rectangle))
                 self.assertIn('archiveProject', {action.objectName() for action in menu_button.menu().actions()})
+                for _ in range(2):
+                    theme = self.window.theme_button
+                    help_button = self.window.help_button
+                    language_box = self.window.language_combo
+                    self.assertFalse(theme.icon().isNull())
+                    self.assertFalse(help_button.icon().isNull())
+                    self.assertEqual(help_button.toolButtonStyle(), QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+                    self.assertFalse(language_box.itemIcon(language_box.currentIndex()).isNull())
+                    self.assertEqual(language_box.layoutDirection(), QtCore.Qt.LayoutDirection.LeftToRight)
+                    self.assertEqual(language_box.currentData(), language)
+                    previous = theme.icon().pixmap(24, 24).toImage()
+                    theme.click()
+                    self.app.processEvents()
+                    self.assertNotEqual(previous, theme.icon().pixmap(24, 24).toImage())
 
     def test_object_navigation_fits_the_minimum_window_in_each_language(self):
         captions = {
