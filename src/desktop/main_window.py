@@ -34,6 +34,7 @@ from .model_evaluation_ui import ModelEvaluationPage
 from .object_prediction_ui import PredictionReviewDialog, PredictionSetupDialog
 from .segmentation_review import SegmentationReview
 from .analysis_page import AnalysisPage
+from .mask_measurement_tab import MeasurementTab
 from .object_workspace import (ObjectWorkspace, MASKS, CLASSES, FEATURES, GALLERY,
                                OBJECTS, RESULTS, MODELS, row_key)
 from . import black_tile_text
@@ -181,6 +182,8 @@ register_translations({
 
 
 _STAGES = {
+    'measure_masks': 'Measuring saved masks',
+    'export_mask_measurements': 'Exporting mask measurements',
     'exclude_black': 'Checking black tiles',
     'merge_objects': 'Merging objects',
     'correct_objects': 'Saving mask correction',
@@ -387,6 +390,7 @@ class MainWindow(QtWidgets.QMainWindow):
                      segmentation_tile=self.segmentation_review.record['id'] if self.segmentation_review.record else None,
                      segmentation_ids=self.segmentation_review.selected_ids(), segmentation_tab=self.segmentation_review.tabs.currentIndex(),
                      analysis_tab=self.analytics.tabs.currentIndex(), analysis_search=self.analytics.table.search.text(),
+                     measurements=self.measurements.capture(),
                      analysis_class=self.analytics.table.class_filter.currentData(),
                      tile_filter=self.tile_filter.currentData(), tile_tab=self.tile_tabs.currentIndex(),
                      gallery=self.object_gallery.filter_state(), review_tab=self.review_tabs.currentIndex(),
@@ -423,6 +427,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.sidebar.setCurrentRow(state["page"])
         self.model_evaluation.restore_options(state['models'])
         self.analytics.tabs.setCurrentIndex(state['analysis_tab'])
+        self.measurements.restore(state['measurements'])
         self.analytics.table.search.setText(state['analysis_search'])
         self.analytics.table.class_filter.setCurrentIndex(max(0,self.analytics.table.class_filter.findData(state['analysis_class'])))
         self.tile_search.setText(state["tile_search"])
@@ -690,6 +695,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.object_modes = self.objects_page.modes
         self.pages.addWidget(self.objects_page)
         self.analytics = AnalysisPage()
+        self.measurements = MeasurementTab(self)
         self.pages.addWidget(self.analytics)
         self.model_evaluation = ModelEvaluationPage(self)
         self.segmentation_review.tiles.currentIndexChanged.connect(self.model_evaluation.workspace.sync_tiles)
@@ -2813,6 +2819,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.model_evaluation.workspace.sync_tiles()
         self.analytics.set_data(dataset, self.results_table.headers if current else [], rows, self._manual_report,
                                 project_datasets=self.project.datasets)
+        self.measurements.sync()
 
     def merge_segmented_objects(self, tile_name, identifiers, signature):
         dataset = self._require_dataset()
@@ -3341,7 +3348,8 @@ class MainWindow(QtWidgets.QMainWindow):
             independent = action in ('add_sources','merge_objects','undo_object_merge','correct_objects','delete_objects','add_object','exclude_black','publish_training_annotations')
             display_only = action == 'preview' and kwargs.get('display_only')
             self._job_settings_draft = self.collect_settings() if independent or display_only else None
-            if not display_only and action not in ('model_evaluation', 'object_prediction', 'train_pixel_segmentation', 'apply_pixel_segmentation'):
+            if not display_only and action not in ('model_evaluation', 'object_prediction', 'train_pixel_segmentation',
+                                                   'apply_pixel_segmentation', 'measure_masks', 'export_mask_measurements'):
                 options = self.project.settings if independent else kwargs.get("settings", self.collect_settings())
                 self.project.settings = PipelineSettings.from_dict(options).to_dict()
                 self.project._extra_fields['calibration_mode'] = self._calibration_mode
@@ -3393,6 +3401,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _set_busy(self, busy):
         self._busy = bool(busy)
         self.segmentation_review.set_busy(busy)
+        self.measurements.set_busy(busy)
         from .tile_editor import TileEditor
         for editor in self.findChildren(TileEditor):
             editor.setEnabled(not busy)
@@ -3649,6 +3658,17 @@ class MainWindow(QtWidgets.QMainWindow):
         old_process, self.process = self.process, None
         old_process.deleteLater()
         self._set_busy(False)
+        if self._job_action in ('measure_masks', 'export_mask_measurements'):
+            try:
+                if succeeded:
+                    self.measurements.finished(result['summary'])
+                else:
+                    self.measurements.sync()
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                self._log(tr("Не удалось перечитать проект: ") + str(error))
+            if self._close_requested:
+                self.close()
+            return
         if self._job_action == 'model_evaluation':
             if succeeded:
                 self.model_evaluation.show_result(result['summary'])

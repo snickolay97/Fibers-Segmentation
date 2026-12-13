@@ -256,6 +256,10 @@ from .wall_review_text import HELP as _WALL_REVIEW_HELP
 _HELP['wall_review'] = _WALL_REVIEW_HELP[:2]
 HELP_HEBREW['wall_review'] = _WALL_REVIEW_HELP[2]
 
+from .mask_measurement_help import HINT as _MASK_MEASUREMENT_HELP
+_HELP['mask_measurements'] = _MASK_MEASUREMENT_HELP[:2]
+HELP_HEBREW['mask_measurements'] = _MASK_MEASUREMENT_HELP[2]
+
 
 def help_text(key, language=None):
     language = language or get_language()

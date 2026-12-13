@@ -216,6 +216,20 @@ When a test split is unavailable, the split plan and chart show the reason and n
 
 The class catalog is shared with YOLO. IDs 0–4 retain the original numbering: `Sphere` means particle and `Curve` means fiber. Adhered objects is the additional class 5. `Class_Catalog_Version=2` records this mapping. Earlier manual labels are interpreted using their saved class key and migrated to these IDs on the next save; read-only viewing and export preserve the old label file.
 
+## Measure saved masks
+
+1. In **Objects → Masks**, select one or more objects on a tile. Switch to **Features → Measure selected…**. To process a whole dataset, use **Results → Measurements → Measure all…**.
+2. Choose the metrics. A background job reads exact v3 masks without repeating the object search. Each row is identified by its tile and object ID. An ID can occur on multiple tiles.
+3. In **Results → Measurements**, choose a report version. Filter by pixel area, circularity, source edge or status. Double-click a measured row to open its mask. **Export CSV and Excel…** creates a new `MaskMeasurements_001` folder with visible rows in `measurements.csv` and `measurements.xlsx`, plus methods, filters and provenance in `manifest.json`. Reset filters to include every row.
+
+Reports under `measurements/Extended/MaskMetrics_###` have independent project references and checksums. Changes to the active measurement, masks or sampled inputs make a report stale. Previous versions remain readable. The original CSV, six classifier predictors and manual labels are unchanged.
+
+**Conventions.** Pixel centres use zero-based source coordinates. Area counts mask pixels. Perimeter sums exposed cell sides including hole boundaries and is orientation-dependent. Consequently `4πA/P²` approaches 0.617 for large raster disks. Maximum and minimum Feret diameters use the convex hull of cell corners. The angle is counterclockwise from X, Y up, in [0°, 180°) and is blank for tied maximum directions. Physical units require a recorded calibration.
+
+Intensities come from the matching original TIFF or saved raw tile and include valid zero samples. Missing originals yield geometry only. Missing exact masks produce a skipped row with a reason. Even-sized medians average the two middle samples. The sample standard deviation is blank for one sample. These conventions, centroids, angles and perimeters can differ from ImageJ. In a clean ImageJ 1.54u9 process, use **Plugins → Macros → Run** with the [synthetic reference macro](tools/imagej_mask_reference.ijm). Its expected values are analytical predictions.
+
+**Nuclei and cells.** Microscopy bundles also include `extended_measurements.csv`. Join to the existing `objects.csv` by `instance_id` in the same bundle. Region and TIFF edge flags are separate. The manual pixel count is unknown without a separate manual-addition mask.
+
 ## Measurements and execution
 
 Use **Models → Pixel map → Train pixel model** or open **Pixel class map…** in **Objects → Masks → Search settings** to train a separate pixel forest from reviewed exact masks. Choose the datasets, foreground classes and number of trees. Particle and fiber start selected. The model samples candidate background away from measured masks. To get a class PNG and color overlay, select a dataset and an active tile, then click **Apply pixel model**. Models and predictions are stored in `pixel_segmentation` under the project. The output is a semantic map with no independent test score.

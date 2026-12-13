@@ -113,10 +113,13 @@ class FeaturePanel(QtWidgets.QWidget):
             self.form.addRow(tr(label), value)
             self.values[key] = value
         layout.addLayout(self.form)
+        self.measure_button = QtWidgets.QPushButton(tr('Measure selected…'))
+        layout.addWidget(attach_help(self.measure_button, 'mask_measurements'))
         layout.addStretch()
         self.set_row(None)
 
     def set_row(self, row):
+        self.measure_button.setEnabled(bool(row))
         self.title.setText(tr('Object #{id}', id=row['Object_ID']) if row else
                            tr('Select an object to view its measured features.'))
         for key, label in self.values.items():

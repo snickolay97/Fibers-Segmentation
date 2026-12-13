@@ -723,6 +723,14 @@ def pick_tile(project, dataset_id, x, y, progress=None, cancelled=None):
 def execute_action(project, request, progress=None, cancelled=None):
     """Dispatch the worker protocol with an explicit argument list per action."""
     action = request['action']
+    if action == 'measure_masks':
+        from .mask_measurements import measure_masks
+        return measure_masks(project, request['dataset_id'], request['expected_signature'], request['fields'],
+                             request.get('object_keys'), progress=progress, cancelled=cancelled)
+    if action == 'export_mask_measurements':
+        from .mask_measurements import export_measurements
+        return export_measurements(project, request['dataset_id'], request['report_id'], request['destination'],
+                                   request['object_keys'], request['filters'], progress=progress, cancelled=cancelled)
     if action == 'publish_training_annotations':
         from .training_annotations import AnnotationSession
         from .training_publication import publish_annotations

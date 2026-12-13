@@ -821,6 +821,9 @@ from .wall_review_text import HELP as _WALL_REVIEW_HELP
 TOPICS['wall_review'] = dict(title=_t('Review by working area', 'Отбор по рабочей области', 'בדיקה לפי אזור העבודה'),
                             paragraphs=(_t(*_WALL_REVIEW_HELP),), parameters=())
 
+from .mask_measurement_help import install as _install_mask_measurement_help
+_install_mask_measurement_help(TOPICS, _GUIDED, _RELATED, _t)
+
 _HELP_FOLDERS = (
     (_t('01 · Data', '01 · Данные', '01 · נתונים'),
      ('getting_started', 'sources', 'microscopy_2d', 'database')),
@@ -833,7 +836,7 @@ _HELP_FOLDERS = (
      ('object_workspace', 'segmentation', 'segmentation_review', 'manual_object', 'merge_objects',
       'mask_correction', 'delete_masks', 'manual_types', 'object_prediction_review', 'object_features',
       'training_annotations', 'local_sam')),
-    (_t('05 · Results', '05 · Результаты', '05 · תוצאות'), ('results', 'export')),
+    (_t('05 · Results', '05 · Результаты', '05 · תוצאות'), ('results', 'mask_measurements', 'export')),
     (_t('06 · Models', '06 · Модели', '06 · מודלים'),
      ('models_workspace', 'model_evaluation', 'model_fit', 'training_charts', 'tree_impurity', 'confusion_matrix',
       'permutation_importance', 'evaluation_gallery', 'segmentation_feedback_training', 'pixel_segmentation')),

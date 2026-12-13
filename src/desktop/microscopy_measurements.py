@@ -11,11 +11,13 @@ import tempfile
 import numpy as np
 import tifffile
 
-from src.image_io import read_tiff_region
+from src.image_io import inspect_tiff, read_tiff_region
+from src.mask_metrics import METHODS, METRIC_FIELDS, mask_metrics
 from src.tile_edits import file_sha256
 from .file_revision import file_revision
 from .i18n import register_translations, tr
 from .project import timestamp
+from .provenance import runtime_provenance
 from .segmentation_feedback import mask_key
 from .storage_names import filesystem_path
 from .training_annotations import image_fingerprint
@@ -60,6 +62,8 @@ _FIELDS = ('instance_id', 'object_id', 'object_kind', 'object_number', 'object_n
            'source_x', 'source_y', 'width', 'height', 'source_centroid_x', 'source_centroid_y',
            'touches_region_edge', 'area_px2', 'area_um2',
            'mean_intensity', 'median_intensity')
+_EXTENDED_FILE = 'extended_measurements.csv'
+_IDENTITY = ('instance_id', 'object_id', 'object_kind', 'touches_region_edge')
 
 
 def _calibration_record(calibration, region_size):
@@ -95,7 +99,7 @@ def _calibration_record(calibration, region_size):
     pixel_area = None if scales is None else scales[0] * scales[1]
     if pixel_area is not None and (pixel_area <= 0 or not math.isfinite(pixel_area * region_size)):
         raise ValueError(tr(_BAD_CALIBRATION))
-    return dict(values, status=status, source=source, area_method=method, pixel_area_um2=pixel_area)
+    return dict(values, status=status, source=source, area_method=method, pixel_area_um2=pixel_area), scales
 
 
 def _source_path(session):
@@ -124,6 +128,7 @@ def _verify_source(session, path):
         revision = file_revision(path)
         if revision != tuple(context['image_revision']):
             raise ValueError()
+        source = inspect_tiff(path)
         original = read_tiff_region(path, context['channel'], context['plane'], context['bounds'])
         if original.dtype != session.image.dtype or not np.array_equal(original, session.image):
             raise ValueError()
@@ -132,7 +137,7 @@ def _verify_source(session, path):
             raise ValueError()
     except (OSError, ValueError, TypeError, KeyError, IndexError, BufferError) as error:
         raise ValueError(tr(_CHANGED)) from error
-    return revision, sha256
+    return revision, sha256, source
 
 
 def _measure_instances(session, object_kind, pixel_area):
@@ -213,6 +218,34 @@ def _measure_instances(session, object_kind, pixel_area):
     return instances, known, rows, provenance, coverage
 
 
+def _write_extended_table(path, session, instances, rows, source, scales):
+    """Measure only validated instance pixels, cropped to each object's bounds."""
+    x0, y0 = session.context['source_offset']
+    shape = (source['height'], source['width'])
+    with path.open('w', newline='', encoding='utf8') as handle:
+        writer = csv.DictWriter(handle, fieldnames=_IDENTITY + METRIC_FIELDS)
+        writer.writeheader()
+        for row in rows:
+            x, y = row['source_x'], row['source_y']
+            left, top = x - x0, y - y0
+            crop = np.s_[top:top + row['height'], left:left + row['width']]
+            mask = instances[crop] == row['instance_id']
+            try:
+                values = mask_metrics(mask, origin_xy=(x, y), source_shape=shape,
+                                      pixel_size_xy_um=scales, image=session.image[crop])
+            except ValueError as error:
+                raise ValueError(tr(_BAD_STATE)) from error
+            if values['area_px2'] != row['area_px2'] or values['intensity_count'] != row['area_px2']:
+                raise ValueError(tr(_BAD_STATE))
+            values['touches_source_edge'] = int(values['touches_source_edge'])
+            values.update((key, row[key]) for key in _IDENTITY)
+            writer.writerow(values)
+    return dict(file=path.name, schema_version=1, methods=METHODS, series_index=0,
+                source_shape_yx=shape, source_axes=source['axes'], pixel_size_xy_um=scales,
+                valid_mask_key=mask_key(session.valid), ignore_mask_key=mask_key(session.ignore),
+                manual_added_px='unavailable', runtime=runtime_provenance())
+
+
 def _publish(staged, parent):
     # Windows rename does not replace an existing destination. On POSIX a
     # competing export is already a nonempty directory by the time it appears.
@@ -245,9 +278,9 @@ def export_microscopy_measurements(session, parent, calibration, *, object_kind=
     if not filesystem_path(parent).is_dir():
         raise ValueError(tr(_DESTINATION))
     source_path = _source_path(session)
-    scale = _calibration_record(calibration, session.image.size)
+    scale, scales = _calibration_record(calibration, session.image.size)
     instances, known, rows, provenance, coverage = _measure_instances(session, object_kind, scale['pixel_area_um2'])
-    source_revision, source_sha256 = _verify_source(session, source_path)
+    source_revision, source_sha256, source = _verify_source(session, source_path)
     manifest = dict(format='solodata-microscopy-measurements-v1', schema_version=1, time=timestamp(),
                     session_id=session.id, base_draft_path=session.saved_path, context=session.context,
                     source_sha256=source_sha256, image_fingerprint=session.image_fingerprint,
@@ -270,7 +303,10 @@ def export_microscopy_measurements(session, parent, calibration, *, object_kind=
                 writer = csv.DictWriter(handle, fieldnames=_FIELDS)
                 writer.writeheader()
                 writer.writerows(rows)
-            manifest['files'] = {name: file_sha256(staged / name) for name in (*image_files, 'objects.csv')}
+            manifest['extended_measurements'] = _write_extended_table(
+                staged / _EXTENDED_FILE, session, instances, rows, source, scales)
+            manifest['files'] = {name: file_sha256(staged / name)
+                                 for name in (*image_files, 'objects.csv', _EXTENDED_FILE)}
             (staged / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2, allow_nan=False),
                                                  encoding='utf8')
             try:
