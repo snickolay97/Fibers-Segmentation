@@ -7,8 +7,9 @@ from src.object_classes import OBJECT_CLASS_CATALOG
 from .i18n import register_translations, tr
 from .input_safety import install_parameter_wheel_guard
 from .model_evaluation_ui import _class_name, _fill, _table
-from .model_names import model_display_name
+from .model_names import model_display_name, model_title
 from .object_labels import object_key
+from .object_prediction import PREDICTABLE_MODEL_IDS
 from .project_display import dataset_display_name
 from .qt import QtCore, QtGui, QtWidgets
 from .widgets import ImageViewer
@@ -16,6 +17,10 @@ from .widgets import ImageViewer
 
 _TEXT = {
     'Class predictions…': ('Прогноз классов…', 'חיזוי מחלקות…'),
+    'Choose a saved classifier…': ('Выберите сохранённый классификатор…', 'בחירת מסווג שמור…'),
+    'The selected report entry is unavailable for prediction. Choose a saved classifier.': (
+        'Выбранная строка отчёта недоступна для прогноза. Выберите сохранённый классификатор.',
+        'הרשומה שנבחרה בדוח אינה זמינה לחיזוי. בחרו מסווג שמור.'),
     'Apply a saved model to measured objects without a manual class. Choose tiles or saved masks.': (
         'Примените сохранённую модель к измеренным объектам без ручного класса. Выберите тайлы или сохранённые маски.',
         'החילו מודל שמור על עצמים מדודים ללא מחלקה ידנית. בחרו אריחים או מסכות שמורות.'),
@@ -160,19 +165,28 @@ class PredictionSetupDialog(_ReviewDialog):
             combo.setMinimumContentsLength(12)
             combo.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         workspace = Path(project.workspace)
+        preferred_index = -1
         for report in sorted((workspace / 'model_evaluations').glob('Evaluation_*/report.json'), reverse=True):
-            for model in ('tree', 'forest'):
+            for model in PREDICTABLE_MODEL_IDS:
                 if report.with_name(model + '.joblib').is_file():
                     choice = (str(report), model)
                     self.models.addItem(f'{report.parent.name} · {model_display_name(report, model)}', choice)
                     if choice == preferred_model:
-                        self.models.setCurrentIndex(self.models.count() - 1)
+                        preferred_index = self.models.count() - 1
+        self.models.setPlaceholderText(tr('Choose a saved classifier…'))
+        if preferred_model is not None:
+            # A baseline or a missing artifact must never select another run.
+            self.models.setCurrentIndex(preferred_index)
         for number, dataset in enumerate(project.datasets, 1):
             if dataset.get('last_csv') and dataset.get('results_current'):
                 self.datasets.addItem(dataset_display_name(dataset, number), dataset['id'])
                 if dataset['id'] == project.active_dataset_id:
                     self.datasets.setCurrentIndex(self.datasets.count() - 1)
         form.addRow(tr('Saved model'), self.models)
+        self.model_notice = QtWidgets.QLabel(tr(
+            'The selected report entry is unavailable for prediction. Choose a saved classifier.'))
+        self.model_notice.setWordWrap(True)
+        form.addRow(self.model_notice)
         form.addRow(tr('Dataset'), self.datasets)
         self.selection_mode = QtWidgets.QComboBox()
         self.selection_mode.addItem(tr('Unclassified objects on checked tiles'), 'tiles')
@@ -225,6 +239,7 @@ class PredictionSetupDialog(_ReviewDialog):
         resume.clicked.connect(self._resume)
         previous.addWidget(resume)
         body.addLayout(previous)
+        self.models.currentIndexChanged.connect(self._update)
         self.datasets.currentIndexChanged.connect(self._load_tiles)
         self.tiles.itemChanged.connect(self._update)
         self.objects.itemChanged.connect(self._update)
@@ -345,9 +360,12 @@ class PredictionSetupDialog(_ReviewDialog):
         widget = self.objects if self.selection_mode.currentData() == 'masks' else self.tiles
         selected = sum(widget.item(i).checkState() == _CHECKED for i in range(widget.count()))
         self.counts.setText(tr('Selected: {selected} / {total}', selected=selected, total=widget.count()))
-        self.predict.setEnabled(bool(self.models.count() and self.datasets.count() and selected))
+        self.model_notice.setVisible(self.models.count() > 0 and self.models.currentIndex() < 0)
+        self.predict.setEnabled(bool(self.models.currentData() and self.datasets.currentData() and selected))
 
     def _submit(self):
+        if not self.predict.isEnabled():
+            return
         evaluation, model = self.models.currentData()
         self.request = dict(evaluation_path=evaluation, model_key=model,
                             dataset_id=self.datasets.currentData())
@@ -389,7 +407,7 @@ class PredictionReviewDialog(_ReviewDialog):
         }
         model_report = model.get('report_path')
         model_name = (model_display_name(self.workspace / model_report, model['name'])
-                      if model_report else tr(model['name']))
+                      if model_report else model_title(model['name']))
         note = QtWidgets.QLabel(tr('{model} · classes available to this model — {classes}',
                                   model=model_name,
                                   classes=', '.join(_class_name(label) for label in model['classes']))

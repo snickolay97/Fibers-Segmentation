@@ -42,6 +42,8 @@ _TEXT = {
         'ציון macro-F1 הטוב ביותר בתיקוף עם {criterion} — {score:.6f}'),
     'Training data': ('Данные для обучения', 'נתוני אימון'),
     'Split method': ('Способ разбиения', 'שיטת חלוקה'),
+    'Source pixels²': ('Исходные пиксели²', 'פיקסלי מקור בריבוע'),
+    'Objects from the same TIFFs': ('Объекты из тех же TIFF', 'עצמים מאותם קובצי TIFF'),
     'Whole TIFFs / experiments': ('Целые TIFF / эксперименты', 'קובצי TIFF או ניסויים שלמים'),
     'Stratified objects (same-source check)': (
         'По объектам с учётом классов (те же снимки)', 'חלוקה לפי מחלקות עצמים (אותם מקורות)'),

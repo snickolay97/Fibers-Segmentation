@@ -737,7 +737,7 @@ def execute_action(project, request, progress=None, cancelled=None):
     if action == 'model_evaluation':
         from .model_evaluation_data import run_evaluation
         fields = ('dataset_ids', 'groups', 'area', 'seed', 'folds', 'preview', 'planned_signature',
-                  'training_file', 'class_ids', 'split_mode', 'forest_tree_count')
+                  'training_file', 'class_ids', 'split_mode', 'forest_tree_count', 'model_ids')
         return run_evaluation(project, progress=progress, cancelled=cancelled,
                               **{key: request[key] for key in fields if key in request})
     if action == 'object_prediction':

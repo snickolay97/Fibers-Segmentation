@@ -11,12 +11,12 @@ from . import model_chart_text, model_evaluation_text
 from .i18n import get_language, tr
 from .input_safety import install_parameter_wheel_guard
 from .model_evaluation import CLASS_IDS
+from .model_names import model_title
 from .qt import QtCore, QtGui, QtWidgets
 from .result_statistics import draw_feature_matrix, feature_matrix
 
 
 MODEL_COLORS = {'dummy': '#727d88', 'tree': '#0072b2', 'forest': '#009e73'}
-_MODEL_TITLES = {'dummy': 'Majority-class baseline', 'tree': 'Decision tree', 'forest': 'Random Forest'}
 _FEATURE_TITLES = {
     'Area': 'Area [source px²]', 'Area_um2': 'Area [µm²]',
     'Aspect_Ratio': 'Equivalent-ellipse axis ratio',
@@ -278,24 +278,33 @@ class PerformanceChartsDialog(_ChartsDialog):
             self._message('Macro-F1', 'No test scores are available for this evaluation.')
             return
 
-        model_key = ' · '.join(f'{key} — {tr(key)}' for key in scored)
+        # Only aggregate metrics depend on this common schema. A saved model
+        # can be plotted even when this installation cannot run its estimator.
+        colors = {key: MODEL_COLORS.get(key, f'C{index + 3}') for index, key in enumerate(scored)}
+        language = 'en' if get_language() == 'he' else None
+        titles = {key: model_title(key, language) for key in scored}
+        model_key = ' · '.join(model_title(key) for key in scored)
         caption = tr('Higher macro-F1 is better. The displayed test score averages F1 across the classes present in the test set.')
         figure = self._chart('Macro-F1', caption + '\n' + model_key, help_topic='confusion_matrix')
         axes = figure.add_subplot()
         # Use saved holdout scores, never the CV scores used to choose a model.
         bars = axes.bar(list(scored), [result['macro_f1'] for result in scored.values()],
-                        color=[MODEL_COLORS[key] for key in scored])
+                        color=list(colors.values()))
         axes.bar_label(bars, fmt='%.3f', padding=3)
-        axes.set_xticks(range(len(scored)), [_plot_text(_MODEL_TITLES[key]) for key in scored])
+        axes.set_xticks(range(len(scored)), list(titles.values()))
         axes.set(xlabel=_plot_text('Model'), ylabel=_plot_text('Test macro-F1'),
                  ylim=(0, 1.10), yticks=np.linspace(0, 1, 6))
         if report.get('split_mode') == 'object':
             _figure_title(figure, 'Macro-F1', (_plot_text('Same-source object check'),))
 
-        self._recall(scored, report['classes'], class_name, model_key)
-        self._importance(report['models'].get('forest', {}).get('permutation_importance'))
+        matrices = {key: result for key, result in scored.items() if result.get('confusion')}
+        if matrices and report.get('classes'):
+            matrix_key = ' · '.join(model_title(key) for key in matrices)
+            self._recall(matrices, report['classes'], class_name, matrix_key, colors, titles)
+        if 'forest' in scored:
+            self._importance(scored['forest'].get('permutation_importance'))
 
-    def _recall(self, scored, classes, class_name, model_key):
+    def _recall(self, scored, classes, class_name, model_key, colors, titles):
         caption = tr('Recall is the fraction of correctly predicted objects within each true class. n is the test support.')
         class_key = ' · '.join(f'{label} — {class_name(label)}' for label in classes)
         figure = self._chart('Per-class recall', '\n'.join((caption, model_key, class_key)),
@@ -312,7 +321,7 @@ class PerformanceChartsDialog(_ChartsDialog):
             # Omit undefined bars (n=0), while keeping their class tick.
             shift = (index - (len(scored) - 1) / 2) * width
             bars = axes.bar(positions[present] + shift, matrix.diagonal()[present] / support[present],
-                            width=width, color=MODEL_COLORS[key], label=_plot_text(_MODEL_TITLES[key]))
+                            width=width, color=colors[key], label=titles[key])
             axes.bar_label(bars, fmt='%.2f', padding=2, fontsize=8)
         # All models share the same holdout and therefore the same row totals.
         axes.set_xticks(positions, [f'{label}\n{textwrap.fill(class_names[label], 19)}\n(n={n})'
@@ -334,7 +343,7 @@ class PerformanceChartsDialog(_ChartsDialog):
         # describe variability across shuffles on this particular holdout.
         axes.barh([_plot_text(_FEATURE_TITLES.get(item['feature'], item['feature'])) for item in ordered], [item['mean'] for item in ordered],
                   xerr=[item['std'] for item in ordered], capsize=4, color=MODEL_COLORS['forest'],
-                  label=_plot_text('Random Forest'))
+                  label=model_title('forest', 'en' if get_language() == 'he' else None))
         axes.axvline(0, color='#333333', linewidth=1)
         axes.set(xlabel=_plot_text('Mean decrease in test macro-F1 (±1 SD)'), ylabel=_plot_text('Feature'))
         axes.legend()

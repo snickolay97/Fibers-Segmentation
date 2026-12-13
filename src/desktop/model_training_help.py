@@ -10,6 +10,67 @@ _FOREST_LEAF = MODEL_DEFAULTS['forest_candidate_limits'][0][2]
 _CANDIDATES = len(_TREE_LIMITS) * len(MODEL_DEFAULTS['split_criteria'])
 
 _TOPICS = {
+    'models_workspace': (
+        ('Choose a task in Models', 'Выбор задачи в разделе «Модели»', 'בחירת משימה במודלים'),
+        (
+            (
+                ('Object classes', 'Классы объектов', 'מחלקות עצמים'),
+                (
+                    'To classify a measured mask, train a decision tree, a random forest or both on objects with manual labels. Compare their predictions on the same held-out objects. Open Class predictions… in Objects → Classes to apply a saved classifier.',
+                    'Чтобы определить класс измеренной маски, обучите дерево решений, случайный лес или обе модели на объектах с ручными метками. Сравните прогнозы на одних и тех же отложенных объектах. Примените сохранённый классификатор через «Объекты → Классы → Прогноз классов…».',
+                    'כדי לסווג מסכה שנמדדה, אמנו עץ החלטה, יער אקראי או את שניהם על עצמים שתויגו ידנית. השוו תחזיות על אותם עצמים שנשמרו לבדיקה. הפעילו מסווג שמור דרך עצמים ← מחלקות ← חיזוי מחלקות.',
+                ),
+            ),
+            (
+                ('SAM masks', 'Маски с SAM', 'מסכות עם SAM'),
+                (
+                    'To improve the outline of one object from prompts, open SAM data and fine-tuning… and review your mask dataset. Training and validation… opens the trainer directly. Compare the tuned SAM1 ViT-B decoder with the original on validation data before activation.',
+                    'Чтобы уточнить контур одного объекта по подсказкам, откройте «Данные и дообучение SAM…» и проверьте набор масок. Кнопка «Обучение и проверка…» сразу открывает панель обучения. Перед активацией сравните дообученный декодер SAM1 ViT-B с исходным на валидационной выборке.',
+                    'כדי לדייק את קו המתאר של עצם אחד לפי הנחיות, פתחו נתונים וכוונון SAM… ובדקו את מערך המסכות. אימון ואימות… פותח ישירות את חלון האימון. לפני ההפעלה השוו את המפענח המכוונן של SAM1 ViT-B למקורי על נתוני האימות.',
+                ),
+            ),
+            (
+                ('Instance segmentation', 'Сегментация экземпляров', 'פילוח מופעים'),
+                (
+                    'Compare how well YOLO11s-seg, Mask R-CNN and Mask2Former separate individual objects. Train and run these networks in SoLoData-Segmentation-Benchmarks. This tab reads reports only and leaves model weights untouched.',
+                    'Сравните, как YOLO11s-seg, Mask R-CNN и Mask2Former выделяют отдельные объекты. Обучение и запуск этих сетей выполняются в SoLoData-Segmentation-Benchmarks. Вкладка читает только отчёты, веса сетей не загружает.',
+                    'השוו את איכות המסכות של עצמים נפרדים שהפיקו YOLO11s-seg, Mask R-CNN או Mask2Former. אמנו והפעילו את הרשתות ב־SoLoData-Segmentation-Benchmarks. הלשונית קוראת דוחות בלבד ומשאירה את משקלי המודל ללא שינוי.',
+                ),
+            ),
+            (
+                ('Pixel map', 'Карта пикселей', 'מפת פיקסלים'),
+                (
+                    'Train a separate random forest on reviewed masks or apply it to one tile from the selected dataset. The output is a layer of pixel classes. It has no independent test score and creates no object IDs.',
+                    'Обучите отдельный случайный лес по проверенным маскам или примените его к одному тайлу выбранного набора. Результат — слой классов пикселей без независимой оценки. Идентификаторы объектов не создаются.',
+                    'אמנו יער אקראי נפרד על מסכות שנבדקו או הפעילו אותו על אריח אחד ממערך הנתונים הנבחר. התוצאה היא שכבת מחלקות פיקסלים ללא ציון בדיקה עצמאית וללא יצירת מזהים לעצמים.',
+                ),
+            ),
+            (
+                ('How to open a benchmark report', 'Как открыть отчёт сегментации экземпляров', 'איך פותחים דוח של פילוח מופעים'),
+                (
+                    'To compare instance segmentation reports, click Add report… and select metrics.json or result.json. Keep both files from one evaluate or smoke run together. Repeat for each run. A smoke run checks the workflow on example data.',
+                    'Для сравнения отчётов сегментации экземпляров нажмите «Добавить отчёт…» и укажите metrics.json или result.json. Оба файла одного запуска evaluate или smoke должны лежать в одной папке. Повторите для каждого запуска. Режим smoke проверяет работу на демонстрационных данных.',
+                    'להשוואת דוחות פילוח מופעים לחצו על הוספת דוח… ובחרו metrics.json או result.json. שמרו את שני הקבצים מאותה הרצת evaluate או smoke בתיקייה אחת. חזרו על הפעולה לכל הרצה. הרצת smoke בודקת את התהליך על נתוני דוגמה.',
+                ),
+            ),
+            (
+                ('Which runs can I compare?', 'Какие запуски можно сравнивать?', 'אילו הרצות אפשר להשוות?'),
+                (
+                    'Use the same run mode, dataset, split, image order, reference object count, model grid and scoring protocol, including the confidence threshold and boundary tolerance. To change these conditions, click Clear comparison and start a new group. The files stay on disk.',
+                    'Сравнивайте запуски в одном режиме, на одном наборе и разбиении, с тем же порядком изображений, числом эталонных объектов и размером сетки модели. Методика оценки, порог уверенности и допуск для границ должны совпадать. Для других условий нажмите «Очистить сравнение» и начните новую группу. Файлы останутся на диске.',
+                    'השוו הרצות באותו מצב, עם אותם נתונים, חלוקה, סדר תמונות, מספר עצמים מסומנים ורזולוציית מודל. נדרש אותו פרוטוקול הערכה כולל סף הביטחון והסבילות בגבולות. לשינוי התנאים לחצו על ניקוי ההשוואה והתחילו קבוצה חדשה. הקבצים יישארו בדיסק.',
+                ),
+            ),
+            (
+                ('How to read mask scores', 'Как читать показатели качества масок', 'איך לקרוא מדדי איכות של מסכות'),
+                (
+                    'Mask AP averages precision scores across IoU thresholds from 0.50 to 0.95. Check F1 for missed and extra objects. Dice and IoU describe matched masks only. A dash means the score is undefined.',
+                    'AP масок обобщает среднюю точность при порогах IoU от 0,50 до 0,95. F1 учитывает пропущенные и лишние объекты. Dice и IoU описывают только сопоставленные маски. Прочерк означает, что показатель не определён.',
+                    'מדד AP למסכות מסכם את הדיוק הממוצע בספי IoU בין 0.50 ל־0.95. מדד F1 מביא בחשבון עצמים שהוחמצו וזיהויים עודפים. Dice ו־IoU מתארים רק מסכות שהותאמו. מקף מציין שהמדד אינו מוגדר.',
+                ),
+            ),
+        ),
+    ),
     'tree_impurity': (
         ('Impurity criteria in a tree', 'Критерии информативности дерева', 'מדדי אי־טוהר בעץ'),
         (
@@ -77,9 +138,9 @@ _TOPICS = {
             (
                 ('Read the questions and name the models', 'Прочитайте вопросы и дайте моделям имена', 'קראו את השאלות ותנו שמות למודלים'),
                 (
-                    'Select Tree and open Tree nodes. Start at node 0. For a rule such as Area ≤ 30, a value of 30 follows Yes and a value of 31 follows No. Follow the indicated node numbers until Leaf, where the tree returns the listed class. Older reports show the questions here and the full indented tree under Model details. Use Rename selected model to name each fitted tree or forest. A blank name restores the standard label. The new name appears in the model picker for Class predictions… and is suggested for export.',
-                    'Выберите дерево и откройте «Узлы дерева». Начните с узла 0. Если правило «Area ≤ 30», значение 30 ведёт по ветке «Да», а 31 — по ветке «Нет». Переходите по номерам узлов до листа, где дерево выдаёт указанный класс. В старых отчётах здесь видны вопросы, а полное дерево с отступами находится в «Деталях модели». Кнопка «Переименовать выбранную модель…» задаёт имя отдельно дереву и лесу. Пустое поле возвращает стандартное имя. Новое имя видно в выборе модели в окне «Прогноз классов…» и предлагается при экспорте.',
-                    'בחרו עץ ופתחו צומתי עץ. התחילו בצומת 0. בכלל Area ≤ 30, הערך 30 עובר בענף כן והערך 31 בענף לא. עקבו אחר מספרי הצמתים עד לעלה, שבו העץ מחזיר את המחלקה המוצגת. בדוחות ישנים מופיעות כאן השאלות והעץ המלא מופיע עם הזחה בפרטי המודל. שינוי שם המודל שנבחר מאפשר לתת שם נפרד לעץ וליער. שדה ריק מחזיר את שם ברירת המחדל. השם החדש מופיע בבחירת מודל לבדיקת עצמים ומוצע בייצוא.',
+                    'If you trained a decision tree, select it and open Tree nodes. Start at node 0. For a rule such as Area ≤ 30, a value of 30 follows Yes and a value of 31 follows No. Follow the indicated node numbers until Leaf, where the tree returns the listed class. Older reports show the questions here and the full indented tree under Model details. Use Rename selected model to name each fitted tree or forest. A blank name restores the standard label. The new name appears in the model picker for Class predictions… and is suggested for export.',
+                    'Если вы обучили дерево решений, выберите его и откройте «Узлы дерева». Начните с узла 0. Если правило «Area ≤ 30», значение 30 ведёт по ветке «Да», а 31 — по ветке «Нет». Переходите по номерам узлов до листа, где дерево выдаёт указанный класс. В старых отчётах здесь видны вопросы, а полное дерево с отступами находится в «Деталях модели». Кнопка «Переименовать выбранную модель…» задаёт имя отдельно дереву и лесу. Пустое поле возвращает стандартное имя. Новое имя видно в выборе модели в окне «Прогноз классов…» и предлагается при экспорте.',
+                    'אם אימנתם עץ החלטה, בחרו בו ופתחו את צומתי העץ. התחילו בצומת 0. בכלל Area ≤ 30, הערך 30 עובר בענף כן והערך 31 בענף לא. עקבו אחר מספרי הצמתים עד לעלה, שבו העץ מחזיר את המחלקה המוצגת. בדוחות ישנים מופיעות כאן השאלות והעץ המלא מופיע עם הזחה בפרטי המודל. שינוי שם המודל שנבחר מאפשר לתת שם נפרד לעץ וליער. שדה ריק מחזיר את שם ברירת המחדל. השם החדש מופיע בבחירת מודל לבדיקת עצמים ומוצע בייצוא.',
                 ),
             ),
             (
@@ -281,9 +342,9 @@ _TOPICS = {
             (
                 ('Prepare and run the review set', 'Как создать проверочный набор', 'איך מכינים קבוצת בדיקה?'),
                 (
-                    'Measure the masks on the chosen tiles and leave the manual classes empty. In Objects → Classes, open Class predictions… Pick a saved decision tree or random forest from this project, the measurement dataset and the tiles. Predict on checked tiles takes a snapshot of the measured objects without manual classes. The model can predict only the classes it learned. If a particle-and-fiber model sees a third type, review the forced prediction as an error.',
-                    'Измерьте маски на нужных тайлах и оставьте ручные классы пустыми. В разделе «Объекты → Классы» откройте «Прогноз классов…». Выберите сохранённое дерево или лес из этого проекта, набор измерений и тайлы. «Получить прогнозы на отмеченных тайлах» сохраняет снимок измеренных объектов без ручного класса. Модель выбирает из классов, на которых училась. Если модели частиц и волокон попался объект третьего типа, пометьте такой прогноз как ошибку.',
-                    'מדדו את המסכות באריחים שנבחרו והשאירו את המחלקות הידניות ריקות. בעצמים ← מחלקות פתחו חיזוי מחלקות. בחרו עץ החלטה או יער אקראי שמור מהפרויקט, מערך מדידות ואריחים. חיזוי באריחים המסומנים שומר תמונת מצב של העצמים המדודים ללא מחלקה ידנית. המודל בוחר רק מבין המחלקות שלמד. אם מודל לחלקיקים וסיבים רואה סוג שלישי, סמנו את התחזית הכפויה כשגויה.',
+                    'Measure the masks on the chosen tiles and leave the manual classes empty. In Objects → Classes, open Class predictions… Pick a saved decision tree or random forest from this project, the measurement dataset and the tiles. If the baseline is selected in the report or the selected model is unavailable, choose a saved classifier to enable prediction. Predict on checked tiles takes a snapshot of the measured objects without manual classes. The model can predict only the classes it learned. If a particle-and-fiber model sees a third type, review the forced prediction as an error.',
+                    'Измерьте маски на нужных тайлах и оставьте ручные классы пустыми. В разделе «Объекты → Классы» откройте «Прогноз классов…». Выберите сохранённое дерево или лес из этого проекта, набор измерений и тайлы. Если в отчёте выбран базовый прогноз или выбранная модель недоступна, укажите сохранённый классификатор, чтобы включить запуск. «Получить прогнозы на отмеченных тайлах» сохраняет снимок измеренных объектов без ручного класса. Модель выбирает из классов, на которых училась. Если модели частиц и волокон попался объект третьего типа, пометьте такой прогноз как ошибку.',
+                    'מדדו את המסכות באריחים שנבחרו והשאירו את המחלקות הידניות ריקות. בעצמים ← מחלקות פתחו חיזוי מחלקות. בחרו עץ החלטה או יער אקראי שמור מהפרויקט, מערך מדידות ואריחים. אם בדוח נבחרה תחזית הבסיס או שהמודל שנבחר אינו זמין, בחרו מסווג שמור כדי לאפשר חיזוי. חיזוי באריחים המסומנים שומר תמונת מצב של העצמים המדודים ללא מחלקה ידנית. המודל בוחר רק מבין המחלקות שלמד. אם מודל לחלקיקים וסיבים רואה סוג שלישי, סמנו את התחזית הכפויה כשגויה.',
                 ),
             ),
             (

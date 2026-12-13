@@ -244,28 +244,13 @@ def plan_split(rows, seed=42, folds=0, cancelled=None, split_mode=MODEL_DEFAULTS
                 test_fraction=len(test) / len(rows), seed=seed, split_mode='group')
 
 
-def evaluate(rows, features, plan, progress=None, cancelled=None, save_model=None,
-             forest_tree_count=MODEL_DEFAULTS['forest_tree_count']):
-    """Select hyperparameters on training folds and score the final fits on holdout."""
-    import numpy as np
-    import sklearn
+def _estimator_registry(forest_tree_count):
+    """Return trusted sklearn factories and ordered candidate grids for tabular inputs."""
     from sklearn.dummy import DummyClassifier
     from sklearn.ensemble import RandomForestClassifier
-    from sklearn.inspection import permutation_importance
-    from sklearn.metrics import confusion_matrix, f1_score
-    from sklearn.tree import DecisionTreeClassifier, export_text
+    from sklearn.tree import DecisionTreeClassifier
 
-    x = np.asarray([row['values'] for row in rows], dtype=float)
-    y = np.asarray([row['target'] for row in rows], dtype=int)
-    train, test = plan['train'], plan['test']
-    test_positions = defaultdict(list)
-    for position, index in enumerate(test):
-        test_positions[rows[index]['group']].append(position)
-    # Unfiltered comparisons retain the stable catalog order. An explicit
-    # subset uses the same order restricted to the selected class IDs.
-    classes = plan.get('classes', CLASS_IDS)
-    supported = sorted(set(y[test].tolist()))
-    factories = {
+    return {
         'dummy': (DummyClassifier, [dict(strategy='most_frequent')]),
         # Compare the same limits for both criteria. The catalog order
         # supplies the fixed settings and breaks exact validation-score ties.
@@ -279,7 +264,33 @@ def evaluate(rows, features, plan, progress=None, cancelled=None, save_model=Non
             for criterion in MODEL_DEFAULTS['split_criteria']
             for features_per_split, depth, leaf in MODEL_DEFAULTS['forest_candidate_limits']]),
     }
-    keys = ('tree', 'forest') if plan['demo'] else tuple(factories)
+
+
+def evaluate(rows, features, plan, progress=None, cancelled=None, save_model=None,
+             forest_tree_count=MODEL_DEFAULTS['forest_tree_count'], model_ids=None):
+    """Select hyperparameters on training folds and score the final fits on holdout."""
+    from .model_catalog import normalize_model_ids
+    selected_models = normalize_model_ids(model_ids)
+
+    import numpy as np
+    import sklearn
+    from sklearn.inspection import permutation_importance
+    from sklearn.metrics import confusion_matrix, f1_score
+    from sklearn.tree import export_text
+
+    x = np.asarray([row['values'] for row in rows], dtype=float)
+    y = np.asarray([row['target'] for row in rows], dtype=int)
+    train, test = plan['train'], plan['test']
+    test_positions = defaultdict(list)
+    for position, index in enumerate(test):
+        test_positions[rows[index]['group']].append(position)
+    # Unfiltered comparisons retain the stable catalog order. An explicit
+    # subset uses the same order restricted to the selected class IDs.
+    classes = plan.get('classes', CLASS_IDS)
+    supported = sorted(set(y[test].tolist()))
+    factories = _estimator_registry(forest_tree_count)
+    # The majority baseline is a holdout reference, never an exported estimator.
+    keys = selected_models if plan['demo'] else ('dummy', *selected_models)
     total = sum(1 + (len(factories[key][1]) * len(plan['folds']) if key != 'dummy' else 0) for key in keys)
     done = 0
     report = dict(models={}, predictions=[dict(rows[i], predicted={}) for i in test],
@@ -321,14 +332,14 @@ def evaluate(rows, features, plan, progress=None, cancelled=None, save_model=Non
         model.fit(fit_x, fit_y)
         final_fit_seconds = perf_counter() - started
         result = dict(parameters=best, tuning=tuning)
-        if key in ('tree', 'forest'):
+        if key != 'dummy':
             # Time only estimator fitting, so scoring, permutation shuffles,
             # I/O and serialization do not inflate the training measurement.
             info = dict(final_fit_seconds=final_fit_seconds, cv_fit_seconds=cv_fit_seconds,
                         cv_fit_count=len(tuning) * len(plan['folds']))
             if key == 'tree':
                 info['depth'] = model.get_depth()
-            else:
+            elif key == 'forest':
                 depths = [tree.get_depth() for tree in model.estimators_]
                 info.update(tree_count=len(depths), min_depth=min(depths), max_depth=max(depths))
             result['fit_info'] = info

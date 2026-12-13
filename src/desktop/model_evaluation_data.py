@@ -112,8 +112,10 @@ def assemble_snapshot(project, dataset_ids, groups, area, progress=None, cancell
 def run_evaluation(project, dataset_ids, groups, area, seed, folds, preview=False,
                    planned_signature=None, progress=None, cancelled=None, training_file=None,
                    class_ids=None, split_mode=MODEL_DEFAULTS['split_mode'],
-                   forest_tree_count=MODEL_DEFAULTS['forest_tree_count']):
+                   forest_tree_count=MODEL_DEFAULTS['forest_tree_count'], model_ids=None):
     """Preview a frozen split or publish a report for the same confirmed split."""
+    from .model_catalog import normalize_model_ids
+    selected_models = normalize_model_ids(model_ids)
     if find_spec('sklearn') is None:
         raise ValueError(tr('Install scikit-learn from requirements.txt in the application environment.'))
     if not 0 <= seed <= 2**31 - 1 or folds not in (0, *range(2, 11)):
@@ -145,7 +147,13 @@ def run_evaluation(project, dataset_ids, groups, area, seed, folds, preview=Fals
                         training_file=dict(name=source.name, sha256=digest))
     else:
         snapshot = assemble_snapshot(project, dataset_ids, groups, area, progress, cancelled, class_ids)
-    training_options = dict(forest_tree_count=forest_tree_count, class_ids=class_ids, split_mode=split_mode)
+    training_options = dict(class_ids=class_ids, split_mode=split_mode)
+    if 'forest' in selected_models:
+        training_options['forest_tree_count'] = forest_tree_count
+    # Legacy requests always trained both estimators. Preserve the exact set
+    # of signed fields for those plans, including saved project reports.
+    if model_ids is not None:
+        training_options['model_ids'] = list(selected_models)
     try:
         if class_ids is not None:
             missing = set(class_ids) - {row['target'] for row in snapshot['rows']}
@@ -201,7 +209,7 @@ def run_evaluation(project, dataset_ids, groups, area, seed, folds, preview=Fals
                 return filename
 
             payload['report'] = evaluate(snapshot['rows'], snapshot['features'], plan, notify, cancelled,
-                                         save_model, forest_tree_count)
+                                         save_model, forest_tree_count, model_ids=selected_models)
             for result in payload['report']['models'].values():
                 if result.get('artifact'):
                     result['artifact_sha256'] = _sha256(staged / result['artifact'], cancelled)

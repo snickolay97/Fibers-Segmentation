@@ -207,7 +207,7 @@ _STAGES = {
 }
 _PAGE_TITLES = ("Data", "Подготовка", "Тайлы", "Objects", "Результаты", "Models")
 _PAGE_ICONS = ('open', 'levels', 'grid', 'contour', 'chart', 'model')
-_PAGE_HELP = ("sources", "preparation", "tiles", "object_workspace", "results", "model_evaluation")
+_PAGE_HELP = ("sources", "preparation", "tiles", "object_workspace", "results", "models_workspace")
 _PAGE_WORKSPACE = ('sources', 'preparation', 'tiles', 'segmentation', None, None)
 _MINIMUM_WINDOW_SIZE = (1050, 710)
 _STATUS = {
@@ -380,6 +380,7 @@ class MainWindow(QtWidgets.QMainWindow):
         source_checks = {self.source_table.item(row, 0).data(QtCore.Qt.ItemDataRole.UserRole):
                          self.source_table.item(row, 0).checkState() for row in range(self.source_table.rowCount())}
         state = dict(page=self.sidebar.currentRow(), tile_search=self.tile_search.text(),
+                     models=self.model_evaluation.capture_options(),
                      class_colors=self.segmentation_review.class_colors.isChecked(),
                      object_mode=self.object_modes.currentIndex(), advance=self.classifier.auto_advance.isChecked(),
                      object_queue=list(self.objects_page.queue),
@@ -420,6 +421,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._load_settings(state["draft"])
         self._manual_calibration = state['manual_calibration']
         self.sidebar.setCurrentRow(state["page"])
+        self.model_evaluation.restore_options(state['models'])
         self.analytics.tabs.setCurrentIndex(state['analysis_tab'])
         self.analytics.table.search.setText(state['analysis_search'])
         self.analytics.table.class_filter.setCurrentIndex(max(0,self.analytics.table.class_filter.findData(state['analysis_class'])))
@@ -690,15 +692,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.analytics = AnalysisPage()
         self.pages.addWidget(self.analytics)
         self.model_evaluation = ModelEvaluationPage(self)
-        model_tools = QtWidgets.QHBoxLayout()
-        heading = QtWidgets.QLabel(tr('Object classifiers'))
-        heading.setObjectName('sectionTitle')
-        model_tools.addWidget(heading, 1)
-        sam_training = self._button(tr('SAM data and fine-tuning…'),
-                                    lambda: self.open_training_editor(initial_tab='dataset'))
-        model_tools.addWidget(attach_help(sam_training, 'segmentation_feedback_training'))
-        model_tools.addWidget(self._pixel_map_button())
-        self.model_evaluation.layout().insertLayout(0, model_tools)
+        self.segmentation_review.tiles.currentIndexChanged.connect(self.model_evaluation.workspace.sync_tiles)
         self.pages.addWidget(self.model_evaluation)
         self.open_analysis_object = self._button(tr('Open object'), self.objects_page.open_result)
         self.open_analysis_object.setEnabled(False)
@@ -1528,12 +1522,15 @@ class MainWindow(QtWidgets.QMainWindow):
         layout.addWidget(workspace, 1)
         return page
 
-    def open_training_editor(self, *, source_id=None, initial_tab=None):
+    def open_training_editor(self, *, source_id=None, initial_tab=None, training=False):
         if self.process is not None:
             return
         from .training_editor import TrainingEditor
         dialog = TrainingEditor(self.project, self.selected_dataset(), self.segmentation_review.record, self,
                                 source_id=source_id, initial_tab=initial_tab)
+        if training:
+            # The panel shares the editor's SAM worker, model settings and deployment guards.
+            QtCore.QTimer.singleShot(0, dialog._open_training)
         self._run_training_editor(dialog)
 
     def _selected_source_id(self):
@@ -1568,10 +1565,11 @@ class MainWindow(QtWidgets.QMainWindow):
         button.setToolTip(tr('Experimental pixel layer. It does not create measured objects.'))
         return button
 
-    def open_pixel_segmentation(self):
+    def open_pixel_segmentation(self, *, initial_tab='train'):
         if self.process is not None:
             return
-        dialog = PixelSegmentationDialog(self.project, self.selected_dataset(), self.segmentation_review.record, self)
+        dialog = PixelSegmentationDialog(self.project, self.selected_dataset(), self.segmentation_review.record, self,
+                                         initial_tab=initial_tab)
         accepted = dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted
         request = dialog.request
         dialog.deleteLater()
@@ -1646,6 +1644,11 @@ class MainWindow(QtWidgets.QMainWindow):
         layout.addLayout(actions)
         return page
 
+    def update_model_heading(self):
+        if self.sidebar.currentRow() == MODELS:
+            for widget in self._dataset_heading:
+                widget.setVisible(self.model_evaluation.workspace.task == 'pixels')
+
     def _change_page(self, row):
         if row >= 0:
             key = self._workspace_key(row)
@@ -1656,8 +1659,12 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.objects_page.update_search_visibility()
             self.page_title.setText(tr(_PAGE_TITLES[row]))
             self.panels_button.setVisible(key in self._workspaces)
-            for widget in self._dataset_heading:
-                widget.setVisible(_PAGE_HELP[row] != 'model_evaluation')
+            if row == MODELS:
+                self.update_model_heading()
+                self.model_evaluation.workspace.sync_tiles()
+            else:
+                for widget in self._dataset_heading:
+                    widget.show()
             self.open_tiles_in_header.setVisible(row not in (0, MODELS))
             self.dataset_status.setVisible(row not in (0, OBJECTS, MODELS))
             if row == 1:
@@ -1736,9 +1743,9 @@ class MainWindow(QtWidgets.QMainWindow):
             QTabWidget::pane {{ border: none; padding-top: 8px; }}
             QTabBar::tab {{ padding: 8px 12px; border-bottom: 2px solid {border}; }}
             QTabBar#segmentationViewTabs::tab {{ padding: 7px 4px; }}
-            QTabBar#objectModes::tab {{ padding: 7px 12px; border-radius: 5px; border: 1px solid transparent; }}
-            QTabBar#objectModes::tab:selected, QToolButton:checked {{ background: {selected_nav}; color: {accent}; border: 1px solid {accent}; }}
-            QTabBar#objectModes::tab:hover {{ border: 1px solid {accent}; }}
+            QTabBar#objectModes::tab, QTabBar#modelTasks::tab {{ padding: 7px 12px; border-radius: 5px; border: 1px solid transparent; }}
+            QTabBar#objectModes::tab:selected, QTabBar#modelTasks::tab:selected, QToolButton:checked {{ background: {selected_nav}; color: {accent}; border: 1px solid {accent}; }}
+            QTabBar#objectModes::tab:hover, QTabBar#modelTasks::tab:hover {{ border: 1px solid {accent}; }}
             QTabBar::tab:selected {{ border-bottom-color: {accent}; color: {accent}; font-weight: 600; }}
             QTabBar#tileViewTabs::tab {{ padding: 6px 9px; margin: 0 3px; background: {surface}; border: 1px solid {border}; border-radius: 5px; }}
             QTabBar#tileViewTabs::tab:hover {{ border-color: {accent}; }}
@@ -2803,6 +2810,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.detect_objects_button.setProperty('primary', not current)
         self.detect_objects_button.style().polish(self.detect_objects_button)
         self.segmentation_review.set_context(dataset, self._tile_records, rows, current, preferred_tile=preferred_tile)
+        self.model_evaluation.workspace.sync_tiles()
         self.analytics.set_data(dataset, self.results_table.headers if current else [], rows, self._manual_report,
                                 project_datasets=self.project.datasets)
 
@@ -3347,6 +3355,13 @@ class MainWindow(QtWidgets.QMainWindow):
             self._stdout_buffer = self._stderr_buffer = b""
             self._job_result = self._job_error = None
             self._job_action = action
+            if action == 'apply_pixel_segmentation':
+                # The selection can change before the worker returns the overlay.
+                dataset, record = self.selected_dataset(), self.segmentation_review.record
+                self._pixel_job_scale = (
+                    tile_ruler_scale(dataset, record, 'native')
+                    if dataset and record and dataset['id'] == kwargs.get('dataset_id')
+                    and record['id'] == kwargs.get('tile_id') else None)
             self._cancel_requested = False
             self._elapsed_timer.start()
             self._elapsed_update.start()
@@ -3656,11 +3671,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 else:
                     self._log(tr('Pixel class map saved: {path}', path=summary['path']))
                     if not self._close_requested:
-                        dataset, record = self.selected_dataset(), self.segmentation_review.record
-                        scale = tile_ruler_scale(dataset, record, 'native') if dataset and record else None
                         dialog = ImageViewer.open_image_window(summary['overlay'], self, language=self.language,
                                                                caption=tr('Pixel segmentation overlay'),
-                                                               ruler_scale=scale)
+                                                               ruler_scale=self._pixel_job_scale)
                         if dialog is not None and summary.get('overlay_colors_rgb'):
                             dialog.layout().addWidget(overlay_legend(summary['overlay_colors_rgb'], dialog))
             if self._close_requested:

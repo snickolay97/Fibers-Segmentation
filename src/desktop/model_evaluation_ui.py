@@ -14,6 +14,8 @@ from .i18n import get_language, tr
 from .input_safety import install_parameter_wheel_guard
 from . import model_chart_text, model_evaluation_text
 from .model_evaluation import CLASS_IDS, FOREST_TREE_COUNT_RANGE
+from .model_catalog import models_for, LEGACY_OBJECT_MODEL_IDS
+from .model_workspace import ModelWorkspace
 from .model_names import model_alias, model_display_name, save_model_name
 from .model_split_gallery import ModelSplitGallery
 from .project_display import dataset_display_name, source_display_name
@@ -87,12 +89,41 @@ class ModelEvaluationPage(QtWidgets.QWidget):
         self._busy = False
         self._dataset_ids = None
         self._table_windows = {}
-        layout = QtWidgets.QVBoxLayout(self)
+        outer = QtWidgets.QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        classification = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(classification)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.workspace = ModelWorkspace(parent, classification)
+        outer.addWidget(self.workspace)
         self.tabs = QtWidgets.QTabWidget()
         layout.addWidget(self.tabs, 1)
         self.inputs = QtWidgets.QWidget()
         self.tabs.addTab(self.inputs, tr('Training data'))
         inputs = QtWidgets.QVBoxLayout(self.inputs)
+        algorithms = QtWidgets.QHBoxLayout()
+        title = QtWidgets.QLabel(tr('Classifiers'))
+        title.setObjectName('sectionTitle')
+        algorithms.addWidget(title)
+        self.model_checks = {}
+        for model in models_for('classes', 'fit'):
+            check = QtWidgets.QCheckBox(tr(model.title))
+            check.setChecked(model.key in LEGACY_OBJECT_MODEL_IDS)
+            check.setToolTip(tr('A majority-class baseline is included when a test split is available.'))
+            check.toggled.connect(self.invalidate)
+            self.model_checks[model.key] = check
+            algorithms.addWidget(check)
+        algorithms.addWidget(help_label('model_evaluation'))
+        algorithms.addStretch()
+        self.tree_count_label = QtWidgets.QLabel(tr('Trees in forest'))
+        self.forest_tree_count = QtWidgets.QSpinBox()
+        self.forest_tree_count.setRange(*FOREST_TREE_COUNT_RANGE)
+        self.forest_tree_count.setValue(MODEL_DEFAULTS['forest_tree_count'])
+        self.forest_tree_count.valueChanged.connect(self.invalidate)
+        self.tree_count_label.setBuddy(self.forest_tree_count)
+        algorithms.addWidget(self.tree_count_label)
+        algorithms.addWidget(attach_help(self.forest_tree_count, 'model_evaluation'))
+        inputs.addLayout(algorithms)
         file_actions = QtWidgets.QHBoxLayout()
         open_file = QtWidgets.QPushButton(tr('Open training table…'))
         open_file.clicked.connect(self.open_training_file)
@@ -103,6 +134,7 @@ class ModelEvaluationPage(QtWidgets.QWidget):
         file_actions.addWidget(help_label('model_evaluation'))
         self.file_label = QtWidgets.QLabel()
         self.file_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self.file_label.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
         file_actions.addWidget(self.file_label, 1)
         inputs.addLayout(file_actions)
         self.datasets = _table()
@@ -115,7 +147,7 @@ class ModelEvaluationPage(QtWidgets.QWidget):
         inputs.addWidget(hint)
         controls = QtWidgets.QGridLayout()
         self.area = QtWidgets.QComboBox()
-        self.area.addItem(tr('Area in source pixels²'), 'Area')
+        self.area.addItem(tr('Source pixels²'), 'Area')
         self.area.addItem(tr('Area in µm²'), 'Area_um2')
         self.seed = QtWidgets.QSpinBox()
         self.seed.setRange(0, 2**31 - 1)
@@ -124,34 +156,30 @@ class ModelEvaluationPage(QtWidgets.QWidget):
         self.cv.addItem(tr('Cross-validation off'), 0)
         for k in range(2, 11):
             self.cv.addItem(f'K = {k}', k)
+        self.split_mode = QtWidgets.QComboBox()
+        self.split_mode.addItem(tr('Whole TIFFs / experiments'), 'group')
+        self.split_mode.addItem(tr('Objects from the same TIFFs'), 'object')
+        self.split_mode.setItemData(1, tr('Stratified objects (same-source check)'), QtCore.Qt.ItemDataRole.ToolTipRole)
+        self.split_mode.setCurrentIndex(self.split_mode.findData(MODEL_DEFAULTS['split_mode']))
         for column, (label, field, signal) in enumerate([
+            ('Split method', self.split_mode, self.split_mode.currentIndexChanged),
             ('Area units', self.area, self.area.currentIndexChanged),
             ('Random seed', self.seed, self.seed.valueChanged),
             ('Training-only K-fold', self.cv, self.cv.currentIndexChanged),
         ]):
+            attach_help(field, 'model_evaluation')
+            if isinstance(field, QtWidgets.QComboBox):
+                field.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+                field.setMinimumContentsLength(7)
+                def describe(_index=None, combo=field):
+                    combo.setToolTip(combo.currentData(QtCore.Qt.ItemDataRole.ToolTipRole) or combo.currentText())
+                field.currentIndexChanged.connect(describe)
+                describe()
             controls.addWidget(QtWidgets.QLabel(tr(label)), 0, column)
-            controls.addWidget(attach_help(field, 'model_evaluation'), 1, column)
-            controls.setColumnStretch(column, 1)
+            controls.addWidget(field, 1, column)
+            controls.setColumnStretch(column, (32, 25, 14, 29)[column])
             signal.connect(self.invalidate)
         inputs.addLayout(controls)
-
-        evaluation_controls = QtWidgets.QHBoxLayout()
-        self.split_mode = QtWidgets.QComboBox()
-        self.split_mode.addItem(tr('Whole TIFFs / experiments'), 'group')
-        self.split_mode.addItem(tr('Stratified objects (same-source check)'), 'object')
-        self.split_mode.setCurrentIndex(self.split_mode.findData(MODEL_DEFAULTS['split_mode']))
-        self.forest_tree_count = QtWidgets.QSpinBox()
-        self.forest_tree_count.setRange(*FOREST_TREE_COUNT_RANGE)
-        self.forest_tree_count.setValue(MODEL_DEFAULTS['forest_tree_count'])
-        for label, field, signal in [
-            ('Split method', self.split_mode, self.split_mode.currentIndexChanged),
-            ('Trees in forest', self.forest_tree_count, self.forest_tree_count.valueChanged),
-        ]:
-            evaluation_controls.addWidget(QtWidgets.QLabel(tr(label)))
-            evaluation_controls.addWidget(attach_help(field, 'model_evaluation'))
-            signal.connect(self.invalidate)
-        evaluation_controls.addStretch()
-        inputs.addLayout(evaluation_controls)
 
         class_group = QtWidgets.QGroupBox(tr('Object classes to train'))
         class_layout = QtWidgets.QGridLayout(class_group)
@@ -200,10 +228,14 @@ class ModelEvaluationPage(QtWidgets.QWidget):
         result_layout = QtWidgets.QVBoxLayout(result_page)
         report_actions = QtWidgets.QHBoxLayout()
         self.history = QtWidgets.QComboBox()
+        self.history.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.history.currentIndexChanged.connect(self.open_history)
         report_actions.addWidget(QtWidgets.QLabel(tr('Saved evaluations')))
         report_actions.addWidget(self.history, 1)
         self.models = QtWidgets.QComboBox()
+        self.models.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.models.setMinimumContentsLength(16)
+        self.models.currentTextChanged.connect(self.models.setToolTip)
         self.models.currentIndexChanged.connect(self.select_model)
         report_actions.addWidget(self.models)
         self.performance_button = QtWidgets.QPushButton(tr('Performance charts…'))
@@ -297,8 +329,7 @@ class ModelEvaluationPage(QtWidgets.QWidget):
         self.error_filter.currentIndexChanged.connect(self.reset_errors)
         result_layout.addWidget(self.error_filter)
         self.error_filter.hide()
-        self.details.currentChanged.connect(
-            lambda _index: self.error_filter.setVisible(self.details.currentWidget() is self.errors))
+        self.details.currentChanged.connect(self._update_error_filter)
 
         self._comparison_tables = {
             'metrics': ('Evaluation metrics', self.metrics, 'model_fit'),
@@ -326,12 +357,49 @@ class ModelEvaluationPage(QtWidgets.QWidget):
         layout.addLayout(actions)
         self.set_busy(False)
 
+    def capture_options(self):
+        """Keep edits and read-only comparisons across a language rebuild."""
+        return dict(task=self.workspace.task, models=self.selected_models(),
+                    instances=tuple(self.workspace.instances.reports),
+                    classes=[key for key, box in self.train_classes.items() if box.isChecked()],
+                    groups={self.datasets.item(i, 0).data(USER_ROLE):
+                            (self.datasets.item(i, 0).checkState(), self.datasets.item(i, 2).text())
+                            for i in range(self.datasets.rowCount())},
+                    file=self.training_file, trees=self.forest_tree_count.value(), seed=self.seed.value(),
+                    area=self.area.currentData(), folds=self.cv.currentData(), split=self.split_mode.currentData(),
+                    result=self.current_result_path if self.tabs.currentIndex() == 2 else None,
+                    selected=self.models.currentData())
+
+    def restore_options(self, options):
+        for fields, selected in ((self.model_checks, options['models']), (self.train_classes, options['classes'])):
+            for key, box in fields.items():
+                box.setChecked(key in selected)
+        with QtCore.QSignalBlocker(self.datasets):
+            for i in range(self.datasets.rowCount()):
+                item = self.datasets.item(i, 0)
+                if saved := options['groups'].get(item.data(USER_ROLE)):
+                    item.setCheckState(saved[0])
+                    self.datasets.item(i, 2).setText(saved[1])
+        self.forest_tree_count.setValue(options['trees'])
+        self.seed.setValue(options['seed'])
+        for field, key in ((self.area, 'area'), (self.cv, 'folds'), (self.split_mode, 'split')):
+            field.setCurrentIndex(max(0, field.findData(options[key])))
+        self.set_training_file(options['file'])
+        if options['result']:
+            self.history.setCurrentIndex(max(0, self.history.findData(str(options['result']))))
+            if self.models.findData(options['selected']) >= 0:
+                self.models.setCurrentIndex(self.models.findData(options['selected']))
+        self.workspace.instances.reports.extend(options['instances'])
+        self.workspace.instances.render()
+        self.workspace.select(options['task'])
+
     def refresh(self, project):
+        self.workspace.refresh(project)
         sources = {source['id']: source_display_name(source, number)
                    for number, source in enumerate(project.sources, 1)}
         ids = [(d['id'], dataset_display_name(d, number), d.get('source_id'),
                 sources.get(d.get('source_id'), Path(d.get('source_path') or '').name or tr('Unconfirmed')),
-                d.get('measurement_signature'))
+                d.get('measurement_signature'), d.get('results_current'))
                for number, d in enumerate(project.datasets, 1) if d.get('last_csv')]
         if self.project_path == project.path and self._dataset_ids == ids:
             return
@@ -357,8 +425,8 @@ class ModelEvaluationPage(QtWidgets.QWidget):
             self.select_model()
         self.datasets.blockSignals(True)
         _fill(self.datasets, [tr('Dataset'), tr('Source'), tr('Group override · double-click to edit')],
-              [(name, source_name, '') for _, name, _, source_name, _ in ids])
-        for index, (ident, _, source, _, _) in enumerate(ids):
+              [(name, source_name, '') for _, name, _, source_name, _, _ in ids])
+        for index, (ident, _, source, _, _, _) in enumerate(ids):
             checked, group = saved.get(ident, (CHECKED if source else QtCore.Qt.CheckState.Unchecked, ''))
             item = self.datasets.item(index, 0)
             item.setData(USER_ROLE, ident)
@@ -402,6 +470,19 @@ class ModelEvaluationPage(QtWidgets.QWidget):
         self.use_datasets.setEnabled(bool(path))
         self.invalidate()
 
+    def selected_models(self):
+        return [key for key, control in self.model_checks.items() if control.isChecked()]
+
+    def _input_problem(self):
+        if not self.selected_models():
+            return tr('Select a classifier.')
+        if sum(field.isChecked() for field in self.train_classes.values()) < 2:
+            return tr('Select at least two classes.')
+        if not self.training_file and not any(
+                self.datasets.item(i, 0).checkState() == CHECKED for i in range(self.datasets.rowCount())):
+            return tr('Select a dataset or open a training table.')
+        return ''
+
     def invalidate(self):
         """Require a fresh worker preview after any change to the evaluation inputs."""
         self.signature = None
@@ -410,18 +491,28 @@ class ModelEvaluationPage(QtWidgets.QWidget):
         self.split_warning.clear()
         self.split_warning.hide()
         self.train.setText(tr('Train and evaluate'))
-        self.status.setText(tr('Preview the plan before training.'))
+        self.payload = None
+        self.plan_text.clear()
+        self.coverage.setRowCount(0)
+        self.coverage.setColumnCount(0)
+        for control in (self.tree_count_label, self.forest_tree_count):
+            control.setVisible(self.model_checks['forest'].isChecked())
+        self.status.setText(self._input_problem() or tr('Preview the plan before training.'))
         self.set_busy(self._busy)
 
     def set_busy(self, busy):
         self._busy = busy
         self.inputs.setEnabled(not busy)
-        valid_classes = sum(field.isChecked() for field in self.train_classes.values()) >= 2
-        self.preview.setEnabled(not busy and valid_classes and bool(self.training_file or self.datasets.rowCount()))
-        self.train.setEnabled(not busy and bool(self.signature))
+        self.workspace.set_busy(busy)
+        self.history.setEnabled(not busy)
+        ready = not busy and not self._input_problem()
+        self.preview.setEnabled(ready)
+        self.train.setEnabled(ready and bool(self.signature))
         self.rename_model.setEnabled(not busy and self._model_artifact() is not None)
 
     def start(self, preview):
+        if self._busy or self._input_problem() or (not preview and not self.signature):
+            return
         selected, groups = [], {}
         if not self.training_file:
             for i in range(self.datasets.rowCount()):
@@ -433,6 +524,7 @@ class ModelEvaluationPage(QtWidgets.QWidget):
         if preview:
             self.invalidate()
         if self.window.start_job('model_evaluation', dataset_ids=selected, groups=groups,
+                                 model_ids=self.selected_models(),
                                  area=self.area.currentData(), seed=self.seed.value(),
                                  folds=self.cv.currentData(), preview=preview,
                                  planned_signature=self.signature, training_file=self.training_file,
@@ -444,6 +536,7 @@ class ModelEvaluationPage(QtWidgets.QWidget):
 
     def show_result(self, summary):
         """Display a worker preview or a saved report with its own snapshot."""
+        self.signature = None
         try:
             data = json.loads(Path(summary['path']).read_text(encoding='utf-8'))
             if data.get('schema_version') != 1:
@@ -461,7 +554,7 @@ class ModelEvaluationPage(QtWidgets.QWidget):
                 self.refresh_history(summary['path'])
                 self.show_comparison()
                 self.tabs.setCurrentIndex(2)
-                self.status.setText(tr('Evaluation saved.'))
+                self.status.setText(tr('Saved evaluation. Preview a new plan to train again.'))
         except (OSError, ValueError, KeyError, TypeError) as exc:
             self.status.setText(str(exc))
         self.set_busy(False)
@@ -483,7 +576,11 @@ class ModelEvaluationPage(QtWidgets.QWidget):
             if entry.get('group', '').startswith(('tiff:', 'file-tiff:')):
                 names[entry['group']] = entry['name']
         self.group_names = names
-        lines = []
+        ids = payload.get('training_options', {}).get('model_ids', LEGACY_OBJECT_MODEL_IDS)
+        titles = [tr(model.title) for model in models_for('classes', 'fit') if model.key in ids]
+        if plan and not plan.get('demo'):
+            titles.append(tr('Majority-class baseline'))
+        lines = [' · '.join(titles)]
         if plan:
             if plan['demo']:
                 lines.append(tr('Demonstration only. No independent test groups.'))
@@ -550,8 +647,14 @@ class ModelEvaluationPage(QtWidgets.QWidget):
         self.models.clear()
         for key in report['models']:
             self.models.addItem(model_display_name(self.current_result_path, key), key)
-        self.models.setCurrentIndex(max(0, self.models.findData(previous_model)))
+        preferred = self.models.findData(previous_model)
+        if preferred < 0:
+            preferred = next((i for i in range(self.models.count()) if self.models.itemData(i) != 'dummy'), 0)
+        self.models.setCurrentIndex(preferred)
         self.models.blockSignals(False)
+        with QtCore.QSignalBlocker(self.error_filter):
+            self.error_filter.setCurrentIndex(0)
+        self._update_error_filter()
         _fill(self.metrics, [tr('Model'), 'Macro-F1', tr('Test objects')],
               [(model_display_name(self.current_result_path, key), f"{result['macro_f1']:.3f}" if 'macro_f1' in result else '—',
                 len(report['predictions'])) for key, result in report['models'].items()])
@@ -608,11 +711,14 @@ class ModelEvaluationPage(QtWidgets.QWidget):
             details.append(tr('Training-only K-fold'))
             details.extend(f"{candidate['macro_f1']:.3f} · {candidate['parameters']}" for candidate in result['tuning'])
         if key == 'tree':
-            details.append(report['tree'])
+            details.append(report.get('tree', ''))
         if result.get('permutation_importance'):
             details.append(tr('Test permutation importance · decrease in macro-F1'))
             details.extend(f"{item['feature']} · {item['mean']:.3f} ± {item['std']:.3f}"
                            for item in result['permutation_importance'])
+        has_nodes = key == 'tree' and bool(report.get('tree_nodes'))
+        self.details.setTabVisible(self.details.indexOf(self.tree_nodes), has_nodes)
+        self.open_table_button.menu().actions()[list(self._comparison_tables).index('tree')].setEnabled(has_nodes)
         nodes = report.get('tree_nodes', [])
         _fill(self.tree_nodes, [tr('Node'), tr('Node depth'), tr('Rule'), tr('Yes → node'), tr('No → node'),
                                 tr('Class at node'), tr('Objects'), tr('Groups'),
@@ -821,6 +927,12 @@ class ModelEvaluationPage(QtWidgets.QWidget):
         except OSError as exc:
             QtWidgets.QMessageBox.warning(self, tr('Save selected model…'), str(exc))
 
+    def _update_error_filter(self, *_):
+        models = self.current_result['report']['models'] if self.current_result else {}
+        paired = 'tree' in models and 'forest' in models
+        self.error_filter.setEnabled(paired)
+        self.error_filter.setVisible(paired and self.details.currentWidget() is self.errors)
+
     def reset_errors(self):
         self.filter_errors(-1, -1)
 
@@ -830,7 +942,7 @@ class ModelEvaluationPage(QtWidgets.QWidget):
         if not self.current_result or not self.models.currentData():
             return
         key = self.models.currentData()
-        other = self.error_filter.currentData()
+        other = self.error_filter.currentData() if self.error_filter.isEnabled() else 'all'
         report = self.current_result['report']
         classes = report['classes']
         selected_cell = 0 <= actual < len(classes) and 1 <= column <= len(classes)
@@ -847,10 +959,12 @@ class ModelEvaluationPage(QtWidgets.QWidget):
             elif predicted[key] == truth:
                 continue
             self.error_rows.append(row)
-        _fill(self.errors, [tr('Group'), tr('Tile'), tr('Object'), tr('Actual class'), tr('tree'), tr('forest')],
+        columns = [name for name in report['models'] if name != 'dummy' or key == 'dummy']
+        _fill(self.errors, [tr('Group'), tr('Tile'), tr('Object'), tr('Actual class'),
+                            *[model_display_name(self.current_result_path, name) for name in columns]],
               [(self.report_group_names.get(row['group'], row['group']), row['tile_name'], row['object_id'],
-                _class_name(row['target']), _class_name(row['predicted']['tree']),
-                _class_name(row['predicted']['forest'])) for row in self.error_rows])
+                _class_name(row['target']), *[_class_name(row['predicted'][name]) for name in columns])
+               for row in self.error_rows])
         if selected_cell:
             self.details.setCurrentWidget(self.errors)
         return selected_cell
@@ -869,10 +983,10 @@ class ModelEvaluationPage(QtWidgets.QWidget):
         text.setReadOnly(True)
         lines = [dataset['name'], dataset['measurement_reference'], row['tile_name'],
                  f"{tr('Actual class')} · {_class_name(row['target'])}"]
-        lines.extend(f"{tr(key)} · {_class_name(label)}" for key, label in row['predicted'].items())
+        lines.extend(f"{model_display_name(self.current_result_path, key)} · {_class_name(label)}" for key, label in row['predicted'].items())
         lines.extend(f"{key} = {value:g}" for key, value in zip(snapshot['features'], row['values']))
         lines.extend(f"{node['node']} · {node['feature']} {'≤' if node['left'] else '>'} {node['threshold']:.6g}"
-                     for node in row['tree_path'])
+                     for node in row.get('tree_path', []))
         text.setPlainText('\n'.join(lines))
         layout.addWidget(text)
         root = Path(self.window.project.workspace).resolve()

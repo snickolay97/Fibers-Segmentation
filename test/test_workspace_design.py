@@ -23,15 +23,25 @@ class WorkspaceDesignTests(unittest.TestCase):
         directory = Path(self.temporary.name)
         self.project = Project.create(directory / 'project.json', 'Workspace review')
         self.preferences = QtCore.QSettings(str(directory / 'settings.ini'), QtCore.QSettings.Format.IniFormat)
-        self.window = self.open_window()
-        self.addCleanup(lambda: self.window.close())
+        self.window = None
+        self.addCleanup(self.close_window)
+        self.open_window()
 
     def open_window(self):
-        window = MainWindow(self.project, language='en', preferences=self.preferences)
-        window.resize(1440, 900)
-        window.show()
+        self.window = MainWindow(self.project, language='en', preferences=self.preferences)
+        self.window.resize(1440, 900)
+        self.window.show()
         self.app.processEvents()
-        return window
+
+    def close_window(self):
+        if self.window is None:
+            return
+        # Dispose of the Qt tree before Python can collect it during the next window's construction.
+        self.window.close()
+        self.window.deleteLater()
+        QtCore.QCoreApplication.sendPostedEvents(self.window, QtCore.QEvent.Type.DeferredDelete)
+        self.window = None
+        self.app.processEvents()
 
     def test_log_is_collapsed_by_default_and_choice_survives_reopen(self):
         self.assertFalse(self.window.log.isVisible())
@@ -39,8 +49,8 @@ class WorkspaceDesignTests(unittest.TestCase):
         self.window.show_log.click()
         self.assertTrue(self.window.log.isVisible())
         self.assertIn('Diagnostic detail', self.window.log.toPlainText())
-        self.window.close()
-        self.window = self.open_window()
+        self.close_window()
+        self.open_window()
         self.assertTrue(self.window.log.isVisible())
 
     def test_progress_and_stop_are_available_while_a_job_is_running(self):

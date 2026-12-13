@@ -10,6 +10,7 @@ import tempfile
 from src.object_classes import CLASS_CATALOG_VERSION
 from .evaluation_crops import EvaluationCrops
 from .i18n import register_translations, tr
+from .model_catalog import models_for, normalize_model_ids
 from .model_evaluation import CLASS_IDS
 from .model_evaluation_data import _sha256
 from .object_labels import RF_PREDICTORS, _load_document, _measurement, object_key
@@ -56,6 +57,7 @@ register_translations({key: pair[0] for key, pair in _TEXT.items()},
                       hebrew={key: pair[1] for key, pair in _TEXT.items()})
 
 PREDICTION_FOLDER = 'object_predictions'
+PREDICTABLE_MODEL_IDS = tuple(m.key for m in models_for('classes', 'predict'))
 _BAD_MODEL = 'The saved model or its training report is damaged or incompatible.'
 _BAD_REVIEW = 'The prediction report or review is damaged or belongs to another project.'
 
@@ -79,7 +81,7 @@ def _report_path(workspace, value, folder, prefix, error):
 
 def _load_classifier(workspace, evaluation_path, model_key, cancelled):
     """Load a local evaluation artifact after checking its report and expected schema."""
-    if model_key not in ('tree', 'forest'):
+    if model_key not in PREDICTABLE_MODEL_IDS:
         raise ValueError(tr('Select a saved decision tree or forest from this project.'))
     import numpy as np
     import sklearn
@@ -88,6 +90,11 @@ def _load_classifier(workspace, evaluation_path, model_key, cancelled):
     from sklearn.tree import DecisionTreeClassifier
 
     selection_error = 'Select a saved decision tree or forest from this project.'
+    # Registering a new task does not grant permission to load an arbitrary
+    # estimator. Each supported artifact format needs an explicit type check.
+    expected_type = {'tree': DecisionTreeClassifier, 'forest': RandomForestClassifier}.get(model_key)
+    if expected_type is None:
+        raise ValueError(tr(selection_error))
     try:
         path = _report_path(workspace, evaluation_path, 'model_evaluations', 'Evaluation', selection_error)
         evaluation = json.loads(path.read_text(encoding='utf-8'))
@@ -96,7 +103,12 @@ def _load_classifier(workspace, evaluation_path, model_key, cancelled):
         features = snapshot['features']
         identity = dict(snapshot=snapshot, plan=plan)
         if 'training_options' in evaluation:
-            identity['training_options'] = evaluation['training_options']
+            options = evaluation['training_options']
+            identity['training_options'] = options
+            if 'model_ids' in options:
+                selected = options['model_ids']
+                if not isinstance(selected, list) or model_key not in normalize_model_ids(selected):
+                    raise ValueError(tr(_BAD_MODEL))
         classes = sorted({snapshot['rows'][index]['target'] for index in plan['train']})
         filename = model_key + '.joblib'
         if (evaluation['schema_version'] != 1 or evaluation['signature'] != fingerprint(identity)
@@ -122,7 +134,6 @@ def _load_classifier(workspace, evaluation_path, model_key, cancelled):
     try:
         bundle = load(model_path)
         estimator = bundle['estimator']
-        expected_type = DecisionTreeClassifier if model_key == 'tree' else RandomForestClassifier
         if (bundle['schema_version'] != 1 or bundle['model'] != model_key
                 or bundle['features'] != features or bundle['classes'] != classes
                 or bundle['class_catalog_version'] != CLASS_CATALOG_VERSION
@@ -284,7 +295,7 @@ def _load_prediction(project, prediction_path, *, check_images):
         results = (workspace / relative_results).resolve()
         if (report['schema_version'] != 1 or fingerprint(report) != signature
                 or snapshot['class_catalog_version'] != CLASS_CATALOG_VERSION
-                or model['name'] not in ('tree', 'forest') or not isinstance(classes, list) or not classes
+                or model['name'] not in PREDICTABLE_MODEL_IDS or not isinstance(classes, list) or not classes
                 or any(type(label) is not int or label not in CLASS_IDS for label in classes)
                 or not snapshot['rows']
                 or relative_results.is_absolute() or '..' in relative_results.parts

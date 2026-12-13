@@ -6,7 +6,7 @@ Previously named FiBreath. Existing projects and panel layouts remain compatible
 
 [SoLoData release notes](docs/SOLODATA_RELEASE_2026-11-11_RU.md).
 
-A local Windows application for microscopy TIFF processing, tile review, feature extraction, and manual object classification for Random Forest datasets. [Additional guide](README_RU.md).
+A local Windows application for microscopy TIFF processing, tile review, feature extraction, manual object classification, model training and evaluation. [Additional guide](README_RU.md).
 
 ## Start
 
@@ -39,7 +39,7 @@ This release includes source code and a Windows launcher. An independent bundled
 3. Select a prepared **Dataset**. In **Tiles**, inspect the overview, model/native crops, ownership masks, and polygons. Exclude or restore tiles by ID, then mark the review complete.
 4. In **Objects**, use **Masks** for outlines, **Classes** for labels and **Features** to inspect one object. These tools share the same tile and selection. **Gallery** shows crops and a table for batch review.
 5. In **Results**, inspect **Charts** and the **Feature table** or export CSV, Excel and ML data. Select a table row and click **Open object** to inspect it in **Objects → Features**. **Export visible rows** uses the filters on this table.
-6. In **Models**, train a decision tree or random forest from reviewed classes. **SAM data and fine-tuning…** trains SAM1 on reviewed shapes. The experimental **Pixel class map…** tool classifies pixels without creating measured objects.
+6. In **Models**, choose **Object classes**, **SAM masks**, **Instance segmentation** or **Pixel map** according to the output you need.
 
 ### Review tiles
 
@@ -193,17 +193,32 @@ Manual targets are saved in `manual_object_labels.sqlite3` beside the selected m
 
 The numerical predictors are `Area`, `Aspect_Ratio`, `Solidity`, `Euler_Number`, `Endpoints`, and `Branch_Points`. `Area_um2` is included when calibrated. `Manual_Class_ID` is the training target. Original YOLO `Class_ID`/`Class_Name`, source identifiers, and measurement references remain in the CSV as metadata and are excluded from the predictor list.
 
-The **Models** page uses reviewed objects from project datasets or a reviewed `.xlsx` or `.csv` training table. Select the object classes and set the forest tree count. Preview the 80/20 split and check class counts. Whole TIFFs or experiments stay together in the default evaluation. Stratified objects provides a same-source check, including on a single TIFF. Optional K-fold tuning compares Gini and entropy within the training partition. Data charts show class counts, predictor distributions, Pearson correlation and impurity curves. With a holdout, compare the baseline, tree and forest using macro-F1, class recall and the confusion matrix. Completed reports retain the data snapshot and predictions in `model_evaluations`. **Save selected model** exports a fitted object classifier as a `.joblib` file.
+## Models
+
+| Tab | Input and workflow | Result |
+| --- | --- | --- |
+| **Object classes** | Train a decision tree, a random forest or both on reviewed measurements. | A class for each measured object. Compare classifiers on the same test objects. |
+| **SAM masks** | Open **SAM data and fine-tuning…** to fine-tune the SAM1 ViT-B mask decoder on reviewed shapes. | Compare masks with the original model before activating a checkpoint for prompted segmentation. |
+| **Instance segmentation** | Open reports from the separate SoLoData segmentation benchmark for YOLO11s-seg, Mask R-CNN or Mask2Former. | Review instance mask scores. Train these networks in the benchmark environment. |
+| **Pixel map** | Train a separate random forest on reviewed masks or apply a saved pixel model to the selected tile. | A class map and overlay with no independent test score. Touching objects can merge. |
+
+To compare instance segmentation, click **Add report…** and choose either `metrics.json` or `result.json`. Keep both files from one `SoLoData-Segmentation-Benchmarks` run together. Use matching `evaluate` reports for the same dataset, split, image order, reference count, model grid and protocol. A `smoke` run checks the workflow on example data. Choose **Clear comparison** to switch conditions. This tab reads reports only. It never loads network weights.
+
+### Train and compare object classifiers
+
+**Models → Object classes** uses reviewed objects from project datasets or a reviewed `.xlsx` or `.csv` training table. Choose the object classes and keep at least one classifier selected. Both are selected by default. The tree count applies only to the forest. Preview the 80/20 split and check class counts. Preview again after changing the model selection.
+
+Whole TIFFs or experiments stay together in the default evaluation. Stratified objects provides a same-source check, including on a single TIFF. Optional K-fold tuning compares Gini and entropy within the training partition. Data charts show class counts, predictor distributions, Pearson correlation and impurity curves. With a holdout, the app adds a baseline that always predicts the most frequent training class. Compare the selected models against it using macro-F1, class recall and the confusion matrix. Only the forest has a permutation importance chart. Demonstration runs omit the baseline. Completed reports retain the data snapshot and predictions in `model_evaluations`. **Save selected model** exports a fitted object classifier as a `.joblib` file.
 
 When a test split is unavailable, the split plan and chart show the reason and next steps. A one-group demonstration shows only training counts, and its action is **Train demonstration (no test)**. Add reviewed independent TIFFs/experiments and confirm their groups for an independent test. Save a chart with its toolbar’s disk icon: titles, descriptive axes/units, full class names, compared-series legends and missing-test warnings are included in the saved figure. Hebrew chart windows explain their English plot labels; their controls and Help remain Hebrew. **? / F1** opens the current chart’s guide.
 
-**Split gallery** shows the saved objects in training, the held-out test and each validation fold. Open **Objects → Classes → Class predictions…** to run a saved tree or forest on unclassified measured objects from selected tiles. The project keeps the prediction snapshot and review decisions under `object_predictions`, separate from manual training labels.
+**Split gallery** shows the saved objects in training, the held-out test and each validation fold. Open **Objects → Classes → Class predictions…** to run a saved tree or forest on unclassified measured objects from selected tiles. If the selected model is unavailable or the baseline is selected, choose a saved classifier before starting predictions. The project keeps the prediction snapshot and review decisions under `object_predictions`, separate from manual training labels.
 
 The class catalog is shared with YOLO. IDs 0–4 retain the original numbering: `Sphere` means particle and `Curve` means fiber. Adhered objects is the additional class 5. `Class_Catalog_Version=2` records this mapping. Earlier manual labels are interpreted using their saved class key and migrated to these IDs on the next save; read-only viewing and export preserve the old label file.
 
 ## Measurements and execution
 
-**Pixel class map…** in **Models** or **Objects → Masks → Search settings** trains a separate pixel forest from reviewed exact masks. Choose the datasets, foreground classes and number of trees. Particle and fiber start selected. The model uses candidate background away from measured masks and produces a class PNG and color overlay for an active native tile. Models and predictions are stored in `pixel_segmentation` under the project. The output is a semantic map with no independent test score.
+Use **Models → Pixel map → Train pixel model** or open **Pixel class map…** in **Objects → Masks → Search settings** to train a separate pixel forest from reviewed exact masks. Choose the datasets, foreground classes and number of trees. Particle and fiber start selected. The model samples candidate background away from measured masks. To get a class PNG and color overlay, select a dataset and an active tile, then click **Apply pixel model**. Models and predictions are stored in `pixel_segmentation` under the project. The output is a semantic map with no independent test score.
 
 Large complete objects may be reduced to fit a model tile. v3 measurements use the native crop at source scale. `Area` is measured in source pixels; calibrated `Area_um2 = Area × (µm/px)²`. `Aspect_Ratio` is major/minor mask axis and is dimensionless. It is not curved fiber skeleton length divided by thickness. `Endpoints` counts skeleton endpoints; `Branch_Points` retains the definition of branching pixels.
 
@@ -359,7 +374,7 @@ In **Annotate**, inspect the outline and holes, then choose **Confirm mask**. Sh
 
 Save corrected and unchanged reviewed cases. **Reject proposal** records an unusable suggestion. Use **Confirm false positive** when the entire proposed mask misses the object you asked for. Saving this decision makes the verified pixels available as a negative example for a later fine-tuning run. If the proposal covers part of the object, correct its mask instead. For a missed object, draw the mask, mark the miss and review the shape. To review existing measurement masks, open the corresponding native tile and choose **Dataset → Import measurement masks**. The saved measurement version and exact mask identify the origin of each imported shape.
 
-From **Models → SAM data and fine-tuning…**, click **Train segmentation model…** on the **Dataset** tab. You can also open the same tool on **Dataset** while editing masks. Before creating a snapshot, choose **Experiment groups…** and give TIFFs from the same experiment the same name. Leave unknown membership blank. Save the groups and check readiness. Each snapshot records which grouping version it used. If a later assignment joins previously separated groups, the next snapshot reports a conflict. Check how many masks come from distinct TIFFs and experiments, how much coverage is known, and which examples were skipped. **Create snapshot** freezes the eligible native pixels, review coverage, source groups and simulated point prompts. This trainer selects one eligible view of overlapping native pixels. Three independent groups allow separate training, validation and test groups. For fewer sources, **Allow within-source demonstration** requires distinct regions.
+Use **Models → SAM masks → Training and validation…** to open the trainer directly. From **Models → SAM masks → SAM data and fine-tuning…**, click **Train segmentation model…** on the **Dataset** tab. You can also open the same tool on **Dataset** while editing masks. Before creating a snapshot, choose **Experiment groups…** and give TIFFs from the same experiment the same name. Leave unknown membership blank. Save the groups and check readiness. Each snapshot records which grouping version it used. If a later assignment joins previously separated groups, the next snapshot reports a conflict. Check how many masks come from distinct TIFFs and experiments, how much coverage is known, and which examples were skipped. **Create snapshot** freezes the eligible native pixels, review coverage, source groups and simulated point prompts. This trainer selects one eligible view of overlapping native pixels. Three independent groups allow separate training, validation and test groups. For fewer sources, **Allow within-source demonstration** requires distinct regions.
 
 Install the optional training environment once from the application directory. Choose an existing SAM1 ViT-B base (`vit_b_lm` or `vit_b`) and a device in the training window, then click **Start batch**.
 

@@ -43,6 +43,8 @@ class SegmentationWorkspaceDesignTests(unittest.TestCase):
                     for row, text in ((0, masks), (3, masks), (5, training)):
                         with self.subTest(language=language, row=row):
                             window.sidebar.setCurrentRow(row)
+                            if row == 5:
+                                window.model_evaluation.workspace.select('sam')
                             self.app.processEvents()
                             page = window.pages.currentWidget()
                             buttons = [button for button in page.findChildren(QtWidgets.QPushButton)

@@ -263,6 +263,13 @@ class TrainingTilePixelsTests(unittest.TestCase):
         self.prepare()
         editor = self.editor()
         editor.open_region(*self.read())
+        # The mocked worker checks the request pixels and never loads weights.
+        # Keep model identity independent of checkpoints installed on this PC.
+        checkpoint = self.root / 'fixture.pt'
+        checkpoint.write_bytes(b'synthetic-sam-identity')
+        editor.sam_profile.setCurrentIndex(next(i for i in range(editor.sam_profile.count())
+                                                if editor.sam_profile.itemData(i)[1] == 'vit_b'))
+        editor.sam_checkpoint.setText(str(checkpoint))
         y, x = np.argwhere(editor.session.valid)[0]
         editor.points = [(int(x), int(y), 1)]
         worker = Mock()

@@ -3,6 +3,7 @@
 from .evaluation_crops import EvaluationCrops
 from .i18n import register_translations, tr
 from .input_safety import install_parameter_wheel_guard
+from .model_names import model_title
 from .object_review import ObjectReviewGallery
 from .qt import QtCore, QtGui, QtWidgets
 from .widgets import ImageViewer
@@ -128,8 +129,11 @@ class ModelSplitGallery(QtWidgets.QDialog):
             self.part.addItem(f'{title} ({len(indices)})', key)
         self.dataset = QtWidgets.QComboBox()
         self.model = QtWidgets.QComboBox()
-        for key in report.get('models', {}):
-            self.model.addItem(tr(key), key)
+        models = report.get('models', {})
+        for key in models:
+            self.model.addItem(model_title(key), key)
+        if selected_model not in models:
+            selected_model = next((key for key in models if key != 'dummy'), None)
         self.model.setCurrentIndex(max(0, self.model.findData(selected_model)))
         self.reveal = QtWidgets.QCheckBox(tr('Show reviewed class'))
         help_button = QtWidgets.QPushButton('?')
