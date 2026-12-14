@@ -26,6 +26,8 @@ class SettingsUiTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def setUp(self):
+        from src.desktop.i18n import get_language, set_language
+        self.addCleanup(set_language, get_language())
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
         self.project = Project.create(self.root/'project.json')
@@ -106,6 +108,40 @@ class SettingsUiTests(unittest.TestCase):
         self.assertEqual(window.collect_settings()['gamma'], 1.6)
         self.assertEqual(window.collect_settings()['oversized_policy'], 'error')
         self.assertEqual(FACTORY_DEFAULTS['gamma'], 1.2)
+
+    def test_pair_defaults_apply_to_new_editors_and_reset_without_changing_pipeline(self):
+        from src.default_settings import TILE_PAIR_DEFAULTS
+        from src.desktop.training_editor import TrainingEditor
+        from src.desktop.editor_preferences import read_profile
+        window = self.window()
+        before = window.collect_settings()
+        self.assertEqual({key: read_profile(self.preferences)['mask'][key] for key in TILE_PAIR_DEFAULTS},
+                         dict(compare_tile_pixels=False, confirm_on_both_tiles=False))
+
+        def set_options(reset=False):
+            dialog = self.app.activeModalWidget()
+            dialog.tabs.setCurrentWidget(dialog._tabs['mask'])
+            if reset:
+                dialog._reset(False)
+            else:
+                for key in TILE_PAIR_DEFAULTS:
+                    dialog._rows['mask'][key][-1].click()
+            dialog.ok.click()
+
+        QtCore.QTimer.singleShot(0, set_options)
+        window.open_settings()
+        first = TrainingEditor(self.project, parent=window)
+        self.assertTrue(first.pair.compare.isChecked())
+        self.assertTrue(first.pair.auto_save.isChecked())
+        self.assertTrue(first.pair.isHidden())
+        first.close()
+        QtCore.QTimer.singleShot(0, lambda: set_options(True))
+        window.open_settings()
+        second = TrainingEditor(self.project, parent=window)
+        self.assertFalse(second.pair.compare.isChecked())
+        self.assertFalse(second.pair.auto_save.isChecked())
+        second.close()
+        self.assertEqual(window.collect_settings(), before)
 
     def test_valid_saved_values_are_not_silently_clamped_or_rounded(self):
         self.project.settings.update(gamma=12.123456789, target_size=16, buffer_kernel_size=151)

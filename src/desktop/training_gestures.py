@@ -11,7 +11,7 @@ from .qt import QtCore, QtGui, QtWidgets
 SAM_PROPOSAL_RGB = (0, 205, 255)
 
 
-def annotation_overlay(session, proposal, bounds=None, *, preview_tool=None):
+def annotation_overlay(session, proposal, bounds=None, *, preview_tool=None, hidden=()):
     """Compose annotation layers in display order, optionally after a brush passes."""
     if bounds is None:
         h, w = session.image.shape
@@ -22,6 +22,8 @@ def annotation_overlay(session, proposal, bounds=None, *, preview_tool=None):
     rgba[~session.valid[crop]] = (65, 65, 65, 210)
     selected_color = (255, 196, 48, 150)
     for ident, obj in session.objects.items():
+        if ident in hidden:
+            continue
         selected = ident == session.selected_id
         color = (64, 208, 185, 125) if obj['reviewed'] else (180, 130, 255, 125)
         if selected:
@@ -136,7 +138,7 @@ class TrainingGestures(QtCore.QObject):
         if not covered.any():
             return
         w, h = x1-x0, y1-y0
-        rgba = annotation_overlay(e.session, e._proposal, bounds, preview_tool=tool)
+        rgba = annotation_overlay(e.session, e._proposal, bounds, preview_tool=tool, hidden=e.pair.edit_masks.hidden)
         layer = QtGui.QImage(rgba.tobytes(), w, h, w*4, QtGui.QImage.Format.Format_RGBA8888).copy()
         current = e.viewer._pixmap_item.pixmap().copy(x0, y0, w, h).toImage()
         current = current.convertToFormat(QtGui.QImage.Format.Format_ARGB32_Premultiplied)
@@ -276,7 +278,7 @@ class TrainingGestures(QtCore.QObject):
                 return tool != 'select'
             if tool == 'select':
                 for ident, obj in reversed(list(e.session.objects.items())):
-                    if obj['mask'][p[1], p[0]]:
+                    if ident not in e.pair.edit_masks.hidden and obj['mask'][p[1], p[0]]:
                         e.proposal_list.setCurrentIndex(-1)
                         e.session.select(ident)
                         e._refresh()
@@ -293,6 +295,9 @@ class TrainingGestures(QtCore.QObject):
                     e.prompt_changed()
                 return True
             if brush or tool in ('box', 'split_line', 'trace_fiber'):
+                if (tool in ('paint', 'erase', 'split_line', 'trace_fiber') and e._proposal is None
+                        and e.session.selected_id in e.pair.edit_masks.hidden):
+                    e.pair.edit_masks.show_object(e.session.selected_id)
                 self.points = [p]
                 self.width = e.brush.value()
                 self.drag_tool = tool

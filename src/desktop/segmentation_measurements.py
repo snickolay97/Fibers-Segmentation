@@ -311,7 +311,7 @@ def annotation_origin(session, obj):
                 and isinstance(digest, str) and len(digest) == 64 and all(c in '0123456789abcdef' for c in digest)
                 and attempt['image_fingerprint'] == session.image_fingerprint):
             return 'sam_assisted_annotation'
-    return 'imported' if source.get('origin') == 'import' else 'unknown'
+    return 'imported' if source.get('origin') in ('import', 'tile_pair') else 'unknown'
 
 
 def archive_sam_proposal(staged, session, obj):

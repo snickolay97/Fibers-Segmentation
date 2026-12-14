@@ -315,7 +315,14 @@ If the LZW codec is unavailable, the built-in reader supports a single-plane bla
 
 ## SAM masks and native training annotations
 
-Each time the editor opens, a prepared tile appears in the annotation view only. Check **Show tile without overlays** to compare the mask with the same region and pixel variant in a second view. Uncheck it to hide that view. Your annotations are preserved.
+By default, a prepared tile opens in the annotation view only. Check **Show tile without overlays** to compare the mask with the same region and pixel variant in a second view. Uncheck it to hide that view. Your annotations are preserved.
+
+**Settings → Mask editor** has two independent options for prepared tiles, both off by default. You can also change them for the current editor window.
+
+- **Compare before and after filtering** shows the original and active tile together with linked zoom and pan. SAM and drawing use the Editing pane. **Edit the other tile** saves changes and swaps the panes. Each variant shows its own objects. In **Before · masks** and **After · masks**, show or hide all masks or check individual objects. Visibility has no effect on exports.
+- **Save on both tiles when confirming** transfers the selected object when you click **Confirm mask and class**. For a one-time transfer use **Save selected mask on both tiles**. Both drafts retain the exact pixels, holes, name, class and review state. A draft stays a draft. Repeat the transfer after edits. Ctrl+S, undo and deletion apply to the working variant.
+
+The editor checks the region, channel, plane, active version and valid pixels. It preserves other objects and reports overlaps, excluded pixels and independent edits. Prompts, pending SAM proposals and background review stay local. Review the second background separately. **Export dataset…** includes both reviewed variants in one split group. The built-in fine-tuning snapshot still counts overlapping native regions only once.
 
 For existing tiles, **Tile pixels** in the mask editor selects **Processed / active tile** (default) or **Original (no filters)**. Selecting a prepared tile displays its region automatically. Switching the pixel variant reloads that region. Original uses the saved tile boundaries and active validity mask; filters still determine the partition, and boundaries are not recalculated. It reads the associated raw export or the project source TIFF with its recorded channel/plane and original bit depth. Active intensity edits are bypassed; active validity cuts remain. Drafts and exports preserve the chosen variant. Missing or changed originals report an error. Reviewed masks from either variant can be published with exact geometry; measurement intensity crops use the active dataset tile.
 

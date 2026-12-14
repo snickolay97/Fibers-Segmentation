@@ -284,8 +284,8 @@ class AnnotationSession:
             target=self.feedback.mask(obj['mask']), shape_reviewed=obj['shape_reviewed'],
             ambiguous_crossing=obj['ambiguous_crossing'], **fields)
 
-    def _insert_object(self, mask, metadata, proposal_id=None, parents=(), *, copy_mask=True):
-        ident = str(uuid.uuid4())
+    def _insert_object(self, mask, metadata, proposal_id=None, parents=(), *, copy_mask=True, ident=None):
+        ident = ident or str(uuid.uuid4())
         self.objects[ident] = dict(id=ident, number=self._next_object_number, name='',
                                   mask=mask.copy() if copy_mask else mask,
                                   class_id=None, reviewed=False, shape_reviewed=False, ambiguous_crossing=False,
@@ -295,6 +295,25 @@ class AnnotationSession:
         self.selected_id = ident
         self.complete = self.shape_complete = False
         return ident
+
+    def receive_tile_object(self, obj, transfer):
+        """Apply one verified transfer to a freshly loaded peer draft, retaining local history."""
+        ident = obj['id']
+        if ident not in self.objects:
+            # Preserve the displayed ordinal when available, never reuse a retired number.
+            self._next_object_number = max(self._next_object_number, obj['number'])
+            self._insert_object(obj['mask'], dict(origin='tile_pair', **transfer), ident=ident)
+        else:
+            self.objects[ident]['mask'] = obj['mask'].copy()
+        peer = self.objects[ident]
+        for key in ('name', 'class_id', 'reviewed', 'shape_reviewed', 'ambiguous_crossing'):
+            peer[key] = obj[key]
+        peer['tile_pair'] = transfer
+        self.selected_id = ident
+        self.complete = self.shape_complete = False
+        self._revision(peer, 'tile_mask_transferred', transfer=transfer, class_id=peer['class_id'],
+                       reviewed=peer['reviewed'], valid=self.feedback.mask(self.valid),
+                       ignore=self.feedback.mask(self.ignore))
 
     def select(self, ident):
         if ident is not None and ident not in self.objects:

@@ -118,6 +118,20 @@ class TrainingHelpTests(unittest.TestCase):
             self.assertEqual(self.help._current_topic, 'training_annotations')
             self.assertIn('href="topic:local_sam"', self.help.browser.toHtml())
 
+    def test_pair_controls_match_help_in_all_languages(self):
+        from src.desktop.tile_pair_text import PAIR_SETTINGS, _TEXT
+        from src.desktop import training_controls
+        for index, language in enumerate(('en', 'ru', 'he')):
+            for key in _TEXT:
+                value = tr(key, language=language)
+                self.assertEqual(value, (key, *_TEXT[key])[index])
+            text = ' '.join(row[index] for row in TOPIC_TEXT['training_annotations'])
+            for label, _ in PAIR_SETTINGS.values():
+                self.assertIn(tr(label, language=language).lower(), text.lower())
+            for key in ('Save selected mask on both tiles', 'Edit the other tile',
+                        'Show all masks', 'Hide all masks'):
+                self.assertIn(tr(key, language=language).lower(), text.lower())
+
     def test_factory_help_uses_annotation_catalog_not_current_form(self):
         self.help.open_topic('training_annotations')
         text = self.help.browser.toPlainText()

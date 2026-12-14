@@ -193,6 +193,7 @@ class ImageViewer(QtWidgets.QWidget):
     failed = Signal(str)
     tile_saved = Signal(str, int, object)
     display_levels_changed = Signal(object)
+    view_transform_changed = Signal()
 
     def __init__(self, parent=None, empty_text="Select an image to preview", *, maximum=2400, full_when_safe=False,
                  show_contour_readout=True, binary=False):
@@ -524,6 +525,8 @@ class ImageViewer(QtWidgets.QWidget):
             self._update_pan_bounds(view)
             view.centerOn(center)
             self._update_view_readout(view)
+            if view is self.view:
+                self.view_transform_changed.emit()
 
     def open_levels(self, parent):
         if self._base_image is None or self._loading:
@@ -998,6 +1001,8 @@ class ImageViewer(QtWidgets.QWidget):
         self._update_pan_bounds(view)
         view.centerOn(region.center())
         self._update_view_readout(view)
+        if view is self.view:
+            self.view_transform_changed.emit()
 
     def _queue_auto_fit(self):
         # Let Qt finish assigning the viewport its new size before fitting.
@@ -1053,6 +1058,8 @@ class ImageViewer(QtWidgets.QWidget):
                 self._update_pan_bounds(view)
                 view.centerOn(view.mapToScene(center) + before - view.mapToScene(anchor))
                 self._update_view_readout(view)
+                if view is self.view:
+                    self.view_transform_changed.emit()
 
     def _stop_middle_pan(self):
         pan, self._middle_pan = self._middle_pan, None

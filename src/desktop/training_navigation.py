@@ -23,7 +23,7 @@ def _context_key(context):
                        context.get('local_bounds', context.get('bounds')))
 
 
-def restored_region(project, image, valid, context):
+def restored_region(project, image, valid, context, *, strict=False):
     """Find this region's newest compatible draft after reading its current native pixels."""
     key = _context_key(context)
     if key is None:
@@ -42,6 +42,8 @@ def restored_region(project, image, valid, context):
         try:
             document = json.loads(file.read_text(encoding='utf8'))
         except (OSError, ValueError) as error:
+            if strict:
+                raise ValueError(tr('Invalid training annotation format.')) from error
             unreadable = error
             continue
         previous = document.get('context') if isinstance(document, dict) else None
@@ -67,6 +69,8 @@ def restored_region(project, image, valid, context):
             session = AnnotationSession.load(folder, image, valid, acquisition,
                                              relocation_roots=roots, workspace=project.workspace)
         except (OSError, ValueError, TypeError, KeyError, BadZipFile, EOFError) as error:
+            if strict:
+                raise ValueError(tr('Invalid training annotation format.')) from error
             unreadable = error
             continue
         return image, valid, acquisition, session

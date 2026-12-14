@@ -13,6 +13,7 @@ from .input_safety import install_parameter_wheel_guard
 from .parameter_reference import parameter_entry
 from .qt import QtCore, QtGui, QtWidgets
 from .table_style import configure_table
+from .tile_pair_text import PAIR_SETTINGS
 
 
 _TEXT = {
@@ -163,6 +164,8 @@ class SettingsDialog(QtWidgets.QDialog):
                 name, rule = article['title'], article['valid_range']
             elif key == 'calibration_mode':
                 name, rule = tr('Calibration mode'), ''
+            elif kind == 'mask' and key in PAIR_SETTINGS:
+                name, rule = map(tr, PAIR_SETTINGS[key])
             else:
                 name = tr(_EDITOR_TITLES[key])
                 lo, hi = EDITOR_LIMITS[kind][key]
@@ -186,8 +189,11 @@ class SettingsDialog(QtWidgets.QDialog):
                 signal = control.textChanged
             control.setAccessibleName(name)
             control.setToolTip(rule)
-            attach_help(control, key if article else 'settings')
-            self._put(control, values[key])
+            attach_help(control, key if article else 'training_annotations' if key in PAIR_SETTINGS else 'settings')
+            if key in PAIR_SETTINGS:
+                control.setToolTip(rule)
+                control.setWhatsThis(rule)
+            self._put(control, values.get(key, factory))
             signal.connect(self._validate)
             table.setCellWidget(index, 1, control)
             table.setItem(index, 2, QtWidgets.QTableWidgetItem(self._display(factory)))

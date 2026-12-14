@@ -288,6 +288,227 @@ class TrainingTilePixelsTests(unittest.TestCase):
         self.wait_for_tile(editor, self.record['filename'])
         self.assertEqual(editor.session.image.dtype, np.uint8)
 
+    def wait_peer(self, editor):
+        from PyQt6.QtTest import QTest
+        deadline = time.monotonic() + 3
+        while editor.pair.peer is None and time.monotonic() < deadline:
+            QTest.qWait(10)
+        self.assertIsNotNone(editor.pair.peer, editor.reference_viewer.caption.text())
+        return editor.pair.peer
+
+    def test_pair_displays_two_real_drafts_and_filters_each_view_without_mutation(self):
+        self.prepare()
+        raw = AnnotationSession(*self.read())
+        first = raw.create_object(points=[(1, 1), (5, 1), (5, 5), (1, 5)])
+        raw.create_object(points=[(7, 7), (11, 7), (11, 11), (7, 11)])
+        raw.save(self.project)
+        editor = self.editor()
+        editor.show()
+        self.wait_for_tile(editor, self.record['filename'])
+        ident = editor.create_contour([(1, 1), (5, 1), (5, 5), (1, 5)])
+        editor.points = [(2, 2, 1)]
+        session = editor.session
+        editor.pair.compare.click()
+        peer = self.wait_peer(editor)
+        self.assertEqual(peer.id, raw.id)
+        np.testing.assert_array_equal(peer.image, raw.image)
+        self.assertNotEqual(editor.viewer._base_image, editor.reference_viewer._base_image)
+        self.assertTrue(editor.reference_viewer.isVisible())
+        self.assertEqual(editor.points, [(2, 2, 1)])
+        self.assertIs(editor.session, session)
+        editor.viewer.zoom(1.5)
+        self.assertAlmostEqual(editor.reference_viewer.view.transform().m11(), editor.viewer.view.transform().m11())
+        editor.reference_viewer.zoom(1.2)
+        self.assertAlmostEqual(editor.reference_viewer.view.transform().m11(), editor.viewer.view.transform().m11())
+
+        def alpha(item, x):
+            return item.pixmap().toImage().pixelColor(x, x).alpha()
+
+        menu = editor.pair.peer_masks
+        menu._populate()
+        self.assertEqual(menu.list.count(), 2)
+        menu.list.item(0).setCheckState(QtCore.Qt.CheckState.Unchecked)
+        self.assertEqual(menu.hidden, {first})
+        self.assertEqual(alpha(editor.pair.overlay, 2), 0)
+        self.assertGreater(alpha(editor.pair.overlay, 9), 0)
+        self.assertGreater(alpha(editor._items[0], 2), 0)
+        editor.pair.edit_masks.set_all(False)
+        self.assertEqual(alpha(editor._items[0], 2), 0)
+        menu.set_all(False)
+        self.assertEqual(alpha(editor.pair.overlay, 9), 0)
+        menu.set_all(True)
+        self.assertGreater(alpha(editor.pair.overlay, 2), 0)
+        self.assertTrue(session.objects[ident]['mask'][2, 2])
+        self.assertIsNone(session.saved_path)
+        editor.pair.swap.click()
+        self.wait_for_tile(editor, self.record['filename'], 'original')
+        self.assertEqual(editor.session.id, raw.id)
+        self.assertIn(ident, self.wait_peer(editor).objects)
+        self.assertFalse(editor.points)
+        editor.show_reference.click()
+        self.assertFalse(editor.pair.compare.isChecked())
+        self.assertEqual(editor.viewer._base_image, editor.reference_viewer._base_image)
+        self.assertEqual(editor.reference_viewer.scene.items(), [editor.reference_viewer._pixmap_item])
+
+    def test_confirm_from_original_saves_only_selected_exact_sam_object_and_exports_both(self):
+        from src.desktop.training_dataset_export import export_training_dataset
+        from src.desktop.training_pair import read_tile_peer
+        self.prepare(raw=True)
+        bounds = [2, 3, 18, 21]
+        editor = self.editor()
+        editor.open_region(*self.read(bounds=bounds))
+        session = editor.session
+        other = session.create_object(points=[(1, 1), (3, 1), (3, 3), (1, 3)])
+        mask = np.zeros_like(session.valid)
+        mask[5:13, 6:14] = True
+        mask[8:10, 9:11] = False
+        session.set_proposals([mask, mask], {'profile':'synthetic'})
+        ident = session.accept_proposal(0)
+        session.rename_object('ring')
+        session.set_class(0)
+        editor._changed()
+        self.assertFalse(editor.pair.auto_save.isChecked())
+        editor.pair.auto_save.click()
+        editor.confirm_button.click()
+        self.assertIn('saved on both', editor.status.text())
+        peer = read_tile_peer(self.project, session)
+        self.assertNotEqual(peer.id, session.id)
+        self.assertNotIn(other, peer.objects)
+        self.assertEqual(set(peer.objects), {ident})
+        self.assertEqual(len(session.pending_proposals), 1)
+        self.assertFalse(peer.pending_proposals)
+        self.assertFalse(peer.complete or peer.shape_complete)
+        self.assertIsNone(peer.objects[ident]['proposal_id'])
+        self.assertEqual(peer.objects[ident]['tile_pair']['pixel_source'], 'original')
+        self.assertEqual(peer.object_display_name(ident), 'ring')
+        self.assertEqual(peer.objects[ident]['number'], session.objects[ident]['number'])
+        self.assertEqual(peer.objects[ident]['class_id'], 0)
+        self.assertTrue(peer.objects[ident]['reviewed'])
+        np.testing.assert_array_equal(peer.objects[ident]['mask'], mask)
+        self.assertEqual(peer.context['local_bounds'], bounds)
+        result = export_training_dataset(self.project, self.root/'export')
+        self.assertEqual((result['regions'], result['objects']), (2, 2))
+        manifest = json.loads((self.root/'export'/'manifest.json').read_text(encoding='utf8'))
+        self.assertEqual(len(manifest['split_groups']), 1)
+        self.assertEqual(len(manifest['repeated_masks']), 1)
+        self.assertFalse(manifest['repeated_masks'][0]['class_disagreement'])
+        for region in manifest['regions']:
+            np.testing.assert_array_equal(tifffile.imread(self.root/'export'/region['instances']) > 0, mask)
+
+    def test_manual_transfer_retains_existing_objects_and_handles_repeated_and_reverse_edits(self):
+        from src.desktop.training_pair import read_tile_peer
+        self.prepare()
+        raw = AnnotationSession(*self.read())
+        existing = raw.create_object(points=[(13, 3), (19, 3), (19, 9), (13, 9)])
+        raw.set_class(4)
+        raw.confirm()
+        raw.set_complete(True)
+        previous = raw.save(self.project)
+        editor = self.editor()
+        editor.open_region(*self.read(False))
+        ident = editor.create_contour([(2, 2), (8, 2), (8, 8), (2, 8)])
+        editor.pair.save_button.click()
+        peer = read_tile_peer(self.project, editor.session)
+        self.assertEqual(set(peer.objects), {existing, ident})
+        self.assertFalse(peer.complete)
+        self.assertFalse(peer.objects[ident]['reviewed'])
+        self.assertTrue(peer.objects[existing]['reviewed'])
+        self.assertTrue(AnnotationSession.load(previous).complete)
+        editor.session.set_class(1)
+        editor.confirm_object()
+        self.assertFalse(read_tile_peer(self.project, editor.session).objects[ident]['reviewed'])
+        editor.pair.save_button.click()
+        peer = read_tile_peer(self.project, editor.session)
+        self.assertTrue(peer.objects[ident]['reviewed'])
+        editor.pair.save_button.click()
+        self.assertEqual(read_tile_peer(self.project, editor.session).saved_path, peer.saved_path)
+        editor.reopen_annotations(peer.saved_path)
+        editor.session.paint([(8, 5)], 1)
+        editor.session.set_class(2)
+        editor.confirm_object()
+        editor.pair.save_button.click()
+        back = read_tile_peer(self.project, editor.session)
+        self.assertEqual(set(back.objects), {ident})
+        self.assertEqual(back.objects[ident]['class_id'], 2)
+        self.assertTrue(back.objects[ident]['mask'][5, 8])
+        back.rename_object('separate edit')
+        back.save(self.project)
+        editor.session.set_class(3)
+        editor.pair.save_button.click()
+        self.assertIn('edited separately', editor.status.text())
+        self.assertEqual(read_tile_peer(self.project, editor.session).object_display_name(ident), 'separate edit')
+
+    def test_pair_rejects_overlaps_ignored_pixels_changed_inputs_and_unreadable_latest(self):
+        from src.desktop.training_pair import prepare_tile_transfer
+        self.prepare()
+        source = AnnotationSession(*self.read(False))
+        source.create_object(points=[(2, 2), (8, 2), (8, 8), (2, 8)])
+        peer = AnnotationSession(*self.read())
+        peer.create_object(points=[(3, 3), (7, 3), (7, 7), (3, 7)])
+        peer.save(self.project)
+        with self.assertRaisesRegex(ValueError, 'overlaps'):
+            prepare_tile_transfer(self.project, source)
+        peer.delete_object()
+        peer.paint([(5, 5)], 1, target='ignore')
+        latest = peer.save(self.project)
+        with self.assertRaisesRegex(ValueError, 'valid pixels'):
+            prepare_tile_transfer(self.project, source)
+        (latest/'masks.npz').write_bytes(b'broken synthetic draft')
+        with self.assertRaisesRegex(ValueError, 'Invalid training'):
+            prepare_tile_transfer(self.project, source)
+        context = TileEditContext(str(self.root), 'dataset', self.dataset['path'], self.record, 'native')
+        edit = TileEdit(tile_artifact_path(self.dataset['path'], self.record, 'native_filename'), context)
+        edit.cut_side((10, 0), (10, 47), 1)
+        edit.save()
+        with self.assertRaisesRegex(ValueError, 'changed'):
+            prepare_tile_transfer(self.project, source)
+        self.assertIsNone(source.saved_path)
+
+    def test_peer_load_cannot_replace_a_newer_save_or_clear_the_editable_view(self):
+        self.prepare()
+        editor = self.editor()
+        editor.open_region(*self.read(False))
+        ident = editor.create_contour([(2, 2), (8, 2), (8, 8), (2, 8)])
+        with patch('src.desktop.training_pair_view.image_pool') as pool:
+            editor.pair.compare.click()
+            delayed = pool.return_value.start.call_args.args[0]
+            stale = delayed.function()
+            editor.pair.save_button.click()
+            delayed.signals.done.emit(delayed.token, stale, '')
+            self.assertIn(ident, editor.pair.peer.objects)
+            editor.pair.compare.click()
+            Path(self.source['path']).unlink()
+            editor.pair.compare.click()
+            pool.return_value.start.call_args.args[0].run()
+        self.assertIsNone(editor.pair.peer)
+        self.assertIsNone(editor.reference_viewer._pixmap_item)
+        self.assertIn('unavailable', editor.reference_viewer.caption.text())
+        self.assertIsNotNone(editor.viewer._pixmap_item)
+        editor.pair.save_button.click()
+        self.assertIn('unavailable', editor.status.text())
+        self.assertIn(ident, editor.session.objects)
+
+    def test_failure_saving_peer_is_reported_and_recoverable_without_duplicates(self):
+        from src.desktop.training_pair import read_tile_peer
+        self.prepare()
+        editor = self.editor()
+        editor.open_region(*self.read(False))
+        ident = editor.create_contour([(2, 2), (8, 2), (8, 8), (2, 8)])
+        save = AnnotationSession.save
+
+        def failed(session, project):
+            if session is editor.session:
+                return save(session, project)
+            raise OSError('Disk full')
+
+        with patch.object(AnnotationSession, 'save', failed):
+            editor.pair.save_button.click()
+        self.assertIn('Disk full', editor.status.text())
+        self.assertIn(ident, reopen_active(self.project, editor.session.saved_path).objects)
+        self.assertFalse(read_tile_peer(self.project, editor.session).objects)
+        editor.pair.save_button.click()
+        self.assertEqual(set(read_tile_peer(self.project, editor.session).objects), {ident})
+
     def test_reviewed_original_masks_publish_exactly_and_preserve_intensities(self):
         self.prepare()
         image, valid, context = self.read()

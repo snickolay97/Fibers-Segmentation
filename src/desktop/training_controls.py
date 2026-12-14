@@ -57,6 +57,11 @@ register_translations({key: values[0] for key, values in _MICROSCOPY_TEXT.items(
 
 # Caption, icon, Help article and the action-specific hover / What's This text.
 _ACTIONS = [
+    (('Save selected mask on both tiles', 'Сохранить выбранную маску на обоих тайлах', 'שמירת המסכה שנבחרה בשני האריחים'),
+     'save', 'training_annotations',
+     ('Copy the selected object with its class and review status. Drafts stay drafts.',
+      'Скопировать выбранный объект с классом и статусом проверки. Черновик останется черновиком.',
+      'העתקת העצם שנבחר עם המחלקה ומצב הבדיקה. טיוטה נשארת טיוטה.')),
     (('Apply region', 'Открыть область', 'פתיחת אזור'), 'fit', 'training_annotations',
      ('Open the specified X/Y and size in native pixels. Opening the same region keeps your work.',
       'Открыть область по X/Y, ширине и высоте в исходных пикселях. Повторное открытие той же области сохраняет разметку.',

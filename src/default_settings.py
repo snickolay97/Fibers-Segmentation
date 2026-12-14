@@ -42,6 +42,11 @@ PIXEL_SEGMENTATION_DEFAULTS = MappingProxyType({
     'max_tile_pixels': 32_000_000,
 })
 ANNOTATION_DEFAULTS_VERSION = 2
+TILE_PAIR_DEFAULTS_VERSION = 1
+TILE_PAIR_DEFAULTS = MappingProxyType({
+    'compare_tile_pixels': False,
+    'confirm_on_both_tiles': False,
+})
 SEGMENTATION_TRAINING_DEFAULTS_VERSION = 1
 SEGMENTATION_TRAINING_DEFAULTS = MappingProxyType({
     'device': 'cpu', 'epochs': 10, 'patience': 3, 'learning_rate': 0.0001, 'seed': 42,

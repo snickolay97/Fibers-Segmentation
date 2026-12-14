@@ -21,6 +21,7 @@ from .training_publication import measurement_ready
 from .training_controls import action_button, action_help, tab_page
 from .image_controls import tool_icon
 from .training_navigation import RegionNavigation, restored_region
+from .training_pair_view import TilePairView
 from .file_revision import file_revision
 from .help import attach_help, image_help_button, install_image_help
 from .i18n import tr, get_language
@@ -356,6 +357,8 @@ class TrainingEditor(QtWidgets.QDialog):
         views.setStretchFactor(0, 1)
         views.setStretchFactor(1, 1)
         self.reference_viewer.hide()
+        self.pair = TilePairView(self)
+        outer.addWidget(self.pair)
         splitter.addWidget(views)
         self.tabs = QtWidgets.QTabWidget()
         self.tabs.setDocumentMode(True)
@@ -414,6 +417,8 @@ class TrainingEditor(QtWidgets.QDialog):
         controls.addWidget(self.classes)
         self.confirm_button = self._button('Confirm mask and class', self.confirm_object)
         controls.addWidget(self.confirm_button)
+        controls.addWidget(self.pair.auto_save)
+        controls.addWidget(self.pair.save_button)
         self.classes.setHidden(microscopy)
         self.confirm_button.setHidden(microscopy)
         if microscopy:
@@ -534,7 +539,6 @@ class TrainingEditor(QtWidgets.QDialog):
         self.timer.timeout.connect(self._poll_sam)
         self.targets.currentIndexChanged.connect(self._target_changed)
         self.tile_pixels.currentIndexChanged.connect(self._queue_tile_region)
-        self.show_reference.toggled.connect(self._update_reference_view)
         for field in (self.channel, self.plane, *self.region_fields):
             field.valueChanged.connect(self._region_geometry_changed)
         from .input_safety import install_parameter_wheel_guard
@@ -631,14 +635,10 @@ class TrainingEditor(QtWidgets.QDialog):
         is_tile = bool(target and target['kind'] == 'tile')
         self.tile_pixels.setEnabled(is_tile)
         self.show_reference.setVisible(is_tile)
+        self.pair.set_tile(is_tile)
 
     def _update_reference_view(self):
-        show = self.show_reference.isChecked() and self._tile_frame is not None
-        self.reference_viewer.setVisible(show)
-        if show:
-            self.reference_viewer.set_image_frame(self._tile_frame, tr('Tile without overlays'), ruler_scale=(1, 1, None))
-        else:
-            self.reference_viewer.clear()
+        self.pair.update_reference()
 
     def _error(self, error):
         self.status.setText(str(error))
@@ -1054,6 +1054,8 @@ class TrainingEditor(QtWidgets.QDialog):
         self._region_token = None
         self._invalidate()
         self._set_region_controls(context)
+        self.pair.edit_masks.hidden.clear()
+        self.pair.peer_masks.hidden.clear()
         self.session = restored if restored is not None else AnnotationSession(image, valid, context)
         self.effort = AnnotationEffort(self.session)
         self._contour_effort = None
@@ -1361,6 +1363,8 @@ class TrainingEditor(QtWidgets.QDialog):
         try:
             self._review_shape(self.session.confirm)
             self._changed()
+            if self._tile_frame is not None and self.pair.auto_save.isChecked():
+                self.pair.save_selected()
         except Exception as error: self._error(error)
 
     def save_annotations(self):
@@ -1573,6 +1577,7 @@ class TrainingEditor(QtWidgets.QDialog):
 
     def _refresh(self):
         selected = self.session.selected_id if self.session else None
+        self.pair.refresh()
         with QtCore.QSignalBlocker(self.objects):
             self.objects.clear()
             if self.session:
@@ -1637,7 +1642,7 @@ class TrainingEditor(QtWidgets.QDialog):
         if not self.session or self.viewer._pixmap_item is None: return
         h,w=self.session.image.shape
         from .training_gestures import annotation_overlay
-        rgba = annotation_overlay(self.session, self._proposal)
+        rgba = annotation_overlay(self.session, self._proposal, hidden=self.pair.edit_masks.hidden)
         image=QtGui.QImage(rgba.tobytes(),w,h,w*4,QtGui.QImage.Format.Format_RGBA8888).copy()
         overlay=self.viewer.scene.addPixmap(QtGui.QPixmap.fromImage(image)); overlay.setZValue(1)
         self._items.append(overlay)
