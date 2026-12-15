@@ -270,8 +270,13 @@ class InstalledModelUiTests(unittest.TestCase):
             shutil.copy2(self.project.path, restored_root / 'project.json')
             shutil.copytree(models, restored_root / 'models')
             restored = Project.load(restored_root / 'project.json')
-            editor = TrainingEditor(restored)
+            # Exceptions in a Qt signal during construction may abort the process.
+            with patch('sys.excepthook') as signal_error:
+                editor = TrainingEditor(restored)
             try:
+                signal_error.assert_not_called()
+                self.assertFalse(editor.apply_split.isEnabled())
+                self.assertFalse(editor.cancel_split.isEnabled())
                 self.assertEqual(Path(editor.sam_checkpoint.text()), restored_root / 'models' / checkpoint.name)
                 self.assertEqual(editor.sam_python.text(), settings['python'])
                 self.assertEqual(editor.sam_decoder.text(), settings['decoder'])

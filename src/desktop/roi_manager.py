@@ -11,7 +11,7 @@ from .input_safety import install_parameter_wheel_guard
 from .project_archive_dialog import ArchiveProgress
 from .qt import QtCore, QtGui, QtWidgets
 from .roi_canvas import RoiCanvas
-from .roi_channels import AlignmentRequired, measure_rois
+from .roi_channels import AlignmentRequired, measure_rois, region_histogram
 
 _Q = QtWidgets
 _CHECK = QtCore.Qt.CheckState
@@ -138,6 +138,9 @@ class RegionManager(_Q.QDialog):
         self.canvas.created.connect(self._create)
         self.tabs.addTab(self.canvas, tr('Source grid'))
         self.results = RoiResults()
+        self.results.set_preview(pixels, self.shape, channel)
+        self.results.preview_requested.connect(self._result_preview)
+        self.results.histogram_requested.connect(self._histogram)
         self.results.export_requested.connect(self._export)
         self.tabs.addTab(self.results, tr('Region measurements'))
         self.tabs.setTabEnabled(1, False)
@@ -176,6 +179,7 @@ class RegionManager(_Q.QDialog):
         reset = self._action('TIFF', lambda: self._set_scale(None), 'reset_scale')
         reset.setToolTip(tr('Restore the TIFF pixel sizes'))
         _row(side, self._action('Set scale…', self._calibrate, 'calibrate'), reset)
+        side.addWidget(self._action('Scale bar PNG…', self._illustration, 'scale_bar'))
         side.addWidget(_Q.QLabel(tr('Channels to measure')))
         self.channels = _Q.QListWidget()
         self.channels.setAccessibleName(tr('Channels to measure'))
@@ -291,6 +295,10 @@ class RegionManager(_Q.QDialog):
         self.intersection.setEnabled(areas)
         self.calibrate.setEnabled(n == 1 and selection[0]['kind'] == 'line')
         self.reset_scale.setEnabled(self.scale is not None)
+        calibrated = sets.scales(self.metadata, self.scale) is not None
+        self.scale_bar.setEnabled(calibrated)
+        self.scale_bar.setToolTip(tr('Save a preview copy with a horizontal scale bar.' if calibrated else
+                                     'Set a scale to export an illustrated preview.'))
         for widget in (self.width_label, self.width_box, self.interpolation):
             widget.setVisible(any(r['kind'] in ('line', 'polyline') for r in self.rois))
         self.scale_label.setText(self._scale_text(self.scale))
@@ -438,6 +446,7 @@ class RegionManager(_Q.QDialog):
                 self.frame_sha256 = self._initial_frame if channel == self._initial_channel else None
                 self.canvas.set_image(pixels, self.shape)
                 self.canvas.set_source(self.path, self.channel, self.plane, *image[3])
+                self.results.set_preview(pixels, self.shape, self.channel)
                 self.tabs.setCurrentIndex(0)
                 self._sync()
         except _ERRORS as error:
@@ -445,6 +454,28 @@ class RegionManager(_Q.QDialog):
         finally:
             with QtCore.QSignalBlocker(self.preview):
                 self.preview.setCurrentIndex(self.channel)
+
+    def _result_preview(self, channel):
+        self.preview.setCurrentIndex(channel)
+        if self.report is not None:
+            self.tabs.setCurrentIndex(1)
+
+    def _illustration(self):
+        from .roi_illustration import export_scale_bar
+        filename, _ = _Q.QFileDialog.getSaveFileName(
+            self, tr('Scale bar PNG…'), f'Overview_C{self.channel}_P{self.plane}.png', 'PNG (*.png)')
+        if not filename:
+            return
+        target = Path(filename)
+        if not target.suffix:
+            target = target.with_suffix('.png')
+        try:
+            saved = _task(self, lambda stop: export_scale_bar(
+                target, self.project, self.path, self.grid, self.channel, self.scale, stop))
+            if saved:
+                self.status.setText(tr('Saved {name}', name=str(saved)))
+        except _ERRORS as error:
+            _error(self, error)
 
     def _save(self):
         try:
@@ -565,19 +596,41 @@ class RegionManager(_Q.QDialog):
                 result = _task(self, lambda stop: run(stop, True))
             if result is not None:
                 self.report = result
-                self.results.set_results(*result[1:])
+                paths = {r['id']: r['points'] for r in items if r['kind'] in ('line', 'polyline')}
+                self.results.set_results(*result[1:], paths=paths)
                 self.tabs.setTabEnabled(1, True)
                 self.tabs.setCurrentIndex(1)
                 self.status.setText(tr('Region measurements') + '   ·   ' + str(len(result[1])))
         except _ERRORS as error:
             _error(self, error)
 
-    def _export(self):
+    def _histogram(self, row):
+        from .roi_histogram import HistogramDialog
+        if self.report is None:
+            return
+        try:
+            doc = self.report[0]
+            counts = _task(self, lambda stop: region_histogram(
+                self.path, sets.snapshot_region(doc, row), row,
+                source_sha256=doc['grid']['source_sha256'], cancelled=stop))
+            if counts is None:
+                return
+            dialog = HistogramDialog(self, row, counts)
+            try:
+                if dialog.exec():
+                    self._export((doc, [row], []), histogram=counts)
+            finally:
+                dialog.deleteLater()
+        except _ERRORS as error:
+            _error(self, error)
+
+    def _export(self, report=None, *, histogram=None):
+        report = self.report if report is None else report
         destination = _Q.QFileDialog.getExistingDirectory(self, tr('Region measurements'))
-        if destination and self.report:
+        if destination and report:
             try:
                 target = _task(self, lambda stop: sets.export_csv(
-                    destination, *self.report, cancelled=stop, project=self.project))
+                    destination, *report, cancelled=stop, project=self.project, histogram=histogram))
                 if target:
                     self.status.setText(tr('Saved {name}', name=str(target)))
             except _ERRORS as error:

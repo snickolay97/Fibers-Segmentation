@@ -882,9 +882,13 @@ from .roi_help import install as _install_roi_help
 _install_roi_help(TOPICS, _GUIDED, _RELATED, _t)
 from .fiber_help import install as _install_fiber_help
 _install_fiber_help(TOPICS, _GUIDED, _RELATED, _t)
+from . import classic_help, recipe_help, stack_help, soloimage_help
+for _guide in (classic_help, recipe_help, stack_help, soloimage_help):
+    _guide.install(TOPICS, _GUIDED, _RELATED, _t)
 
 # Keep recovery instructions on the pages reached from the corresponding controls.
 for _page in ('microscopy_2d', 'roi_manager', 'fiber_analysis', 'mask_measurements',
+              'classic_layers', 'recipes', 'stack_viewer',
               'training_annotations', 'model_evaluation'):
     TOPICS[_page]['paragraphs'] += (_t(
         'Choose your own export folder or a location outside project folders. An export cannot go into another project or a protected data folder. Use a new file name for a separate file. Numbered reports keep earlier copies.',
@@ -957,6 +961,8 @@ _HELP_FOLDERS = (
     (_t('06 · Models', '06 · Модели', '06 · מודלים'),
      ('models_workspace', 'model_evaluation', 'model_fit', 'training_charts', 'tree_impurity', 'confusion_matrix',
       'permutation_importance', 'evaluation_gallery', 'segmentation_feedback_training', 'pixel_segmentation')),
+    (_t('07 · SoLoImage tools', '07 · Инструменты SoLoImage', '07 · כלי SoLoImage'),
+     ('soloimage', 'classic_layers', 'recipes', 'stack_viewer')),
 )
 _WORKSPACE_FOLDER = _t('Workspace and troubleshooting', 'Рабочая область и устранение ошибок', 'סביבת עבודה ופתרון בעיות')
 

@@ -118,6 +118,21 @@ class TrainingHelpTests(unittest.TestCase):
             self.assertEqual(self.help._current_topic, 'training_annotations')
             self.assertIn('href="topic:local_sam"', self.help.browser.toHtml())
 
+    def test_marker_separation_is_searchable_and_matches_the_commands(self):
+        from src.desktop import segmentation_ui_text
+        for language in ('en', 'ru', 'he'):
+            self.help.retranslate(language)
+            label = tr('Split by markers', language=language)
+            self.help.search.setText(label)
+            for topic in ('mask_start', 'microscopy_2d', 'training_annotations', 'segmentation_feedback_training'):
+                self.assertIn(('topic', topic), self.help._nav_items, (language, topic))
+                self.help.open_topic(topic)
+                text = self.help.browser.toPlainText()
+                for key in ('Split by markers', 'Confirm separation', 'Cancel separation'):
+                    self.assertIn(tr(key, language=language), text, (language, key))
+                self.assertIn('Esc', text)
+                self.assertIn('100', text)
+
     def test_pair_controls_match_help_in_all_languages(self):
         from src.desktop.tile_pair_text import PAIR_SETTINGS, _TEXT
         from src.desktop import training_controls

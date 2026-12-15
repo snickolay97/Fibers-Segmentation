@@ -27,6 +27,80 @@ def _brute_calipers(mask, scale):
 
 
 class MaskMetricsTests(unittest.TestCase):
+    def test_area_preserving_cell_ellipse_and_anisotropy(self):
+        rectangle = np.ones((4, 3), bool)
+        row = mask_metrics(rectangle, pixel_size_xy_um=(2., .5), manual_added=np.eye(4, 3, dtype=bool))
+        self.assertAlmostEqual(row['manual_added_fraction'], .25)
+        self.assertAlmostEqual(row['roundness'], 3/4)
+        for unit, width, height, angle, key in (('px', 3, 4, 90, 'ellipse_angle_deg'),
+                                                 ('um', 6, 2, 0, 'ellipse_angle_um_deg')):
+            major = row['ellipse_major_' + unit]
+            minor = row['ellipse_minor_' + unit]
+            self.assertAlmostEqual(major, 2 * max(width, height) / math.sqrt(math.pi))
+            self.assertAlmostEqual(minor, 2 * min(width, height) / math.sqrt(math.pi))
+            self.assertAlmostEqual(math.pi * major * minor / 4, row['area_' + unit + '2'])
+            self.assertAlmostEqual(row[key], angle)
+        dot = mask_metrics(rectangle[:1, :1])
+        self.assertAlmostEqual(dot['ellipse_major_px'], 2 / math.sqrt(math.pi))
+        self.assertEqual(dot['roundness'], 1)
+        for key in ('ellipse_angle_deg', 'ellipse_major_um', 'ellipse_minor_um', 'manual_added_fraction'):
+            self.assertIsNone(dot[key])
+        diagonal = np.eye(8, dtype=bool)
+        self.assertAlmostEqual(mask_metrics(diagonal)['ellipse_angle_deg'], 135)
+        self.assertAlmostEqual(mask_metrics(diagonal[:, ::-1])['ellipse_angle_deg'], 45)
+        self.assertEqual(mask_metrics(np.ones((2, 49), bool))['ellipse_angle_deg'], 0)
+
+    def test_signal_population_moments_mode_and_weighted_source_center(self):
+        # Missing values stay distinct from a constant (including zero) signal.
+        mask = np.array([[False, True], [True, False]])
+        image = np.array([[65535, 0], [2, 65535]], dtype=np.uint16)
+        row = mask_metrics(mask, origin_xy=(7, 15), image=image)
+        self.assertEqual((row['intensity_center_x'], row['intensity_center_y']), (7, 16))
+        self.assertEqual((row['intensity_mode'], row['intensity_skewness'], row['intensity_excess']), (0, 0, -2))
+        for value in (0, 65535):
+            row = mask_metrics(mask, origin_xy=(7, 15), image=np.full_like(image, value))
+            self.assertEqual(row['intensity_mode'], value)
+            self.assertIsNone(row['intensity_skewness'])
+            self.assertIsNone(row['intensity_excess'])
+            self.assertEqual((row['intensity_center_x'], row['intensity_center_y']),
+                             (7.5, 15.5) if value else (None, None))
+        image = np.array([[0, 511, 511, 65535, 256]], dtype='>u2')
+        row = mask_metrics(np.ones_like(image, dtype=bool), image=image)
+        self.assertEqual(row['intensity_mode'], 511)
+        self.assertAlmostEqual(row['intensity_center_x'], (511*3 + 65535*3 + 256*4) / int(image.sum()))
+        z = (image.astype(float) - image.mean()) / image.std()
+        self.assertAlmostEqual(row['intensity_skewness'], np.mean(z**3))
+        self.assertAlmostEqual(row['intensity_excess'], np.mean(z**4) - 3)
+
+    def test_caliper_overlay_on_rectangles_oblique_and_disconnected_cells(self):
+        for cells in (np.ones((4, 3), bool), np.eye(9, dtype=bool), np.array([[1, 0, 1]], bool)):
+            overlay = {}
+            row = mask_metrics(np.pad(cells, 2), feret_overlay=overlay)
+            self.assertAlmostEqual(math.dist(*overlay['maximum']), row['feret_max_px'])
+            self.assertAlmostEqual(math.dist(*overlay['minimum']), row['feret_min_px'])
+            self.assertEqual(overlay['tied'], row['feret_angle_deg'] is None)
+            corners = [(x+u, y+v) for y, x in zip(*np.nonzero(cells)) for u in (0, 1) for v in (0, 1)]
+            (a, b), (c, d) = np.array(overlay['supports'])
+            norm = c - a
+            self.assertAlmostEqual(float(norm @ (b - a)), 0)
+            self.assertAlmostEqual(np.linalg.norm(norm), row['feret_min_px'])
+            np.testing.assert_allclose(b-a, d-c)
+            distance = (np.array(corners) - a) @ norm / np.linalg.norm(norm)
+            self.assertAlmostEqual(distance.min(), 0.)
+            self.assertAlmostEqual(distance.max(), row['feret_min_px'])
+
+    def test_chunked_histogram_preserves_mode_and_late_high_values(self):
+        image = np.zeros((1025, 1024), dtype=np.uint16)
+        image[:512] = 1
+        image[-1] = 65535
+        result = mask_metrics(np.ones_like(image, dtype=bool), image=image)
+        self.assertEqual(result['intensity_mode'], 0)
+        # Equal first two frequencies and a rare bright value only in the last block.
+        sample = np.array([0.] * 512 + [1.] * 512 + [65535.])
+        z = (sample - sample.mean()) / sample.std()
+        self.assertAlmostEqual(result['intensity_skewness'], np.mean(z**3))
+        self.assertAlmostEqual(result['intensity_excess'], np.mean(z**4) - 3)
+
     def test_padded_rectangle_source_coordinates_physical_sizes_and_provenance(self):
         mask = np.pad(np.ones((4, 3), bool), ((2, 1), (3, 2)))
         added = np.zeros_like(mask)

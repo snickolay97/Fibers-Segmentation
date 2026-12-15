@@ -1,5 +1,6 @@
 """Exercise both entry points and a complete two-channel ROI measurement session."""
 import csv
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -14,7 +15,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from src.desktop import roi_manager as ui, roi_sets as sets, service
 from src.desktop.i18n import get_language, set_language
 from src.desktop.project import Project
-from src.desktop.qt import QtCore, QtWidgets, configure_font
+from src.desktop.qt import QtCore, QtGui, QtWidgets, configure_font
 from src.desktop.source_viewer import SourceViewer
 from src.desktop.widgets import image_pool
 from src.imagej_roi import read_rois, write_rois
@@ -142,6 +143,104 @@ class ManagerTests(unittest.TestCase):
         d.save_button.click()
         self.check_errors()
         self.assertFalse(d.dirty)
+
+    def test_histogram_export_contains_only_one_row_and_all_occupied_dns(self):
+        from src.desktop.roi_histogram import HistogramDialog
+        d = self.manager()
+        d.canvas.created.emit(dict(kind='rectangle', points=[[0, 0], [2, 10]]))
+        d.channels.item(1).setCheckState(QtCore.Qt.CheckState.Checked)
+        with patch.object(ui, '_ask', return_value=True):
+            d.measure_button.click()
+        d.results.table.selectRow(1)
+        self.assertTrue(d.results.histogram_button.isVisible())
+        chart_data = []
+
+        def inspect(dialog):
+            chart = dialog.chart
+            chart_data.append((chart.low, chart.high, chart.values.sum(), len(chart.values)))
+            self.assertFalse(dialog.grab().isNull())
+            return 1
+
+        with patch.object(HistogramDialog, 'exec', inspect), patch.object(
+                QtWidgets.QFileDialog, 'getExistingDirectory', return_value=str(self.root)):
+            d.results.histogram_button.click()
+        self.check_errors()
+        self.assertEqual(chart_data, [(4800, 5521, 20, 241)])
+        folder = self.root/'RegionMeasurements_001'
+        with (folder/'measurements.csv').open(encoding='utf-8-sig') as stream:
+            selected, = csv.DictReader(stream)
+            self.assertEqual(selected['channel'], '1')
+        with (folder/'histogram.csv').open(encoding='utf-8-sig') as stream:
+            rows = list(csv.DictReader(stream))
+            self.assertTrue(all(r['count'] == '1' and r['roi_id'] == selected['roi_id'] for r in rows))
+            self.assertEqual([int(r['intensity_dn']) for r in rows],
+                             [4800 + 80*y + x for y in range(10) for x in range(2)])
+        doc = json.loads((folder/'manifest.json').read_bytes())
+        self.assertEqual(doc['histogram']['levels'], 65536)
+        self.assertEqual(doc['files']['histogram.csv'], hashlib.sha256((folder/'histogram.csv').read_bytes()).hexdigest())
+        self.assertEqual(len(d.report[1]), 2)
+
+    def test_profile_cursor_follows_selected_channel_without_changing_measurements(self):
+        d = self.manager()
+        d.canvas.created.emit(dict(kind='polyline', points=[[1, 1], [21, 1], [21, 10]]))
+        d.channels.item(1).setCheckState(QtCore.Qt.CheckState.Checked)
+        with patch.object(ui, '_ask', return_value=True):
+            d.measure_button.click()
+        report = d.report
+        d.results.table.selectRow(1)
+        self.app.processEvents()
+        locator = d.results.locator
+        self.assertTrue(locator.switch.isVisible())
+        self.assertTrue(locator.path.isEmpty())
+        locator.switch.click()
+        self.app.processEvents()
+        self.assertEqual(d.channel, 1)
+        self.assertEqual(d.tabs.currentIndex(), 1)
+        self.assertIs(d.report, report)
+        self.assertEqual(d._settings()['channels'], [0, 1])
+        self.assertFalse(d.results.histogram_button.isVisible())
+        self.assertFalse(locator.switch.isVisible())
+        self.assertEqual(locator.path[1], QtCore.QPointF(21.5, 1.5))
+        d.results.plot._select(20)
+        self.assertEqual(locator.cursor_xy, (21., 1.))
+        self.assertFalse(locator.grab().isNull())
+        d.results.toggle.click()
+        self.assertIsNone(locator.cursor_xy)
+        self.assertTrue(locator.isHidden())
+
+    def test_scale_bar_is_an_illustration_on_a_copy_using_horizontal_pixel_size(self):
+        from src.desktop.roi_illustration import export_scale_bar
+        d = self.manager()
+        d.preview.setCurrentIndex(1)
+        target = self.root/'scale.png'
+        original = self.path.read_bytes()
+        with patch.object(QtWidgets.QFileDialog, 'getSaveFileName', return_value=(str(target), '')):
+            d.scale_bar.click()
+        self.check_errors()
+        png = QtGui.QImage(str(target))
+        self.assertFalse(png.isNull())
+        info = json.loads(png.text('SoLoData'))
+        self.assertEqual(info['channel'], 1)
+        self.assertEqual(info['pixel_size_xy_um'], [.2, .3])
+        self.assertEqual(info['bar_axis'], 'X')
+        self.assertTrue(info['display_only'])
+        self.assertEqual(info['grid']['source_sha256'], hashlib.sha256(original).hexdigest())
+        _, _, width, height = info['image_xywh']
+        self.assertGreater(png.height(), height)
+        self.assertAlmostEqual(info['bar_px'] * 80 * .2 / width, info['bar_um'])
+        y = height + 2 * max(15, width // 48) + 1
+        bar = sum(png.pixelColor(x, y).lightness() > 127 for x in range(width))
+        self.assertLessEqual(abs(bar - info['bar_px']), 1.)
+        for rejected in (target, self.path.parent/'bad.png', self.root/'bad.jpg'):
+            with self.assertRaises(ValueError):
+                export_scale_bar(rejected, self.project, self.path, self.image[0], 1, None)
+        reference = sets.scale_from_line(dict(id='r', kind='line', points=[[0, 0], [20, 0]]), 10.)
+        extra = self.root/'manual.png'
+        export_scale_bar(extra, self.project, self.path, self.image[0], 1, reference)
+        manual = json.loads(QtGui.QImage(str(extra)).text('SoLoData'))
+        self.assertEqual(manual['pixel_size_xy_um'], [.5, .5])
+        self.assertEqual(manual['reference'], reference)
+        self.assertEqual(self.path.read_bytes(), original)
 
     def test_localization_and_compact_width(self):
         for language, label in [('ru', 'Измерить'), ('en', 'Measure'), ('he', 'מדידה')]:

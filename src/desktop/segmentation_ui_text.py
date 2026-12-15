@@ -3,6 +3,16 @@ from .i18n import register_translations
 
 TEXT = """
 Split with a line|Разделить линией|פיצול באמצעות קו
+Split by markers|Разделить по маркерам|פיצול לפי סמנים
+Cancel separation|Отменить разделение|ביטול הפיצול
+Discard the preview and keep the original mask (Esc).|Закрыть предпросмотр и оставить маску целой (Esc).|ביטול התצוגה המקדימה ושמירה על המסכה המקורית (Esc).
+Select a mask and click inside each touching particle. Esc cancels.|Выберите маску и щёлкните внутри каждой из двух слипшихся частиц. Esc отменяет ввод.|בחרו מסכה ולחצו בתוך כל אחד משני החלקיקים הנוגעים. לביטול לחצו Esc.
+Click inside the second particle. Esc cancels.|Щёлкните внутри второй частицы. Esc отменяет ввод.|לחצו בתוך החלקיק השני. לביטול לחצו Esc.
+Choose two different pixels inside the selected mask.|Выберите две разные точки внутри выбранной маски.|בחרו שני פיקסלים שונים בתוך המסכה שנבחרה.
+Choose one connected mask for marker separation.|Для разделения по маркерам выберите одну связную маску.|לפיצול לפי סמנים בחרו מסכה קשירה אחת.
+The mask includes excluded pixels. Check the exclusions before splitting.|Маска содержит исключённые пиксели. Проверьте исключения перед разделением.|המסכה כוללת פיקסלים שהוחרגו. בדקו את ההחרגות לפני הפיצול.
+Marker separation failed. Move the markers or use a line.|Разделить маску не удалось. Переставьте маркеры или разделите маску линией.|הפיצול נכשל. הזיזו את הסמנים או פצלו בעזרת קו.
+Blue {a} + orange {b} = {total} px. Click to move the nearest marker, confirm or cancel (Esc).|Голубая часть {a} + оранжевая {b} = {total} пикс. Щелчок сдвигает ближайший маркер. Подтвердите разделение или отмените его (Esc).|כחול {a} + כתום {b} = {total} פיקסלים. לחצו להזזת הסמן הקרוב, אשרו או בטלו (Esc).
 Trace one crossing fiber|Обвести одно из пересекающихся волокон|סימון אחד הסיבים המצטלבים
 Trace the first fiber from end to end and adjust the width.|Проведите линию вдоль одного волокна от конца до конца. При необходимости измените толщину и повторите.|ציירו לאורך סיב אחד מקצה לקצה. במידת הצורך שנו את הרוחב וציירו שוב.
 Confirm shape|Подтвердить форму|אישור צורה
@@ -86,7 +96,7 @@ Another SoLoData process is using this resource.|Ресурс занят дру�
 Candidate weights or training identity changed.|Изменились веса кандидата или идентификатор обучения.|משקולות המועמד או זהות האימון השתנו.
 Open report|Открыть отчёт|פתיחת דוח
 Review this mask for binary training without assigning a class.|Подтвердить форму маски для обучения сегментации без назначения класса.|אישור צורת המסכה לאימון בינארי גם ללא מחלקה.
-Keep both colored parts and the drawn line as a new revision.|Сохранить обе цветные части и нарисованную границу в новой версии.|שמירת שני החלקים הצבעוניים והקו בגרסה חדשה.
+Save both parts and the line or markers as a new draft. Review each part.|Сохранить обе части и линию или маркеры в новом черновике. Проверьте каждую часть.|שמירת שני החלקים והקו או הסמנים בטיוטה חדשה. בדקו כל חלק בנפרד.
 Choose another object to combine with the selected mask.|Выбрать второй объект для объединения с текущим.|בחרו עצם נוסף לאיחוד עם המסכה שנבחרה.
 Record that a model missed this manually drawn object.|Записать, что модель пропустила объект, который вы обвели вручную.|תיעוד החמצה של העצם שסומן ידנית.
 Copy exact masks from the active measurement for shape review.|Загрузить точные маски из текущего измерения для проверки формы.|העתקת המסכות המדויקות מהמדידה הפעילה לבדיקת הצורה.

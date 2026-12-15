@@ -129,6 +129,32 @@ class SamGridUiTests(unittest.TestCase):
         np.testing.assert_array_equal(session.objects[session.selected_id]['mask'], before)
         self.assertTrue(session.can_undo)
 
+    def test_marker_separation_uses_native_pixels_on_model_grid_and_in_manual_mode(self):
+        e = self.editor
+        mask = np.zeros_like(e.session.valid)
+        mask[6:24, 12:62] = True
+        e.session.create_object(mask=mask)
+        e._changed()
+        for mode, scale in [('deep', 2/3), ('manual', 1.0)]:
+            self.assertTrue(e.set_annotation_mode(mode))
+            e._tool_actions['split_markers'].trigger()
+            self.app.processEvents()
+            self.assertTrue(e.apply_split.isVisible())
+            self.assertEqual(e._tool_actions['split_markers'].text(), 'Разделить по маркерам')
+            self.assertEqual(e.annotation_scale, scale)
+            for x in (24, 51):
+                QTest.mouseClick(self.viewport, QtCore.Qt.MouseButton.LeftButton,
+                                 pos=self.pos((x+.5)*scale, 12.5*scale))
+            self.assertIsNotNone(e._split_preview, e.status.text())
+            _, _, (a, b), geometry = e._split_preview
+            self.assertEqual(geometry['markers_xy'], [[24, 12], [51, 12]])
+            self.assertEqual(e._split_overlay.scale(), scale)
+            self.assertEqual(e._split_marks[0].pos(), QtCore.QPointF(24.5*scale, 12.5*scale))
+            np.testing.assert_array_equal(a | b, mask)
+            self.assertIsNone(e._job)
+            self.assertFalse(e.points)
+            e.cancel_split.click()
+
     def test_worker_result_is_native_before_accept_and_save(self):
         e = self.editor
         e.points = [(24, 12, 1)]

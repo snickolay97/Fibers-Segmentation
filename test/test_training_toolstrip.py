@@ -89,7 +89,7 @@ class TrainingToolstripTests(unittest.TestCase):
         editor = self.open_editor()
         buttons, more = self.get_controls(editor)
         actions = {action.data(): action for action in more.menu().actions()}
-        self.assertEqual(set(actions), {'ignore', 'unignore', 'split_line', 'trace_fiber'})
+        self.assertEqual(set(actions), {'ignore', 'unignore', 'split_line', 'split_markers', 'trace_fiber'})
         menu = more.menu()
 
         def choose_ignore():
@@ -147,6 +147,7 @@ class TrainingToolstripTests(unittest.TestCase):
         buttons, more = self.get_controls(editor)
         self.assertTrue(buttons['paint'].isVisible())
         self.assertFalse(any(action.data() == 'trace_fiber' for action in more.menu().actions()))
+        self.assertTrue(any(action.data() == 'split_markers' for action in more.menu().actions()))
         QTest.mouseClick(buttons['paint'], QtCore.Qt.MouseButton.LeftButton)
         self.assertTrue(editor.brush_controls.isVisible())
 

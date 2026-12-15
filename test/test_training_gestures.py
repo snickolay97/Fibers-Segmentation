@@ -310,6 +310,90 @@ class TrainingGestureTests(unittest.TestCase):
             np.testing.assert_array_equal(reopened.objects[i]['mask'], editor.session.objects[i]['mask'])
         np.testing.assert_array_equal(reopened.image, self.native)
 
+    def test_marker_preview_adjustment_cancel_confirmation_and_reopening(self):
+        from src.desktop.training_annotations import AnnotationSession
+        editor = self.editor
+        y, x = np.indices(self.native.shape)
+        mask = ((x-32)**2 + (y-35)**2 <= 13**2) | ((x-58)**2 + (y-35)**2 <= 13**2)
+        ident = editor.session.create_object(mask=mask)
+        editor.session.set_class(5)
+        editor.session.confirm()
+        editor._changed()
+        editor._tool_actions['split_markers'].trigger()
+        self.app.processEvents()
+
+        def click(x, y):
+            QTest.mouseClick(self.viewport, self.left, pos=self.pos(x, y))
+
+        click(20, 20)
+        self.assertIsNone(editor._split_preview)
+        click(32, 35)
+        click(32, 35)
+        self.assertEqual(len(editor._split_marks), 1)
+        self.assertFalse(editor.apply_split.isEnabled())
+        self.assertFalse(editor._can_switch_editing())
+        editor.cancel_split.click()
+        self.assertIsNone(editor._split_preview)
+        self.assertFalse(editor._split_marks)
+        click(32, 35)
+        click(58, 35)
+        self.assertEqual(len(editor._split_marks), 2)
+        self.assertTrue(editor.apply_split.isEnabled())
+        self.assertIsNotNone(editor._split_overlay)
+        self.assertIn(str(int(mask.sum())), editor.status.text())
+        QTest.keyClick(self.view, QtCore.Qt.Key.Key_Escape)
+        self.assertIsNone(editor._split_overlay)
+        self.assertIsNone(editor._split_preview)
+        self.assertFalse(editor._split_marks)
+        self.assertEqual(list(editor.session.objects), [ident])
+        self.assertTrue(editor.session.objects[ident]['reviewed'])
+        np.testing.assert_array_equal(editor.session.objects[ident]['mask'], mask)
+
+        click(29, 36)
+        click(60, 36)
+        click(32, 35)
+        click(58, 35)
+        _, _, expected, geometry = editor._split_preview
+        self.assertEqual(geometry['markers_xy'], [[32, 35], [58, 35]])
+        self.assertFalse(editor.points)
+        editor.apply_split.click()
+        self.assertIsNone(editor._split_preview)
+        self.assertFalse(editor._split_marks)
+        children = list(editor.session.objects)
+        self.assertEqual(len(children), 2)
+        reloaded = AnnotationSession.load(Path(editor.session.saved_path))
+        event, = (e for e in reloaded.feedback.events if e['kind'] == 'split')
+        self.assertEqual(event['geometry'], geometry)
+        self.assertEqual(event['parents'], [ident])
+        self.assertEqual(event['children'], children)
+        np.testing.assert_array_equal(reloaded.image, self.native)
+        for key, part in zip(children, expected):
+            obj = reloaded.objects[key]
+            self.assertFalse(obj['shape_reviewed'] or obj['reviewed'])
+            self.assertIsNone(obj['class_id'])
+            np.testing.assert_array_equal(obj['mask'], part)
+        editor.undo()
+        self.assertEqual(list(editor.session.objects), [ident])
+        self.assertTrue(editor.session.objects[ident]['reviewed'])
+        self.assertEqual(editor.session.objects[ident]['class_id'], 5)
+        editor.redo()
+        self.assertEqual(list(editor.session.objects), children)
+
+    def test_markers_require_an_active_parent_without_exclusions(self):
+        editor = self.editor
+        editor._set_tool('split_markers')
+        QTest.mouseClick(self.viewport, self.left, pos=self.pos(26, 35))
+        self.assertIsNone(editor._split_preview)
+        mask = np.zeros_like(self.native, bool)
+        mask[25:50, 20:75] = True
+        ident = editor.session.create_object(mask=mask)
+        editor.session.paint([(50, 30)], 1, target='ignore')
+        editor._changed()
+        QTest.mouseClick(self.viewport, self.left, pos=self.pos(26, 35))
+        self.assertFalse(editor._split_marks)
+        self.assertFalse(editor.apply_split.isEnabled())
+        np.testing.assert_array_equal(editor.session.objects[ident]['mask'], mask)
+
     def test_separator_preview_can_be_replaced_before_acceptance(self):
         editor = self.editor
         mask = np.zeros_like(self.native, dtype=bool)

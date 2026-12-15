@@ -257,7 +257,8 @@ register_translations({en: ru for en, ru, he in _rows}, hebrew={en: he for en, r
 _specs = {caption[0]: (icon, topic, tip[0]) for caption, icon, topic, tip in _ACTIONS}
 _specs.update({
     'Confirm mask': ('apply','sam_confirm_shape','Review this mask for binary training without assigning a class.'),
-    'Confirm separation': ('apply','segmentation_feedback_training','Keep both colored parts and the drawn line as a new revision.'),
+    'Confirm separation': ('apply','segmentation_feedback_training','Save both parts and the line or markers as a new draft. Review each part.'),
+    'Cancel separation': ('close','segmentation_feedback_training','Discard the preview and keep the original mask (Esc).'),
     'Merge marked objects': ('contour','segmentation_feedback_training','Choose another object to combine with the selected mask.'),
     'Mark as a missed object': ('new','segmentation_feedback_training','Record that a model missed this manually drawn object.'),
     'Import measurement masks': ('open','segmentation_feedback_training','Copy exact masks from the active measurement for shape review.'),

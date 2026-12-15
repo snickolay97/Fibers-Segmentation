@@ -7,6 +7,7 @@ from src.mask_metrics import METRIC_FIELDS, METHODS
 from . import mask_measurement_inputs  # Register canonical per-row reasons in all UI languages.
 from .help import help_label, image_help_button, install_image_help
 from .i18n import get_language, register_translations, tr
+from .mask_measurements import filter_reasons
 from .qt import QtCore, QtWidgets, Signal
 from .table_style import configure_table
 
@@ -19,11 +20,16 @@ _STATUS = {'ok': 'Measured', 'geometry_only': 'Geometry only', 'rejected': 'Skip
 _GROUPS = (
     ('Size and position', ('area_px2', 'area_um2', 'perimeter_px', 'perimeter_um',
                            'centroid_x', 'centroid_y', 'bbox_x', 'bbox_y', 'bbox_width', 'bbox_height')),
-    ('Shape and edges', ('circularity', 'components', 'holes', 'touches_source_edge', 'manual_added_px')),
+    ('Shape and edges', ('circularity', 'components', 'holes', 'touches_source_edge',
+                         'manual_added_px', 'manual_added_fraction')),
     ('Feret diameters', ('feret_max_px', 'feret_min_px', 'feret_angle_deg',
                          'feret_max_um', 'feret_min_um', 'feret_angle_um_deg')),
     ('Source intensity', ('intensity_count', 'intensity_min', 'intensity_max', 'intensity_mean',
                           'intensity_median', 'intensity_std', 'intensity_sum')),
+    ('Equivalent ellipse', ('ellipse_major_px', 'ellipse_minor_px', 'ellipse_angle_deg',
+                            'roundness', 'ellipse_major_um', 'ellipse_minor_um', 'ellipse_angle_um_deg')),
+    ('Intensity distribution', ('intensity_center_x', 'intensity_center_y', 'intensity_mode',
+                                'intensity_skewness', 'intensity_excess')),
 )
 _LABELS = {
     'Tile_Name': 'Tile', 'Object_ID': 'Object', 'status': 'Status', 'reason': 'Reason',
@@ -38,6 +44,14 @@ _LABELS = {
     'intensity_count': 'Pixel count', 'intensity_min': 'Minimum intensity', 'intensity_max': 'Maximum intensity',
     'intensity_mean': 'Mean intensity', 'intensity_median': 'Median intensity',
     'intensity_std': 'Sample SD', 'intensity_sum': 'Sum of intensities',
+    'manual_added_fraction': 'Manually added fraction',
+    'ellipse_major_px': 'Major axis, px', 'ellipse_minor_px': 'Minor axis, px',
+    'ellipse_angle_deg': 'Ellipse angle (px), °', 'roundness': 'Roundness (ellipse)',
+    'ellipse_major_um': 'Major axis, µm', 'ellipse_minor_um': 'Minor axis, µm',
+    'ellipse_angle_um_deg': 'Ellipse angle (µm), °',
+    'intensity_center_x': 'Center of mass X, px', 'intensity_center_y': 'Center of mass Y, px',
+    'intensity_mode': 'Intensity mode', 'intensity_skewness': 'Intensity skewness',
+    'intensity_excess': 'Intensity excess kurtosis',
 }
 _TEXT = {
     'Select measurements': ('Выбор измерений', 'בחירת מדידות'),
@@ -46,6 +60,21 @@ _TEXT = {
     'Shape and edges': ('Форма и границы', 'צורה וגבולות'),
     'Feret diameters': ('Диаметры Фере', 'קוטרי פרה (Feret)'),
     'Source intensity': ('Исходная яркость', 'עוצמת המקור'),
+    'Equivalent ellipse': ('Эквивалентный эллипс', 'אליפסה שקולה'),
+    'Intensity distribution': ('Распределение яркости', 'התפלגות העוצמה'),
+    'Manually added fraction': ('Доля ручных добавлений', 'שיעור הפיקסלים שנוספו ידנית'),
+    'Major axis, px': ('Большая ось, px', 'ציר ראשי, פיקסלים'),
+    'Minor axis, px': ('Малая ось, px', 'ציר משני, פיקסלים'),
+    'Ellipse angle (px), °': ('Угол эллипса (px), °', 'זווית האליפסה (פיקסלים), °'),
+    'Roundness (ellipse)': ('Округлость по эллипсу', 'עגלגלות לפי אליפסה'),
+    'Major axis, µm': ('Большая ось, мкм', 'ציר ראשי, µm'),
+    'Minor axis, µm': ('Малая ось, мкм', 'ציר משני, µm'),
+    'Ellipse angle (µm), °': ('Угол эллипса (мкм), °', 'זווית האליפסה (µm), °'),
+    'Center of mass X, px': ('Центр масс X, px', 'מרכז מסה X, פיקסלים'),
+    'Center of mass Y, px': ('Центр масс Y, px', 'מרכז מסה Y, פיקסלים'),
+    'Intensity mode': ('Мода яркости', 'העוצמה השכיחה'),
+    'Intensity skewness': ('Асимметрия яркости', 'צידוד העוצמה'),
+    'Intensity excess kurtosis': ('Эксцесс яркости', 'עודף גבנוניות העוצמה'),
     'Perimeter, px': ('Периметр, px', 'היקף, פיקסלים'),
     'Perimeter, µm': ('Периметр, мкм', 'היקף, µm'),
     'Centroid X, px': ('Центроид X, px', 'מרכז שטח X, פיקסלים'),
@@ -78,9 +107,14 @@ _TEXT = {
     'Measure': ('Измерить', 'מדידה'),
     'Measure all…': ('Измерить все…', 'מדידת הכול…'),
     'Open object': ('Открыть объект', 'פתיחת עצם'),
+    'Show Feret…': ('Показать Фере…', 'הצגת קוטרי פרה…'),
+    'Select a row measured with Feret diameters to see the calipers on its mask.': (
+        'Выберите строку нового расчёта с диаметрами Фере, чтобы увидеть их на маске.',
+        'בחרו שורה מחישוב חדש של קוטרי פרה כדי לראות אותם על המסכה.'),
     'Export CSV and Excel…': ('Экспорт CSV и Excel…', 'ייצוא CSV ו־Excel…'),
-    'Export the visible rows and filter settings.': (
-        'Экспортировать видимые строки и настройки фильтров.', 'ייצוא השורות הגלויות והגדרות הסינון.'),
+    'Export visible rows. The manifest lists hidden object IDs, their tiles and filter reasons.': (
+        'Выгрузить видимые строки. В манифесте будут ID скрытых объектов, их тайлы и причины исключения.',
+        'ייצוא השורות הגלויות. המניפסט כולל את מזהי העצמים המוסתרים, האריחים שלהם וסיבות הסינון.'),
     'Reason': ('Причина', 'סיבה'),
     'Measured': ('Измерено', 'נמדד'),
     'Geometry only': ('Только геометрия', 'גאומטריה בלבד'),
@@ -153,7 +187,7 @@ class _FieldDialog(QtWidgets.QDialog):
         for i, (title, keys) in enumerate(_GROUPS):
             group = QtWidgets.QGroupBox(tr(title))
             column = QtWidgets.QVBoxLayout(group)
-            grid.addWidget(group, i % 2, i // 2)
+            grid.addWidget(group, i // 2, i % 2)
             for key in keys:
                 box = self.boxes[key] = QtWidgets.QCheckBox(_title(key))
                 box.setChecked(key in selected)
@@ -251,6 +285,7 @@ class MeasurementPanel(QtWidgets.QWidget):
     run_all = Signal()
     export_requested = Signal()
     object_requested = Signal(str, int)
+    feret_requested = Signal(object)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -265,13 +300,16 @@ class MeasurementPanel(QtWidgets.QWidget):
         self.run_button.clicked.connect(lambda: self.run_all.emit())
         self.open_button = QtWidgets.QPushButton(tr('Open object'))
         self.open_button.clicked.connect(self._open)
+        self.feret_button = QtWidgets.QPushButton(tr('Show Feret…'))
+        self.feret_button.setToolTip(tr('Select a row measured with Feret diameters to see the calipers on its mask.'))
+        self.feret_button.clicked.connect(self._show_feret)
         self.export_button = QtWidgets.QPushButton(tr('Export CSV and Excel…'))
-        self.export_button.setToolTip(tr('Export the visible rows and filter settings.'))
+        self.export_button.setToolTip(tr(
+            'Export visible rows. The manifest lists hidden object IDs, their tiles and filter reasons.'))
         self.export_button.clicked.connect(lambda: self.export_requested.emit())
         actions.addWidget(self.run_button)
         actions.addWidget(help_label(_HELP))
         actions.addStretch()
-        actions.addWidget(self.open_button)
         actions.addWidget(self.export_button)
         self.method = _label()
         layout.addWidget(self.method)
@@ -316,7 +354,11 @@ class MeasurementPanel(QtWidgets.QWidget):
                 grid.setColumnStretch(column + i, 1)
                 edit.textChanged.connect(self._filter)
         self.summary = _label()
-        layout.addWidget(self.summary)
+        selection = QtWidgets.QHBoxLayout()
+        selection.addWidget(self.summary, 1)
+        selection.addWidget(self.open_button)
+        selection.addWidget(self.feret_button)
+        layout.addLayout(selection)
         self.table = configure_table(QtWidgets.QTableView())
         self._model = _MeasurementTable(self.table)
         self.table.setModel(self._model)
@@ -336,7 +378,7 @@ class MeasurementPanel(QtWidgets.QWidget):
         self._stale = stale
         self._report = report
         self._fields = tuple((report or {}).get('fields', ()))
-        for widget in (self.open_button, self.export_button, self.filters, self.table):
+        for widget in (self.open_button, self.feret_button, self.export_button, self.filters, self.table):
             widget.setVisible(report is not None)
         self.layout().setStretch(self.layout().count() - 1, int(report is None))
         self.method.setText(tr(_METHOD))
@@ -371,9 +413,16 @@ class MeasurementPanel(QtWidgets.QWidget):
     def _update_actions(self):
         ready = not self._busy and not self._stale
         selected = self.table.selectionModel().selectedRows()
-        self.open_button.setEnabled(ready and bool(selected)
-                                    and self._model.rows[selected[0].row()]['status'] != 'rejected')
+        row = self._model.rows[selected[0].row()] if selected else {}
+        can_open = ready and bool(row) and row['status'] != 'rejected'
+        self.open_button.setEnabled(can_open)
+        self.feret_button.setEnabled(can_open and bool(row.get('provenance', {}).get('feret_overlay')))
         self.export_button.setEnabled(ready and bool(self._model.rows))
+
+    def _show_feret(self):
+        selected = self.table.selectionModel().selectedRows()
+        if self.feret_button.isEnabled() and selected:
+            self.feret_requested.emit(self._model.rows[selected[0].row()])
 
     def _open(self):
         if not self.open_button.isEnabled():
@@ -420,35 +469,13 @@ class MeasurementPanel(QtWidgets.QWidget):
             self.summary.setText(tr('Measure all objects here or select masks in Objects → Features.'))
             self._update_actions()
             return
-        state = self.filter_state()
-        limits = {}
-        for name, field in [('area', 'area_px2'), ('circularity', 'circularity')]:
-            low, high = state[name + '_min'], state[name + '_max']
-            if low is None and high is None:
-                continue
-            maximum = 1 if name == 'circularity' else math.inf
-            low = 0 if low is None else low
-            high = maximum if high is None else high
-            if isinstance(low, str) or isinstance(high, str) or not 0 <= low <= high <= maximum:
-                self._model.replace([], self._fields)
-                self.summary.setText(tr(_INVALID))
-                self._update_actions()
-                return
-            limits[field] = low, high
-        query = state['search'].strip().casefold()
-        status, edge = state['status'], state['touches_source_edge']
-        rows = self._report['rows']
-        if query or status or edge is not None or limits:
-            # The window is rebuilt on a language switch. A localized reason
-            # entered before that switch must keep identifying the same rows.
-            reasons = {r.get('reason') for r in rows if r.get('reason')} if query else set()
-            matching = {s for s in reasons if any(query in tr(s, lang).casefold() for lang in ('en', 'ru', 'he'))}
-            rows = [r for r in rows
-                    if (not status or r['status'] == status)
-                    and (edge is None or r.get('touches_source_edge') == edge)
-                    and all(r.get(key) is not None and lo <= r[key] <= hi for key, (lo, hi) in limits.items())
-                    and (not query or query in r['Tile_Name'].casefold() or query in str(r['Object_ID'])
-                         or r.get('reason') in matching)]
+        try:
+            rows = [row for row, reasons in filter_reasons(self._report['rows'], self.filter_state()) if not reasons]
+        except ValueError:
+            self._model.replace([], self._fields)
+            self.summary.setText(tr(_INVALID))
+            self._update_actions()
+            return
         self._model.replace(rows, self._fields)
         self.table.setColumnHidden(self._model.keys.index('reason'), not any(r.get('reason') for r in rows))
         self.summary.setText(tr('{visible} of {total} rows · Geometry only: {partial} · Skipped: {skipped}',

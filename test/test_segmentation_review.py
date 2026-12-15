@@ -251,7 +251,8 @@ class SegmentationReviewTests(unittest.TestCase):
         while time.monotonic() < until and (len(review._objects)!=3 or review.objects_view._pixmap_item is None):
             self.app.processEvents(); time.sleep(.01)
         self.assertEqual(len(review._objects),3)
-        self.assertEqual(self.window.pages.count(), 6)
+        self.assertEqual(self.window.pages.count(), 7)
+        self.assertEqual(self.window.sidebar.item(6).text(), 'SoLoImage')
         self.assertEqual(self.window.sidebar.item(3).text(), 'Objects')
         self.assertEqual(self.window.sidebar.item(4).text(), 'Results')
         self.assertEqual(self.window.object_modes.tabText(3), 'Gallery')

@@ -257,12 +257,43 @@ def _verified_mask(files, verification, row, entry, valid, info):
     return mask[inside], (tx+x0, ty+y0), manual, tile
 
 
-def _measure(files, verification, row, entry, valid, pixels, info):
+def _measure(files, verification, row, entry, valid, pixels, info, save_calipers):
     mask, origin, manual, tile = _verified_mask(files, verification, row, entry, valid, info)
     scale = info['calibration'].get('pixel_size_um')
-    return mask_metrics(mask, origin_xy=origin, source_shape=tuple(info['source_shape']),
-                        pixel_size_xy_um=(scale, scale) if scale else None,
-                        image=None if pixels is None else pixels[tile], manual_added=manual)
+    calipers = {} if save_calipers else None
+    metrics = mask_metrics(mask, origin_xy=origin, source_shape=tuple(info['source_shape']),
+                           pixel_size_xy_um=(scale, scale) if scale else None,
+                           image=None if pixels is None else pixels[tile], manual_added=manual,
+                           feret_overlay=calipers)
+    info['manual_added_fraction'] = metrics['manual_added_fraction']
+    if save_calipers:
+        calipers['source_corner_xy'] = [metrics['bbox_x'] - .5, metrics['bbox_y'] - .5]
+        info['feret_overlay'] = calipers
+    return metrics
+
+
+def feret_preview_mask(project, dataset, row):
+    """Verify the saved crop and return a tight view. Do not recompute old reports."""
+    files = _Files(project, {}, None)
+    try:
+        info = row['provenance']
+        if (info['dataset_id'] != dataset['id'] or info['measurement_signature'] != dataset['measurement_signature']
+                or not info.get('feret_overlay') or row['status'] == 'rejected'):
+            raise ValueError
+        _, _, indexed, verification, _, _ = _version(files, dataset)
+        entry = indexed[row['Tile_Name'], row['Object_ID']]
+        h, w = info['tile_shape']
+        mask, digest = files.binary(dataset_path(verification, entry['mask']), (h+4, w+4))
+        if (digest != info['mask_sha256'] or np.count_nonzero(mask) != row['area_px2']
+                or not inputs_are_current(project, files.snapshots)):
+            raise ValueError
+        x, y, w, h = cv2.boundingRect(mask.view(np.uint8))
+        ox, oy = info['source_origin_xy']
+        if [ox+x-.5, oy+y-.5] != info['feret_overlay']['source_corner_xy']:
+            raise ValueError
+        return mask[y:y+h, x:x+w]
+    except _INPUT_ERRORS as error:
+        raise ValueError(tr(_MASK)) from error
 
 
 def _roi_source(files, project, dataset, manifest):
@@ -496,7 +527,7 @@ def selected_mask_rois(project, dataset, keys):
 
 
 def iter_measurements(project, dataset, rows, keys=None, *, include_intensity=True,
-                      cancelled=None, snapshots=None):
+                      cancelled=None, snapshots=None, save_calipers=False):
     """Yield selected identities, including failed ones, processing at most one tile at a time."""
     service._check_cancel(cancelled)
     selected = defaultdict(dict)
@@ -549,7 +580,8 @@ def iter_measurements(project, dataset, rows, keys=None, *, include_intensity=Tr
             result.update(Tile_Name=tile, Object_ID=ident, status='rejected', reason=reason, provenance=provenance)
             if reason in ('', _SOURCE):
                 try:
-                    result.update(_measure(files, verification, row, indexed[tile, ident], valid, pixels, provenance))
+                    result.update(_measure(files, verification, row, indexed[tile, ident], valid, pixels,
+                                           provenance, save_calipers))
                     result['status'] = 'geometry_only' if reason else 'ok'
                 except _INPUT_ERRORS:
                     result['reason'] = _MASK

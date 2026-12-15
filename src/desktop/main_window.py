@@ -37,6 +37,7 @@ from .segmentation_review import SegmentationReview
 from .contour_import import ContourImportDialog, annotation_status
 from .analysis_page import AnalysisPage
 from .mask_measurement_tab import MeasurementTab
+from .soloimage import SoLoImage, open_layers, current_tile
 from .object_workspace import (ObjectWorkspace, MASKS, CLASSES, FEATURES, GALLERY,
                                OBJECTS, RESULTS, MODELS, row_key)
 from . import black_tile_text
@@ -232,10 +233,10 @@ _STAGES = {
     "filter": tr("Фильтрация"), "slice": tr("Нарезка"), "dataset": tr("Набор"),
     "validate": tr("Проверка набора"), "pipeline": tr("Обработка"),
 }
-_PAGE_TITLES = ("Data", "Подготовка", "Тайлы", "Objects", "Результаты", "Models")
-_PAGE_ICONS = ('open', 'levels', 'grid', 'contour', 'chart', 'model')
-_PAGE_HELP = ("sources", "preparation", "tiles", "object_workspace", "results", "models_workspace")
-_PAGE_WORKSPACE = ('sources', 'preparation', 'tiles', 'segmentation', None, None)
+_PAGE_TITLES = ("Data", "Подготовка", "Тайлы", "Objects", "Результаты", "Models", "SoLoImage")
+_PAGE_ICONS = ('open', 'levels', 'grid', 'contour', 'chart', 'model', 'compare')
+_PAGE_HELP = ("sources", "preparation", "tiles", "object_workspace", "results", "models_workspace", "soloimage")
+_PAGE_WORKSPACE = ('sources', 'preparation', 'tiles', 'segmentation', None, None, None)
 _MINIMUM_WINDOW_SIZE = (1050, 710)
 _STATUS = {
     "complete": tr("Готов"), "completed": tr("Готов"), "prepared": tr("Готов к проверке"),
@@ -434,6 +435,7 @@ class MainWindow(QtWidgets.QMainWindow):
         source_checks = {self.source_table.item(row, 0).data(QtCore.Qt.ItemDataRole.UserRole):
                          self.source_table.item(row, 0).checkState() for row in range(self.source_table.rowCount())}
         state = dict(page=self.sidebar.currentRow(), tile_search=self.tile_search.text(),
+                     image_tools=self.soloimage.capture(),
                      models=self.model_evaluation.capture_options(),
                      class_colors=self.segmentation_review.class_colors.isChecked(),
                      mask_mode=self.objects_page.masks.mode,
@@ -530,6 +532,7 @@ class MainWindow(QtWidgets.QMainWindow):
                     self.objects_page.pick(context[2], ident)
                 else:
                     self.objects_page.pending = (*context, ident)
+        self.soloimage.restore(state['image_tools'])
         if self._help_center is not None:
             self._help_center.retranslate(language)
             self._help_center.refresh_settings(self.collect_settings())
@@ -679,6 +682,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.help_button.clicked.connect(lambda: self.show_help())
         self.help_menu = QtWidgets.QMenu(self.help_button)
         self.help_menu.addAction(tr("Application guide · F1"), lambda: self.show_help("getting_started"))
+        self.help_menu.addAction(tr("Find a command · Ctrl+Shift+P"), self.find_command)
         self.help_menu.addAction(tr("Parameter reference"), lambda: self.show_help("parameters"))
         self.help_menu.addAction(tr("Settings and recovery"), lambda: self.show_help("recovery"))
         self.database_action = self.help_menu.addAction(tr('Project database…'), self.open_project_database)
@@ -795,6 +799,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.model_evaluation = ModelEvaluationPage(self)
         self.segmentation_review.tiles.currentIndexChanged.connect(self.model_evaluation.workspace.sync_tiles)
         self.pages.addWidget(self.model_evaluation)
+        self.soloimage = SoLoImage(self)
+        self.pages.addWidget(self.soloimage)
+        self.segmentation_review.tile_changing.connect(self._update_layer_actions)
         self.open_analysis_object = self._button(tr('Open object'), self.objects_page.open_result)
         self.open_analysis_object.setEnabled(False)
         self.analytics.table.table.itemSelectionChanged.connect(self._update_analysis_target)
@@ -861,12 +868,33 @@ class MainWindow(QtWidgets.QMainWindow):
             badge.setAccessibleName(tr("Open help"))
             badge.installEventFilter(self)
         if not hasattr(self, "_help_shortcut"):
+            self._command_shortcut = QtGui.QShortcut(QtGui.QKeySequence("Ctrl+Shift+P"), self)
+            self._command_shortcut.activated.connect(self.find_command)
             self._help_shortcut = QtGui.QShortcut(QtGui.QKeySequence("F1"), self)
             self._help_shortcut.setContext(QtCore.Qt.ShortcutContext.WindowShortcut)
             self._help_shortcut.activated.connect(self._contextual_help)
             # An owned floating dock can match the same contextual F1 action.
             self._help_shortcut.activatedAmbiguously.connect(self._contextual_help)
         self._apply_reading_directions()
+
+    def find_command(self):
+        self.sidebar.setCurrentRow(self.pages.indexOf(self.soloimage))
+        if self.pages.currentWidget() is self.soloimage:
+            self.soloimage.query.setFocus()
+            self.soloimage.query.selectAll()
+
+    def _update_layer_actions(self, *_):
+        ready = self._project_selected and not (self._busy or self._reload_required or self._archiving)
+        self.source_layers.setEnabled(ready and self._preview_source_id is not None)
+        self.tile_layers.setEnabled(ready and bool(current_tile(self)[1]))
+        if self.pages.currentWidget() is self.soloimage:
+            self.soloimage.refresh()
+
+    def open_source_layers(self):
+        source = next((s for s in self.project.sources if s['id'] == self._preview_source_id), None)
+        if source:
+            settings = self.collect_settings()
+            open_layers(self, source=source, channel=settings['channel'], plane=settings['plane'], settings=settings)
 
     def _workspace(self, key):
         workspace = DockWorkspace(key, self.preferences)
@@ -1402,6 +1430,8 @@ class MainWindow(QtWidgets.QMainWindow):
         preview_actions = QtWidgets.QHBoxLayout()
         self.preparation_preview_note = self._note(tr('Select an image to view its source channel.'))
         preview_actions.addWidget(self.preparation_preview_note, 1)
+        self.source_layers = self._button(tr('Layers…'), self.open_source_layers)
+        preview_actions.addWidget(attach_help(self.source_layers, 'classic_layers'))
         preview_actions.addWidget(self._button(tr("Предпросмотр снимка"), self.preview_source))
         images_layout.addLayout(preview_actions)
         resolution_row = QtWidgets.QHBoxLayout()
@@ -1645,6 +1675,8 @@ class MainWindow(QtWidgets.QMainWindow):
         intro = QtWidgets.QHBoxLayout()
         stack.addLayout(intro)
         intro.addWidget(self.scope_label, 1)
+        self.tile_layers = self._button(tr('Layers…'), lambda: open_layers(self))
+        intro.addWidget(attach_help(self.tile_layers, 'classic_layers'))
         intro.addWidget(attach_help(self.detect_objects_button, 'measure_objects'))
         self.txt_bar = QtWidgets.QWidget()
         txt = QtWidgets.QHBoxLayout(self.txt_bar)
@@ -1864,6 +1896,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._request_quick_preview()
             if row == RESULTS:
                 self.analytics.ensure_plot()
+            if self.pages.currentWidget() is self.soloimage:
+                self.soloimage.refresh()
+                self.dataset_status.hide()
             if row == 2:
                 if self._dataset_error:
                     self._dataset_changed()
@@ -1994,6 +2029,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 button.ensurePolished()
                 button.setIcon(tool_icon(button, icon))
         self.theme_button.setText(tr("Светлая тема") if self._dark else tr("Тёмная тема"))
+        if self.pages.currentWidget() is self.soloimage:
+            self.soloimage.refresh()
 
     def _update_interface_scale(self):
         choice = str(self.preferences.value('appearance/scale', 'auto'))
@@ -2124,6 +2161,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._restore_preparation_previews()
         self._dataset_changed(preserve_overview=preserve_overview)
         self.model_evaluation.refresh(self.project)
+        self._update_layer_actions()
 
     def _load_settings(self, values=None):
         """Populate editors while retaining exact loaded values alongside rendered ones."""
@@ -2357,6 +2395,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if not self._refreshing:
                 self._restore_preparation_previews()
         if hasattr(self, 'whole_tiff_button'):
+            self.source_layers.setEnabled(source_id is not None and self._project_selected and not self._busy)
             self.whole_tiff_button.setEnabled(source_id is not None)
             self.combine_channels_button.setEnabled(source_id is not None)
             self.preparation_resolution.setEnabled(source_id is not None and self.process is None)
@@ -3827,6 +3866,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._update_import_buttons()
         self._update_analysis_target()
         self.project_menu_button.setEnabled(not busy)
+        self._update_layer_actions()
         self.preparation_resolution.setEnabled(not busy and self._preview_source_id is not None)
         self.preparation_quality.setEnabled(not busy and self._preview_source_id is not None)
         self.combine_channels_button.setEnabled(not busy and self._preview_source_id is not None)

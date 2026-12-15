@@ -21,6 +21,7 @@ from src.tile_edits import file_sha256
 from .export_safety import publish_new, require_export_folder
 from . import service
 from .file_revision import file_revision
+from .i18n import tr
 from .project import timestamp
 from .provenance import runtime_provenance
 from .storage_names import version_path
@@ -252,6 +253,16 @@ def document(grid, metadata, name, rois, settings):
                 settings=settings, rois=[_pack(r) for r in rois]))
 
 
+def snapshot_region(doc, row):
+    """Recover exactly the region that produced a row, preserving its packed snapshot."""
+    packed = next((item for item in doc['rois'] if item['id'] == row['roi_id']), None)
+    if packed is None or row['plane'] != doc['grid']['plane'] or row['channel'] not in doc['settings']['channels']:
+        raise ValueError(tr('This row does not belong to the measured region set.'))
+    roi = _unpack(packed.copy())
+    _validate(doc['grid'], roi)
+    return roi
+
+
 def _folder(project):
     folder = Path(project.workspace).resolve() / 'measurements' / 'Regions'
     if folder.resolve() != folder:
@@ -328,7 +339,7 @@ def load_set(project, path, grid, ref):
     return doc
 
 
-def export_csv(parent, doc, rows, profiles, cancelled=None, *, project=None):
+def export_csv(parent, doc, rows, profiles, cancelled=None, *, project=None, histogram=None):
     """Export the exact measured snapshot, even when the working selection changes later."""
     parent = require_export_folder(parent, project=project)
     target = version_path(parent, 'RegionMeasurements')
@@ -352,9 +363,27 @@ def export_csv(parent, doc, rows, profiles, cancelled=None, *, project=None):
                         row = dict(row, name="'" + label)
                     writer.writerow(row)
             files[name] = file_sha256(file)
-        _write(staged/'manifest.json', dict(snapshot=doc, files=files, methods=METHODS,
-               profile=dict(step='arc length <= 1 px', edges='exclude outside centers',
-                            mean='arithmetic mean of strip means'), runtime=runtime_provenance()))
+        manifest = dict(snapshot=doc, files=files, methods=METHODS,
+                        profile=dict(step='arc length <= 1 px', edges='exclude outside centers',
+                                     mean='arithmetic mean of strip means'), runtime=runtime_provenance())
+        if histogram is not None:
+            from .roi_channels import validate_histogram
+            row, = rows
+            validate_histogram(histogram, row)
+            key = ('roi_id', 'channel', 'plane')
+            identity = tuple(row[k] for k in key)
+            file = staged / 'histogram.csv'
+            with file.open('w', encoding='utf-8-sig', newline='') as out:
+                writer = csv.writer(out)
+                writer.writerow((*key, 'intensity_dn', 'count'))
+                for i, dn in enumerate(np.flatnonzero(histogram)):
+                    if i % 256 == 0:
+                        service._check_cancel(cancelled)
+                    writer.writerow((*identity, dn, histogram[dn]))
+            files[file.name] = file_sha256(file)
+            manifest['histogram'] = dict(zip(key, identity), levels=len(histogram),
+                                         method='native DN counts including zero, empty levels omitted')
+        _write(staged/'manifest.json', manifest)
         service._check_cancel(cancelled)
         require_export_folder(parent, project=project)
         publish_new(staged, target, project=project)

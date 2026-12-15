@@ -60,8 +60,10 @@ class MaskMeasurementHelpTests(unittest.TestCase):
                               '3 × 4', '14 px', '5 px', 'n − 1', 'π²/16', '8R', 'uint16', 'measurements.csv',
                               'measurements.xlsx', 'manifest.json', 'touches_source_edge', 'manual_added_px'):
                     self.assertIn(token, text)
-                for button in (panel.run_button, panel.open_button, panel.export_button):
+                for button in (panel.run_button, panel.open_button, panel.feret_button, panel.export_button):
                     self.assertIn(button.text(), text)
+                for token in ('1/12', '−2', 'excluded', 'area_px2_below_min'):
+                    self.assertIn(token, text)
 
     def test_related_topics_and_microscopy_export(self):
         for lang in ('en', 'ru', 'he'):

@@ -4,7 +4,7 @@ from collections import defaultdict
 import numpy as np
 
 from src.mask_metrics import METRIC_FIELDS
-from . import roi_canvas  # Register the same localised geometry names as the drawing tools.
+from . import roi_canvas, roi_text  # Register control labels before creating widgets.
 from .i18n import register_translations, tr
 from .mask_measurement_ui import _title
 from .qt import QtCore, QtGui, QtWidgets, Signal
@@ -138,7 +138,7 @@ class _Profile(QtWidgets.QWidget):
     def plot_rect(self):
         fm = self.fontMetrics()
         left = fm.horizontalAdvance('−65535.5') + fm.height() + 12
-        top = fm.height() + 8
+        top = 2*fm.height() + 8
         return QtCore.QRectF(left, top, max(1, self.width()-left-38),
                              max(1, self.height()-top-2*fm.height()-10))
 
@@ -208,6 +208,7 @@ class _Profile(QtWidgets.QWidget):
         if not self.samples:
             return
         p = QtGui.QPainter(self)
+        p.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
         rect = self.plot_rect()
         fm = self.fontMetrics()
         text = self.palette().color(QtGui.QPalette.ColorRole.WindowText)
@@ -218,14 +219,13 @@ class _Profile(QtWidgets.QWidget):
         readout = tr(_HINT)
         if self.cursor_index >= 0:
             s = self.samples[self.cursor_index]
-            readout = f"X {s['x']:.3f}   Y {s['y']:.3f}   ·   {s['distance_px']:.7g} px"
+            readout = f"X {s['x']:.3f}   Y {s['y']:.3f}\n{s['distance_px']:.7g} px"
             if self.physical:
                 readout += f"   /   {s['distance_um']:.7g} µm"
             readout += f"   ·   {s['intensity']:.7g} DN"
-        p.drawText(QtCore.QRectF(0, 0, self.width(), fm.height()+2), _ALIGN.AlignCenter, readout)
+        p.drawText(QtCore.QRectF(0, 0, self.width(), 2*fm.height()+2), _ALIGN.AlignCenter, readout)
         steps = 4 if rect.height() >= 4*fm.height() and rect.width() >= 300 else 2
         p.save()
-        p.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
         for i in range(steps + 1):
             x, y = rect.left() + rect.width()*i/steps, rect.bottom() - rect.height()*i/steps
             p.setPen(grid)
@@ -260,10 +260,80 @@ class _Profile(QtWidgets.QWidget):
         p.end()
 
 
+class _Locator(QtWidgets.QWidget):
+    """Map the selected profile sample to the matching channel's overview."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAccessibleName(tr('Preview channel'))
+        self.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
+        self.image = None
+        self.cursor_xy = None
+        self.path = QtGui.QPolygonF()
+        self.switch = QtWidgets.QPushButton()
+        self.switch.setAutoDefault(False)
+        self.switch.setToolTip(tr('Preview channel'))
+        QtWidgets.QVBoxLayout(self).addWidget(self.switch, alignment=_ALIGN.AlignCenter)
+
+    def set_preview(self, pixels, shape, channel):
+        raw = np.ascontiguousarray(pixels)
+        h, w = raw.shape
+        self.image = QtGui.QImage(raw.data, w, h, w, QtGui.QImage.Format.Format_Grayscale8).copy()
+        self.shape = shape
+        self.channel = channel
+
+    def set_path(self, points, channel):
+        self.cursor_xy = None
+        self.path = QtGui.QPolygonF()
+        self.setVisible(self.image is not None and bool(points))
+        if self.image is None or not points:
+            return
+        self.profile_channel = channel
+        self.switch.setVisible(channel != self.channel)
+        self.switch.setText(tr('Show C {channel}', channel=channel))
+        if channel == self.channel:
+            # Unlike area vertices, line coordinates denote pixel centres.
+            self.path = QtGui.QPolygonF([QtCore.QPointF(x + .5, y + .5) for x, y in points])
+        self.update()
+
+    def locate(self, x, y):
+        self.cursor_xy = (x, y) if x >= 0 and y >= 0 else None
+        self.update()
+
+    def paintEvent(self, event):
+        if self.path.isEmpty():
+            return
+        height, width = self.shape
+        bounds = self.path.boundingRect()
+        pad = max(5., max(bounds.width(), bounds.height()) / 6)
+        crop = bounds.adjusted(-pad, -pad, pad, pad).intersected(QtCore.QRectF(0., 0., width, height))
+        scale = min(self.width() / crop.width(), self.height() / crop.height())
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        p.translate(self.width()/2, self.height()/2)
+        p.scale(scale, scale)
+        p.translate(-crop.center())
+        p.setClipRect(crop)
+        p.drawImage(QtCore.QRectF(0., 0., width, height), self.image)
+        for color, weight in (('#132432', 3.5), ('#ffbf47', 1.8)):
+            p.setPen(QtGui.QPen(QtGui.QColor(color), weight / scale))
+            p.drawPolyline(self.path)
+        if self.cursor_xy is not None:
+            p.setClipping(False)
+            x, y = self.cursor_xy
+            centre = QtCore.QPointF(x + .5, y + .5)
+            for color, weight in (('#000000', 4), ('#68fff1', 2)):
+                p.setPen(QtGui.QPen(QtGui.QColor(color), weight / scale))
+                p.drawEllipse(centre, 6/scale, 6/scale)
+        p.end()
+
+
 class RoiResults(QtWidgets.QWidget):
     """Select a measured line/channel pair to inspect its original samples."""
 
     export_requested = Signal()
+    histogram_requested = Signal(object)
+    preview_requested = Signal(int)
     sample_hovered = Signal(float, float)
 
     def __init__(self, parent=None):
@@ -278,6 +348,10 @@ class RoiResults(QtWidgets.QWidget):
         self.toggle = QtWidgets.QCheckBox(tr('Intensity profile'))
         self.toggle.setChecked(True)
         actions.addWidget(self.toggle)
+        self.histogram_button = QtWidgets.QPushButton(tr('Intensity histogram…'))
+        self.histogram_button.setAutoDefault(False)
+        self.histogram_button.clicked.connect(self._histogram)
+        actions.addWidget(self.histogram_button)
         self.export_button = QtWidgets.QPushButton(tr('Export CSV…'))
         self.export_button.clicked.connect(lambda: self.export_requested.emit())
         actions.addWidget(self.export_button)
@@ -292,19 +366,29 @@ class RoiResults(QtWidgets.QWidget):
         layout.addWidget(self.table, 3)
         self.plot = _Profile(self)
         self.plot.sample_hovered.connect(self.sample_hovered)
-        layout.addWidget(self.plot, 2)
+        self.locator = _Locator(self)
+        self.sample_hovered.connect(self.locator.locate)
+        self.locator.switch.clicked.connect(lambda: self.preview_requested.emit(self.locator.profile_channel))
+        graph = QtWidgets.QHBoxLayout()
+        graph.addWidget(self.plot, 3)
+        graph.addWidget(self.locator, 1)
+        layout.addLayout(graph, 2)
         self.toggle.toggled.connect(self._display)
         self.table.selectionModel().currentRowChanged.connect(self._display)
         self.set_results([], [])
 
-    def set_results(self, rows, profiles):
+    def set_preview(self, pixels, shape, channel):
+        self.locator.set_preview(pixels, shape, channel)
+        self._display()
+
+    def set_results(self, rows, profiles, *, paths=None):
+        self._paths = paths or {}
         self._profiles = defaultdict(list)
         for sample in profiles:
             self._profiles[_key(sample)].append(sample)
         self.model.replace(rows)
         self.summary.setText(tr('{n} rows', n=len(rows)) if rows else tr('Measure regions to see results here.'))
         self.export_button.setEnabled(bool(rows))
-        self.toggle.setVisible(bool(profiles))
         header = self.table.horizontalHeader()
         for i, key in enumerate(self.model.fields):
             self.table.setColumnWidth(i, max(126 if key == 'name' else 82, header.sectionSizeHint(i) + 16))
@@ -320,6 +404,15 @@ class RoiResults(QtWidgets.QWidget):
         index = self.table.currentIndex()
         row = self.model.rows[index.row()] if index.isValid() else None
         samples = self._profiles.get(_key(row), []) if row else []
+        self.histogram_button.setVisible(row is not None and row['kind'] not in ('line', 'polyline'))
+        self.toggle.setVisible(bool(samples))
         self.toggle.setEnabled(bool(samples))
         self.plot.set_samples(samples if self.toggle.isChecked() else [])
         self.plot.setVisible(bool(self.plot.samples))
+        self.locator.set_path(self._paths.get(row['roi_id']) if self.plot.samples else None,
+                              row['channel'] if row else None)
+
+    def _histogram(self):
+        index = self.table.currentIndex()
+        if index.isValid():
+            self.histogram_requested.emit(self.model.rows[index.row()])

@@ -77,6 +77,18 @@ class MaskMeasurementWindowTests(unittest.TestCase):
         self.assertFalse(w.analytics.actions.itemAt(0).widget().isVisible())
         selected = tab.panel.visible_rows()[1]
         tab.panel.table.selectRow(1)
+        from src.desktop.mask_measurement_feret import FeretPreview
+        shown = []
+
+        def inspect(dialog):
+            dialog.show()
+            self.app.processEvents()
+            shown.append((dialog.windowTitle(), dialog.grab().isNull()))
+            dialog.accept()
+        self.assertTrue(tab.panel.feret_button.isEnabled())
+        with patch.object(FeretPreview, 'exec', inspect):
+            tab.panel.feret_button.click()
+        self.assertEqual(shown, [(f"Диаметры Фере · {selected['Tile_Name']} #{selected['Object_ID']}", False)])
         tab.panel.open_button.click()
         self.assertEqual(w.sidebar.currentRow(), OBJECTS)
         self.assertEqual(w.object_modes.currentIndex(), FEATURES)
@@ -86,6 +98,8 @@ class MaskMeasurementWindowTests(unittest.TestCase):
             tab.panel.run_button.click()
         self._wait(lambda: w.process is None)
         self.assertEqual(len(tab.panel.visible_rows()), 4)
+        tab.panel.table.selectRow(0)
+        self.assertFalse(tab.panel.feret_button.isEnabled())
         self.assertEqual(tab.versions.count(), 2)
         tab.versions.setCurrentIndex(1)
         self.assertEqual(len(tab.panel.visible_rows()), 2)

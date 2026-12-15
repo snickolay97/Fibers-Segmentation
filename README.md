@@ -42,6 +42,7 @@ This release includes source code and a Windows launcher. An independent bundled
 4. Open **Objects → Masks** to draw on the active tile in **Manual**. Choose **Automatic** to inspect measured masks or search for objects, or **SAM** for model proposals. For measured objects, use **Classes** for labels and **Features** to inspect one object. **Gallery** shows crops and a table for batch review.
 5. In **Results**, inspect **Charts** and the **Feature table** or export CSV, Excel and ML data. Select a table row and click **Open object** to inspect it in **Objects → Features**. **Export visible rows** uses the filters on this table.
 6. In **Models**, choose **Object classes**, **SAM masks**, **Instance segmentation** or **Pixel map** according to the output you need.
+7. In **SoLoImage**, compare image layers, browse a TIFF stack or replay a recipe. **Ctrl+Shift+P** searches commands by name and synonym in English, Russian and Hebrew. Select a row and press Enter. The note below the list explains any missing input.
 
 ### Safe saving and recovery
 
@@ -271,6 +272,31 @@ When a test split is unavailable, the split plan and chart show the reason and n
 
 The class catalog is shared with YOLO. IDs 0–4 retain the original numbering: `Sphere` means particle and `Curve` means fiber. Adhered objects is the additional class 5. `Class_Catalog_Version=2` records this mapping. Earlier manual labels are interpreted using their saved class key and migrated to these IDs on the next save; read-only viewing and export preserve the old label file.
 
+## SoLoImage
+
+Channel and plane indices start at zero. Local choices leave the Preparation parameters and checked batch intact.
+
+### Layers and particles
+
+1. Open **Source layers** or **Preparation → Layers…**. On a whole plane the former compares with factory preparation, the latter uses the current settings. For the active tile, choose **Objects → Masks → Automatic → Layers…**. Tile layers use the Objects selection independently of the source selector.
+2. Shift-drag a rectangle. Choose background correction, a filter and a threshold. A manual threshold uses an inclusive interval in signal units. Dark polarity selects its complement. Otsu, Li, Triangle and Yen are available. Use a manual range on constant images. You can also import a binary TIFF after checking the grid and position.
+3. Click **Calculate** and inspect the background, filter and overlay. Choose **Pin as A**, adjust B, select AND, OR, XOR or A − B and recalculate. Changing the ROI releases A. All operations use copies. Particles use 8 neighbors, hole filling uses 4-connected background. A tile seam alone never excludes a particle. Coverage includes all valid pixels within the ROI, even zeros.
+4. **Export layers…** creates `Classic_###` with TIFF drafts, a uint32 instance map, `particles.csv` and `manifest.json`. Excluded candidates have `instance_id=0`. Source pixels, protective masks, annotations and measurements remain intact. The working field including margins is limited to 8 million pixels. Choose a crop on larger sources and reduce the region or radius if the filter exceeds the computation limit.
+
+**Marker splitting** is available in the manual mask editor and 2D Microscopy. Select a connected mask, use **More tools → Split by markers** and click inside the two intended parts. Another click moves the nearest marker. Inspect both colors and the sum of areas. Esc cancels the preview. Confirm split creates two disjoint drafts covering every parent pixel. Review both shapes and classes again. Two markers can also split an isolated fiber.
+
+### Recipes
+
+After calculating a source preview, choose **Record recipe…** or open **SoLoImage → Recipes…**. Select the channel, plane and optionally a rectangle with exclusive X1 and Y1. Background subtraction, filtering and morphology are optional. JSON records the parameters in processing order. Recipes exclude external binary masks, two-layer calculations and executable macros.
+
+**Check files** validates the sources before export. Select the rows to process, then choose **Run checked…**. Object review is on by default. The limit is 10,000 retained candidates per file. Each `Recipe_###` folder holds `measurements.csv` with original signal statistics, a local `instances.tif` and `manifest.json` with ROI origin and per-source calibration. To resume, recheck and use the same export folder. Intact results are reused only for matching inputs, recipe and runtime. Use another folder to review approvals again.
+
+### TIFF stacks
+
+Choose **TIFF stacks** for a project TIFF or **Open TIFF from disk** to view an external stack without importing it. Check the series, axes and metadata. Set zero-based C, Z and T. Select maximum, mean, sum or median across Z, an XZ/YZ section or a point or rectangle profile across Z/T. Both range endpoints are included. Preview contrast is independent of stored values.
+
+Use a self-contained TIFF with explicit axes and one XY plane per page. Estimated working arrays are limited to 512 MiB. Median holds the selected planes in memory. **Export result…** creates `Stack_###` with a manifest and TIFF or profile CSV and `.roi`. Projections describe 2D signal. Check slice and channel alignment independently.
+
 ## Curved fiber measurements
 
 1. Select a single measured object under **Objects → Masks → Automatic**, then open **Features → Fiber…**. In **Regions…** you can also select an exact current object mask plus an optional line or polyline in the same channel. Verify the plane, channel and scale. Features prefers the recorded measurement scale, Regions its own calibration. Both can fall back to valid TIFF X/Y spacing or use pixels alone.
@@ -293,6 +319,8 @@ Open **Preparation → View whole image… → Regions…** on a registered sour
 
 **ImageJ exchange.** Use **Import…** and **ImageJ…** for points, straight lines, rectangles and simple integer polygons in `.roi` or ZIP. Confirm the association and check the overlay. Names, coordinates, C/Z/T or a linear stack index are preserved. Zero means unbound in ImageJ. Skipped shapes are reported. Keep ovals, polylines, exact masks and styling in a project set. Legacy contour JSON requires a matching image. Limits per measurement are 10,000 rows and 250,000 profile locations.
 
+For a point or area, select a result row and open **Intensity histogram…**. The plot groups values into up to 256 bins. CSV keeps exact frequencies of all observed levels, including zero. On a line profile, use the mouse or arrow keys to locate the sample on the image. **Show C** opens the measured channel. With calibration, **Scale bar PNG…** creates a separate RGB illustration with 8 bits per channel and a horizontal X scale bar.
+
 ## Measure saved masks
 
 1. In **Objects → Masks → Automatic**, select one or more objects on a tile. Switch to **Features → Measure selected…**. To process a whole dataset, use **Results → Measurements → Measure all…**.
@@ -303,9 +331,11 @@ Reports under `measurements/Extended/MaskMetrics_###` have independent project r
 
 **Conventions.** Pixel centres use zero-based source coordinates. Area counts mask pixels. Perimeter sums exposed cell sides including hole boundaries and is orientation-dependent. Consequently `4πA/P²` approaches 0.617 for large raster disks. Maximum and minimum Feret diameters use the convex hull of cell corners. The angle is counterclockwise from X, Y up, in [0°, 180°) and is blank for tied maximum directions. Physical units require a recorded calibration.
 
-Intensities come from the matching original TIFF or saved raw tile and include valid zero samples. Missing originals yield geometry only. Missing exact masks produce a skipped row with a reason. Even-sized medians average the two middle samples. The sample standard deviation is blank for one sample. These conventions, centroids, angles and perimeters can differ from ImageJ. In a clean ImageJ 1.54u9 process, use **Plugins → Macros → Run** with the [synthetic reference macro](tools/imagej_mask_reference.ijm). Its expected values are analytical predictions.
+Intensities come from the matching original TIFF or saved raw tile and include valid zero samples. Missing originals yield geometry only. Missing exact masks produce a skipped row with a reason. Even-sized medians average the two middle samples. The sample standard deviation is blank for one sample. These conventions, centroids, angles and perimeters can differ from ImageJ. In a clean ImageJ 1.54u9 process, use **Plugins → Macros → Run** with the [synthetic reference macro](tools/imagej_mask_reference.ijm). Its expected values are analytical predictions. The [headless ImageJ check](tools/check_imagej_reference.py) runs the Java API on four synthetic rectangles and six ROIs in both directions. It checks for expected differences in median, sample deviation, Feret angle and calibrated shape metrics.
 
 **Nuclei and cells.** Microscopy bundles also include `extended_measurements.csv`. Join to the existing `objects.csv` by `instance_id` in the same bundle. Region and TIFF edge flags are separate. The manual pixel count is unknown without a separate manual-addition mask.
+
+New reports that include Feret measurements support **Show Feret…**. The equivalent ellipse preserves area and the axis ratio from second moments of full pixel cells. Roundness is the minor/major ratio. The intensity-weighted center is undefined for zero total signal. Mode takes the smallest tied value. Skewness and excess kurtosis use population central moments and are blank for constant signal. The export manifest lists the objects hidden by filters and the corresponding reasons.
 
 ## Measurements and execution
 

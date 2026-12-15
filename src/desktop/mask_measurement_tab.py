@@ -42,6 +42,7 @@ class MeasurementTab(QtWidgets.QWidget):
         self.panel.run_all.connect(self.measure)
         self.panel.export_requested.connect(self._export)
         self.panel.object_requested.connect(self._open)
+        self.panel.feret_requested.connect(self._feret)
         self.host.objects_page.features.measure_button.clicked.connect(self._selected)
         page = self.host.analytics
         page.tabs.addTab(self, tr('Measurements'))
@@ -146,6 +147,26 @@ class MeasurementTab(QtWidgets.QWidget):
             return
         self.host._open_objects(FEATURES)
         self.host.objects_page.show_key(tile, ident)
+
+    def _feret(self, row):
+        from .mask_measurement_feret import FeretPreview
+        from .mask_measurement_inputs import feret_preview_mask
+
+        if self.host._busy:
+            return
+        if not self._current():
+            self._load()
+            return
+        try:
+            mask = feret_preview_mask(self.host.project, self.host.selected_dataset(), row)
+            dialog = FeretPreview(self, mask, row)
+        except (ValueError, KeyError, TypeError, OverflowError):
+            self.host._error(tr(service._BAD_REPORT))
+            return
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
 
     def _export(self):
         if self.host._busy:

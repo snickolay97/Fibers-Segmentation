@@ -19,7 +19,7 @@ from .provenance import runtime_provenance
 from .storage_names import filesystem_path, version_path
 
 
-_VERSION = 'pixel-cells-v1'
+_VERSION = 'pixel-cells-v2'
 _FORMAT = 'solodata-mask-measurements-v1'
 _IDENTITY = ('Tile_Name', 'Object_ID', 'status', 'reason')
 _FILTERS = ('area_px2', 'circularity', 'touches_source_edge')
@@ -72,6 +72,51 @@ def _fields(fields):
     return list(fields)
 
 
+def filter_reasons(rows, filters):
+    """Use identical inclusive limits and localized search in the UI and export audit."""
+    query = filters.get('search', '')
+    status, edge = filters.get('status'), filters.get('touches_source_edge')
+    if (not isinstance(query, str) or status not in (None, 'ok', 'geometry_only', 'rejected')
+            or edge is not None and type(edge) is not bool):
+        raise ValueError(tr(_INVALID))
+    limits = {}
+    for key, field in (('area', 'area_px2'), ('circularity', 'circularity')):
+        low, high = filters.get(key + '_min'), filters.get(key + '_max')
+        if low is None and high is None:
+            continue
+        maximum = 1 if key == 'circularity' else math.inf
+        for bound in (low, high):
+            if bound is not None and (type(bound) not in (float, int)
+                    or key == 'area' and type(bound) is not int or not math.isfinite(bound)):
+                raise ValueError(tr(_INVALID))
+        low = 0 if low is None else low
+        high = maximum if high is None else high
+        if not 0 <= low <= high <= maximum:
+            raise ValueError(tr(_INVALID))
+        limits[field] = low, high
+    query = query.strip().casefold()
+    reasons = {r['reason'] for r in rows if r.get('reason')} if query else set()
+    matching = {s for s in reasons if any(query in tr(s, lang).casefold() for lang in ('en', 'ru', 'he'))}
+    for row in rows:
+        excluded = []
+        if status and row['status'] != status:
+            excluded.append('status')
+        if edge is not None and row.get('touches_source_edge') != edge:
+            excluded.append('touches_source_edge')
+        for key, (low, high) in limits.items():
+            value = row.get(key)
+            if value is None:
+                excluded.append(key + '_missing')
+            elif value < low:
+                excluded.append(key + '_below_min')
+            elif value > high:
+                excluded.append(key + '_above_max')
+        if (query and query not in row['Tile_Name'].casefold() and query not in str(row['Object_ID'])
+                and row.get('reason') not in matching):
+            excluded.append('search')
+        yield row, excluded
+
+
 def _write_json(path, document):
     with path.open('w', encoding='utf-8') as stream:
         json.dump(document, stream, ensure_ascii=False, allow_nan=False, indent=2)
@@ -84,6 +129,19 @@ def _directory(project):
     if target.resolve() != target:
         raise ValueError(tr(_BAD_REPORT))
     return target
+
+
+def _validate_overlay(overlay):
+    if (not isinstance(overlay, dict) or type(overlay['tied']) is not bool
+            or not isinstance(overlay['supports'], list) or len(overlay['supports']) != 2):
+        raise ValueError
+    for segment in [overlay['maximum'], overlay['minimum'], *overlay['supports']]:
+        if not isinstance(segment, list) or len(segment) != 2:
+            raise ValueError
+        for point in segment:
+            if (not isinstance(point, list) or len(point) != 2
+                    or any(type(x) not in (int, float) or not abs(x) <= 2**31 for x in point)):
+                raise ValueError
 
 
 def read_report(project, dataset, report_id=None):
@@ -114,6 +172,8 @@ def read_report(project, dataset, report_id=None):
                     row['status'] not in ('ok', 'geometry_only', 'rejected') or
                     type(row['reason']) is not str or not isinstance(row['provenance'], dict)):
                 raise ValueError
+            if 'feret_overlay' in row['provenance']:
+                _validate_overlay(row['provenance']['feret_overlay'])
             for key in (*fields, *_FILTERS):
                 value = row[key]
                 if value is not None and (not isinstance(value, (int, float)) or not math.isfinite(value)):
@@ -147,6 +207,7 @@ def measure_masks(project, dataset_id, expected_signature, fields, object_keys=N
     service._event(progress, 'measure_masks', '', current=0, total=total)
     for row in iter_measurements(project, dataset, rows, selected, snapshots=snapshots,
                                  include_intensity=bool(set(columns).intersection(INTENSITY_FIELDS)),
+                                 save_calipers=any(k.startswith('feret_') for k in columns),
                                  cancelled=cancelled):
         service._check_cancel(cancelled)
         measures.append({k: row[k] for k in kept})
@@ -220,7 +281,15 @@ def export_measurements(project, dataset_id, report_id, destination, object_keys
     if object_keys is None or not isinstance(filters, dict):
         raise ValueError(tr(_INVALID))
     chosen = _selection(report['rows'], object_keys)
-    rows = [r for r in report['rows'] if _key(r) in chosen]
+    rows, excluded = [], []
+    for row, reasons in filter_reasons(report['rows'], filters):
+        if _key(row) in chosen:
+            if reasons:
+                raise ValueError(tr(_INVALID))
+            rows.append(row)
+        else:
+            excluded.append(dict(Tile_Name=row['Tile_Name'], Object_ID=row['Object_ID'],
+                                 reasons=reasons or ['not_selected']))
     if len(rows) >= 1_048_576:
         raise ValueError(tr('Too many rows for one Excel sheet. Export CSV instead.'))
     fields = [*_IDENTITY, *report['fields']]
@@ -251,7 +320,7 @@ def export_measurements(project, dataset_id, report_id, destination, object_keys
         service._check_cancel(cancelled)
         # Exclude file revision tokens and paths for unrelated objects from portable exports.
         portable = {k: v for k, v in report.items() if k not in ('inputs', 'rows')}
-        portable.update(format='solodata-mask-export-v1', filters=filters, rows=rows,
+        portable.update(format='solodata-mask-export-v1', filters=filters, rows=rows, excluded=excluded,
                         total_before_filter=len(report['rows']), exported_at=timestamp(),
                         files={path.name: file_sha256(path) for path in (csv_path, book_path)})
         _write_json(bundle / 'manifest.json', portable)

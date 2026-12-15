@@ -327,6 +327,12 @@ class TrainingGestures(QtCore.QObject):
                         e._refresh()
                         break
                 return False
+            if tool == 'split_markers':
+                try:
+                    e._place_split_marker(p)
+                except Exception as error:
+                    e._error(error)
+                return True
             if tool in ('positive', 'negative'):
                 if tool == 'positive' and (not e.session.valid[p[1], p[0]] or e.session.ignore[p[1], p[0]]):
                     e.record_prompt_effort('point_invalid', point_xy=p, label=1, reason='invalid_pixels')

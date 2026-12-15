@@ -99,9 +99,11 @@ class ParameterWheelTests(unittest.TestCase):
             external.deleteLater()
 
     def test_real_application_protects_rebuilt_and_floating_controls(self):
+        from src.desktop.i18n import get_language, set_language
         from src.desktop.main_window import MainWindow
         from src.desktop.project import Project
         from src.desktop.widgets import image_pool
+        self.addCleanup(set_language, get_language())
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             preferences = QtCore.QSettings(str(root / 'ui.ini'), QtCore.QSettings.Format.IniFormat)
@@ -130,6 +132,14 @@ class ParameterWheelTests(unittest.TestCase):
                     window.tile_quality.setFocus()
                     self.wheel(window.tile_quality)
                     self.assertEqual(window.tile_quality.currentIndex(), mode)
+                    window.find_command()
+                    channel = window.soloimage.channel
+                    channel.setEnabled(True)
+                    channel.setRange(0, 3)
+                    channel.setValue(1)
+                    channel.setFocus()
+                    self.wheel(channel)
+                    self.assertEqual(channel.value(), 1)
                     self.assertIs(window._parameter_wheel_guard, guard)
             finally:
                 window.close()

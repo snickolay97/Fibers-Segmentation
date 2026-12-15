@@ -70,7 +70,8 @@ class DesktopTests(unittest.TestCase):
 
     def test_empty_project_and_settings_are_valid_without_processing(self):
         from src.app_settings import PipelineSettings
-        self.assertEqual(self.window.pages.count(), 6)
+        self.assertEqual(self.window.pages.count(), 7)
+        self.assertIs(self.window.pages.widget(6), self.window.soloimage)
         self.assertEqual(self.window.sidebar.count(), self.window.pages.count())
         self.assertIs(self.window.pages.widget(4), self.window.analytics)
         self.assertIs(self.window.pages.widget(5), self.window.model_evaluation)

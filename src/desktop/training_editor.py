@@ -37,6 +37,11 @@ from .tile_pixels import read_original_tile_region, tile_origin, tile_source_set
 from .widgets import ImageViewer, image_pool
 
 
+_SPLIT_TOOLS = ('split_line', 'trace_fiber', 'split_markers')
+_MARKER_HINT = 'Select a mask and click inside each touching particle. Esc cancels.'
+_SPLIT_COLORS = ((30, 195, 240), (252, 114, 55))
+
+
 def annotation_targets(project, *, microscopy=False):
     """List explicit TIFF selections and included, active native tiles."""
     result = [(source_display_name(source, number), dict(kind='source', id=source['id']))
@@ -277,6 +282,7 @@ class TrainingEditor(QtWidgets.QDialog):
         self._proposal = None
         self._split_preview = None
         self._split_overlay = None
+        self._split_marks = []
         self._attempt = None
         self._proposals = []
         self._proposal_provenance = {}
@@ -462,6 +468,10 @@ class TrainingEditor(QtWidgets.QDialog):
         brush_row.setContentsMargins(0, 0, 0, 0)
         brush_row.addWidget(QtWidgets.QLabel(tr('Width (native px)'))); brush_row.addWidget(self.brush)
         controls.addWidget(self.brush_controls)
+        self.apply_split = self._button('Confirm separation', self._commit_split)
+        self.cancel_split = self._button('Cancel separation', self._discard_split)
+        controls.addWidget(self.apply_split)
+        controls.addWidget(self.cancel_split)
         self._build_sam(settings, controls)
         if self.guide and not embedded:
             self.guide.add_intro(controls)
@@ -525,8 +535,6 @@ class TrainingEditor(QtWidgets.QDialog):
         self.confirm_button.setHidden(microscopy)
         if microscopy:
             action_help(self.shape_button, self._help_topic, 'Export confirmed shapes and measurements from the original TIFF region.')
-        self.apply_split = self._button('Confirm separation', self._commit_split)
-        controls.addWidget(self.apply_split)
         self.merge_button = self._button('Merge marked objects', self._merge_objects)
         extra = controls
         if not microscopy:
@@ -710,6 +718,8 @@ class TrainingEditor(QtWidgets.QDialog):
         install_parameter_wheel_guard(self)
         if self.guide:
             self.guide.connect_editor()
+        # Restoring a profile emits signals that update all drawing and split controls.
+        self._load_model_preferences()
         self._target_changed()
         try:
             if not microscopy and not embedded:
@@ -884,6 +894,7 @@ class TrainingEditor(QtWidgets.QDialog):
             ('ignore', 'Exclude pixels from training', 'edit', '', ''),
             ('unignore', 'Clear pixel exclusion', 'erase', '', ''),
             ('split_line', 'Split with a line', 'edit', '', ''),
+            ('split_markers', 'Split by markers', 'edit', '', ''),
             ('trace_fiber', 'Trace one crossing fiber', 'edit', '', ''),
         )
         for key, title, icon, label, shortcut in tools:
@@ -924,6 +935,8 @@ class TrainingEditor(QtWidgets.QDialog):
         self._set_tool(tool)
         if tool != 'select':
             self.tabs.setCurrentIndex(0)
+        if tool in _SPLIT_TOOLS:
+            self.tabs.widget(0).verticalScrollBar().setValue(0)
 
     def _spin(self, low, high, value):
         spin = ParameterSpinBox(); spin.setRange(low, high); spin.setValue(value)
@@ -1225,6 +1238,9 @@ class TrainingEditor(QtWidgets.QDialog):
         self.snapshot_viewer.raise_()
 
     def _discard_split(self):
+        if self._split_marks:
+            self._remove_items(self._split_marks)
+            self.status.setText(tr(_MARKER_HINT))
         if self._split_overlay is not None:
             try:
                 self.viewer.scene.removeItem(self._split_overlay)
@@ -1233,6 +1249,51 @@ class TrainingEditor(QtWidgets.QDialog):
         self._split_preview = self._split_overlay = None
         if hasattr(self,'apply_split'):
             self.apply_split.setEnabled(False)
+            self.cancel_split.setEnabled(False)
+
+    def _place_split_marker(self, point):
+        """Stage one seed, then let each new click move the nearer of two seeds."""
+        from .segmentation_split import split_by_markers
+        ident = self.session.selected_id
+        if ident is None or self._proposal is not None:
+            raise ValueError(tr(_MARKER_HINT))
+        if ident in self.pair.edit_masks.hidden:
+            self.pair.edit_masks.show_object(ident)
+        mask = self.session.objects[ident]['mask']
+        if not mask[point[1], point[0]]:
+            raise ValueError(tr('Choose two different pixels inside the selected mask.'))
+        if np.any(mask & (~self.session.valid | self.session.ignore)):
+            raise ValueError(tr('The mask includes excluded pixels. Check the exclusions before splitting.'))
+        markers = []
+        if self._split_preview:
+            session, parent, _, previous = self._split_preview
+            if session is self.session and ident == parent:
+                markers = list(previous.get('markers_xy', ()))
+        if len(markers) < 2:
+            markers.append(list(point))
+        else:
+            nearest = min(range(2), key=lambda i: math.dist(point, markers[i]))
+            markers[nearest] = list(point)
+        if len(markers) == 1:
+            # Block publication and grid changes even while waiting for the second click.
+            self._discard_split()
+            self._split_preview = (self.session, ident, [], dict(markers_xy=markers))
+            self.cancel_split.setEnabled(True)
+            self.status.setText(tr('Click inside the second particle. Esc cancels.'))
+        else:
+            children, geometry = split_by_markers(mask, markers)
+            self.record_mask_effort('split_preview', object_id=ident, points_xy=markers, tool='split_markers')
+            self._show_split(ident, children, geometry)
+            a, b = (int(child.sum()) for child in children)
+            self.status.setText(tr('Blue {a} + orange {b} = {total} px. Click to move the nearest marker, confirm or cancel (Esc).',
+                                   a=a, b=b, total=a+b))
+        for (x, y), color in zip(markers, _SPLIT_COLORS):
+            mark = self.viewer.scene.addEllipse(-5, -5, 10, 10, QtGui.QPen(QtGui.QColor('black'), 2),
+                                                QtGui.QBrush(QtGui.QColor(*color)))
+            mark.setFlag(QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
+            mark.setPos((x+.5)*self.annotation_scale, (y+.5)*self.annotation_scale)
+            mark.setZValue(5)
+            self._split_marks.append(mark)
 
     def _preview_split(self, points, trace_width=None, *, gesture_ms=None):
         from .segmentation_split import split_by_trace, split_with_line
@@ -1242,23 +1303,27 @@ class TrainingEditor(QtWidgets.QDialog):
                               split_by_trace(mask, points, trace_width))
         if gesture_ms is not None:
             geometry['gesture_ms'] = gesture_ms
+        self._show_split(ident, children, geometry)
+        self.status.setText(tr('Check both colored parts. Confirm separation or draw the line again.'))
+
+    def _show_split(self, ident, children, geometry):
         self._discard_split()
         self._split_preview = (self.session, ident, children, geometry)
-        h, w = mask.shape
+        h, w = children[0].shape
         rgba = np.zeros((h,w,4),np.uint8)
-        rgba[children[0]] = (30,195,240,195)
-        rgba[children[1]] = (252,114,55,195)
+        for child, color in zip(children, _SPLIT_COLORS):
+            rgba[child] = (*color, 195)
         image = QtGui.QImage(rgba.tobytes(),w,h,w*4,QtGui.QImage.Format.Format_RGBA8888).copy()
         self._split_overlay = self.viewer.scene.addPixmap(QtGui.QPixmap.fromImage(image))
         self._split_overlay.setScale(self.annotation_scale)
         self._split_overlay.setZValue(4)
         self.apply_split.setEnabled(True)
-        self.status.setText(tr('Check both colored parts. Confirm separation or draw the line again.'))
+        self.cancel_split.setEnabled(True)
 
     def _commit_split(self):
         if self._split_preview:
             session, ident, children, geometry = self._split_preview
-            if self.session is session and session.selected_id == ident:
+            if children and self.session is session and session.selected_id == ident:
                 self._feedback_action(self._replace_effort_objects, [ident], children, 'split', geometry)
 
     def _merge_objects(self):
@@ -1717,7 +1782,9 @@ class TrainingEditor(QtWidgets.QDialog):
             self.status.setText(sam_hint)
         elif tool == 'trace_fiber':
             self.status.setText(trace_hint)
-        elif self.status.text() in (sam_hint, trace_hint):
+        elif tool == 'split_markers':
+            self.status.setText(tr(_MARKER_HINT))
+        elif self.status.text() in (sam_hint, trace_hint, tr(_MARKER_HINT)):
             self.status.clear()
 
     def _sync_tools(self, *_):
@@ -1726,6 +1793,8 @@ class TrainingEditor(QtWidgets.QDialog):
         measuring = self.viewer.measurement_active
         if measuring:
             self.gestures.cancel()
+            if self._split_marks:
+                self._discard_split()
         tool = self.tools.currentData()
         action = self._tool_actions.get(tool) if not measuring else None
         checked = self._tool_group.checkedAction()
@@ -1748,8 +1817,10 @@ class TrainingEditor(QtWidgets.QDialog):
                                       or bool(self._proposals) or self.sam_mode.currentData() != 'interactive')
         self.contour_button.setVisible(self.viewer.polygon.active or self.viewer.polygon.closed)
         self.contour_button.setEnabled(bool(self.session and self.viewer.polygon.closed))
-        self.apply_split.setVisible(tool in ('split_line', 'trace_fiber'))
-        self.apply_split.setEnabled(self._split_preview is not None)
+        self.apply_split.setVisible(tool in _SPLIT_TOOLS)
+        self.apply_split.setEnabled(bool(self._split_preview and self._split_preview[2]))
+        self.cancel_split.setVisible(tool in _SPLIT_TOOLS)
+        self.cancel_split.setEnabled(self._split_preview is not None)
         if self.guide:
             self.guide.refresh()
         for shortcut in getattr(self, '_shortcuts', ())[:3]:
@@ -1766,6 +1837,9 @@ class TrainingEditor(QtWidgets.QDialog):
         self._dirty = True; self._refresh()
 
     def undo(self):
+        if self._split_marks:
+            self._discard_split()
+            return
         if self._proposal is not None and self._proposal_undo:
             self._proposal_redo.append(self._proposal.copy()); self._proposal = self._proposal_undo.pop()
             self._proposals[self.proposal_list.currentIndex()] = self._proposal.copy()
@@ -2382,7 +2456,6 @@ class TrainingEditor(QtWidgets.QDialog):
         self.device.currentIndexChanged.connect(self._sam_changed)
         self.sam_mode.currentIndexChanged.connect(self._sam_mode_changed)
         self._model_modes()
-        self._load_model_preferences()
 
     def _browse_sam(self, field):
         if field is self.sam_checkpoint and self.sam_profile.currentData()[0] == 'sam3':
@@ -2830,6 +2903,8 @@ class TrainingEditor(QtWidgets.QDialog):
             self._paused_proposal = None
         self._proposal = (self._proposals[i].copy() if self.annotation_mode != 'manual'
                           and 0 <= i < len(self._proposals) else None)
+        if self._proposal is not None and self._split_marks:
+            self._discard_split()
         if self.session and 0 <= i < len(self.session.pending_proposals):
             self._proposal_provenance=deepcopy(self.session.pending_proposals[i]['provenance'])
         self._proposal_undo, self._proposal_redo = [], []

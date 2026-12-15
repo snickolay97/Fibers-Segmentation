@@ -28,6 +28,7 @@ venv/
 !/docs/SOLODATA_RELEASE_2026-10-29_RU.md
 !/docs/SOLODATA_RELEASE_2026-11-11_RU.md
 !/docs/DATABASE_RESEARCH_2026-11-11_RU.md
+!/docs/SoLoData_ImageJ_Plan_RU.md
 /test/Fiber Detection.py
 
 # Allow only the reviewed agent configuration files.

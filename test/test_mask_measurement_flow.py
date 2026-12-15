@@ -12,6 +12,7 @@ import numpy as np
 from src.app_settings import PipelineCancelled, PipelineSettings
 from src.block2_slicer import SmartSlicer
 from src.desktop import mask_measurements as metrics, service
+from src.desktop.mask_measurement_inputs import feret_preview_mask
 from src.desktop.project import Project
 
 
@@ -53,6 +54,46 @@ class MeasurementFlowTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             service.execute_action(self.project, export)
         self.assertFalse(list(Path(other.workspace).glob('MaskMeasurements_*')))
+
+    def test_calipers_and_extra_fields_survive_reload_and_missing_original(self):
+        columns = ['feret_min_px', 'ellipse_major_px', 'roundness', 'intensity_mode', 'intensity_center_x']
+        service.execute_action(self.project, dict(self.request, fields=columns))
+        project = Project.load(self.project.path)
+        dataset = project.get_dataset('one')
+        report = metrics.read_report(project, dataset)
+        self.assertEqual(report['method_version'], 'pixel-cells-v2')
+        row = report['rows'][0]
+        self.assertEqual(row['status'], 'geometry_only')
+        self.assertAlmostEqual(row['roundness'], 8/12)
+        self.assertIsNone(row['intensity_mode'])
+        self.assertIsNone(row['intensity_center_x'])
+        self.assertTrue(row['provenance']['feret_overlay']['tied'])
+        mask = feret_preview_mask(project, dataset, row)
+        self.assertEqual(mask.shape, (12, 8))
+        self.assertTrue(mask.all())
+        folder = Path(dataset['results_dir']) / 'verification_masks'
+        entry = json.loads((folder/'object_locations.json').read_bytes())['objects'][0]
+        (folder / entry['mask']).write_bytes(b'changed')
+        with self.assertRaises(ValueError):
+            feret_preview_mask(project, dataset, row)
+
+    def test_audit_tracks_each_hidden_identity_and_all_filter_reasons(self):
+        report = service.execute_action(self.project, self.request)
+        tile = self.keys[0][0]
+        export = dict(action='export_mask_measurements', dataset_id='one', report_id=report['report_id'],
+                      destination=str(self.root), object_keys=[k for k in self.keys if k[0] == tile],
+                      filters={'search': tile})
+        folder = Path(service.execute_action(self.project, export)['path'])
+        saved = json.loads((folder/'manifest.json').read_bytes())
+        self.assertEqual(saved['excluded'], [dict(Tile_Name=t, Object_ID=i, reasons=['search'])
+                                              for t, i in self.keys if t != tile])
+        self.assertEqual(len(saved['rows']), len(export['object_keys']))
+        self.assertEqual(len(metrics.read_report(self.project, self.ds)['rows']), 4)
+        rejected = list(metrics.filter_reasons(saved['rows'], dict(area_min=97, circularity_max=.1,
+                                                                  touches_source_edge=True)))
+        self.assertEqual(rejected[0][1], ['touches_source_edge', 'area_px2_below_min', 'circularity_above_max'])
+        with self.assertRaises(ValueError):
+            service.execute_action(self.project, dict(export, filters={'area_min': 97}))
 
     def test_selected_across_tiles_reload_filter_and_export(self):
         from openpyxl import load_workbook

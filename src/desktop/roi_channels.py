@@ -1,4 +1,5 @@
 """Read-only measurements of source-grid ROIs across registered TIFF channels."""
+from contextlib import contextmanager
 import math
 from numbers import Integral
 from xml.etree import ElementTree as ET
@@ -174,19 +175,42 @@ def _bindings(rois, info, plane, digest):
     return channels
 
 
+def _histogram(crop, mask, cancelled):
+    """Count native DNs in row bands, including all valid zero samples."""
+    counts = np.zeros(1 << (8 * crop.itemsize), dtype=np.int64)
+    step = max(1, 1_000_000 // crop.shape[1])
+    for start in range(0, crop.shape[0], step):
+        _check_cancel(cancelled)
+        band = slice(start, start + step)
+        occupied = crop[band][mask[band]]
+        counts += np.bincount(occupied, minlength=len(counts))
+    return counts
+
+
+def _area(roi, shape):
+    try:
+        x, y, mask = raster(roi, shape)
+    except ValueError as error:
+        raise ValueError(tr(_INPUT)) from error
+    manual = roi.get('manual_added') if roi['kind'] == 'mask' else None
+    if manual is not None:
+        if (not isinstance(manual, np.ndarray) or manual.dtype != np.bool_
+                or manual.shape != roi['mask'].shape or np.any(manual & ~roi['mask'])):
+            raise ValueError(tr(_INPUT))
+        # raster trims empty padding; trim the evidence layer by precisely the same offset.
+        dx, dy = x - roi['origin'][0], y - roi['origin'][1]
+        manual = manual[dy:dy+mask.shape[0], dx:dx+mask.shape[1]]
+    return x, y, mask, manual
+
+
 def _measure(owner, info, rois, channels, plane, alignment, scales, width, interpolation, cancelled):
     rows, samples = [], []
     shape = (info['height'], info['width'])
-    if list(owner.shape) != info['shape'] or owner.dtype.newbyteorder('=') != np.dtype(info['dtype']):
-        raise ValueError(tr(_GRID))
     for roi in rois:
         _check_cancel(cancelled)
         is_line = roi['kind'] in ('line', 'polyline')
         if not is_line:
-            try:
-                x, y, mask = raster(roi, shape)
-            except ValueError as error:
-                raise ValueError(tr(_INPUT)) from error
+            x, y, mask, manual = _area(roi, shape)
         for channel in channels:
             _check_cancel(cancelled)
             image = tiff_plane(owner, info, channel, plane)
@@ -203,7 +227,7 @@ def _measure(owner, info, rois, channels, plane, alignment, scales, width, inter
                 else:
                     crop = image[y:y+mask.shape[0], x:x+mask.shape[1]]
                     row.update(mask_metrics(mask, origin_xy=(x, y), source_shape=shape,
-                                            pixel_size_xy_um=scales, image=crop))
+                                            pixel_size_xy_um=scales, image=crop, manual_added=manual))
             except ValueError as error:
                 raise ValueError(tr(_INPUT)) from error
             if is_line:
@@ -228,6 +252,38 @@ def measure_rois(path, plane, rois, channels, *, source_sha256, pixel_size_xy_um
     A known conflict, invalid selection or changed source raises ValueError.
     A cancellation or failed check returns no partial measurements.
     """
+    with _verified_source(path, plane, rois, channels, source_sha256, alignment_confirmed, cancelled) as source:
+        return _measure(*source, pixel_size_xy_um, width, interpolation, cancelled)
+
+
+def region_histogram(path, roi, row, *, source_sha256, cancelled=None):
+    """Recheck the selected ROI/channel without retaining a dense array for every row."""
+    if (roi['kind'] in ('line', 'polyline') or roi['kind'] != row['kind']
+            or roi['id'] != row['roi_id'] or roi['creation_channel'] != row['creation_channel']):
+        raise ValueError(tr(_INPUT))
+    with _verified_source(path, row['plane'], (roi,), (row['channel'],), source_sha256,
+                          row['alignment'] == 'user_confirmed', cancelled) as source:
+        owner, info, _, channels, plane, _ = source
+        image = tiff_plane(owner, info, channels[0], plane)
+        if image.shape != (info['height'], info['width']):
+            raise ValueError(tr(_GRID))
+        x, y, mask, _ = _area(roi, image.shape)
+        counts = _histogram(image[y:y+mask.shape[0], x:x+mask.shape[1]], mask, cancelled)
+    validate_histogram(counts, row)
+    return counts
+
+
+def validate_histogram(counts, row):
+    """Reject mismatches with the native signal statistics in the measured row."""
+    if (counts.shape not in ((256,), (65536,)) or counts.dtype.kind not in 'iu'
+            or np.any(counts < 0) or int(counts.sum()) != row['intensity_count']
+            or int(counts @ np.arange(len(counts), dtype=np.int64)) != row['intensity_sum']):
+        raise ValueError(tr(_SOURCE))
+
+
+@contextmanager
+def _verified_source(path, plane, rois, channels, source_sha256, alignment_confirmed, cancelled):
+    """Ensure the same grid, alignment and file checks for both measurement and histogram."""
     _check_cancel(cancelled)
     try:
         rois, channels = tuple(rois), tuple(channels)
@@ -260,12 +316,12 @@ def measure_rois(path, plane, rois, channels, *, source_sha256, pixel_size_xy_um
     except (ValueError, KeyError, IndexError) as error:
         raise ValueError(tr(_GRID)) from error
     try:
-        result = _measure(owner, info, rois, channels, plane, alignment, pixel_size_xy_um,
-                          width, interpolation, cancelled)
+        if list(owner.shape) != info['shape'] or owner.dtype.newbyteorder('=') != np.dtype(info['dtype']):
+            raise ValueError(tr(_GRID))
+        yield owner, info, rois, channels, plane, alignment
     finally:
         _close_mapping(owner)
     _check_cancel(cancelled)
     if file_sha256(path) != source_sha256 or file_revision(path) != before:
         raise ValueError(tr(_SOURCE))
     _check_cancel(cancelled)
-    return result

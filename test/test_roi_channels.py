@@ -10,7 +10,7 @@ import numpy as np
 import tifffile
 
 from src.app_settings import PipelineCancelled
-from src.desktop.roi_channels import AlignmentRequired, PROFILE_FIELDS, ROI_FIELDS, measure_rois
+from src.desktop.roi_channels import AlignmentRequired, PROFILE_FIELDS, ROI_FIELDS, measure_rois, region_histogram
 
 
 class RoiChannelTests(unittest.TestCase):
@@ -73,6 +73,51 @@ class RoiChannelTests(unittest.TestCase):
         self._write(positions=dict(PositionX=[0] * 4, PositionY=[0] * 4))
         with self.assertRaises(AlignmentRequired):
             self._run()
+
+    def test_histogram_reads_native_channel_and_omits_mask_holes(self):
+        self.array[1, 1, 1, :4] = [256, 257, 257, 0]
+        self._write()
+        roi = dict(self.box, kind='mask', creation_channel=0, origin=[0, 0],
+                   mask=np.array([[1, 0, 1, 1], [1, 1, 1, 1]], bool))
+        rows, _ = self._run([roi], alignment_confirmed=True)
+        counts = region_histogram(self.path, roi, rows[1], source_sha256=self.sha)
+        self.assertEqual(len(counts), 65536)
+        self.assertEqual(counts.sum(), 7)
+        self.assertEqual(counts[[0, 256, 257, 511, 512, 65535]].tolist(), [2, 1, 2, 0, 1, 1])
+        with self.assertRaises(PipelineCancelled):
+            region_histogram(self.path, roi, rows[1], source_sha256=self.sha, cancelled=lambda: True)
+        for row in (dict(rows[1], intensity_sum=1), dict(rows[1], roi_id='other')):
+            with self.assertRaises(ValueError):
+                region_histogram(self.path, roi, row, source_sha256=self.sha)
+        with self.assertRaises(AlignmentRequired):
+            region_histogram(self.path, roi, dict(rows[1], alignment='single_channel'), source_sha256=self.sha)
+        self._write(data=np.zeros_like(self.array))
+        with self.assertRaises(ValueError):
+            region_histogram(self.path, roi, rows[1], source_sha256='0' * 64)
+
+    def test_single_point_histogram_uses_native_8_bit_levels(self):
+        self._write(data=self.array.astype(np.uint8))
+        rows, _ = self._run([self.point, self.line], channels=[0])
+        counts = region_histogram(self.path, self.point, rows[0], source_sha256=self.sha)
+        self.assertEqual(len(counts), 256)
+        self.assertEqual((counts.sum(), counts[160]), (1, 1))
+        with self.assertRaises(ValueError):
+            region_histogram(self.path, self.line, rows[1], source_sha256=self.sha)
+
+    def test_manual_layer_uses_the_same_tight_crop_and_preserves_unknowns(self):
+        self._write()
+        mask = np.array([[0, 0, 0], [0, 1, 1], [0, 1, 0]], bool)
+        manual = np.zeros_like(mask)
+        manual[1, 2] = True
+        roi = dict(self.point, kind='mask', points=[], origin=[-1, -1], mask=mask)
+        rows, _ = self._run([roi, dict(roi, id='edited', manual_added=manual)], channels=[0])
+        self.assertIsNone(rows[0]['manual_added_fraction'])
+        self.assertEqual(rows[1]['manual_added_px'], 1)
+        self.assertAlmostEqual(rows[1]['manual_added_fraction'], 1 / 3)
+        self.assertEqual(rows[0]['intensity_sum'], rows[1]['intensity_sum'])
+        manual[0, 0] = True
+        with self.assertRaises(ValueError):
+            self._run([dict(roi, manual_added=manual)], channels=[0])
 
     def test_known_mismatch_cannot_be_overridden_even_if_other_axes_missing(self):
         for axis in 'XYZ':

@@ -215,6 +215,35 @@ class MeasurementFeedbackTests(unittest.TestCase):
         run = json.loads((Path(self.dataset['results_dir'])/'measurement_run.json').read_text(encoding='utf8'))
         self.assertEqual(run['training_annotation']['replacement_events'][0]['geometry'], geometry)
 
+    def test_marker_split_requires_both_reviewed_children_and_keeps_the_seeds(self):
+        from src.desktop.segmentation_split import split_by_markers
+        session = self.session()
+        ident = import_measurement_masks(self.project, session)['object_ids'][0]
+        parent = session.objects[ident]['mask'].copy()
+        ys, xs = np.nonzero(parent)
+        points = [(int(xs[i]), int(ys[i])) for i in (0, -1)]
+        masks, geometry = split_by_markers(parent, points)
+        children = session.replace_objects([ident], masks, operation='split', geometry=geometry)
+        for index, child in enumerate(children):
+            session.select(child)
+            session.set_class(0)
+            session.confirm()
+            if index == 0:
+                with self.assertRaises(ValueError):
+                    publish_annotations(self.project, 'one', self.tile, session)
+                self.assertEqual(self.dataset['measurement_signature'], self.original_signature)
+        publish_annotations(self.project, 'one', self.tile, session)
+        event, = replay_measurement_feedback(self.project, 'one')
+        self.assertEqual((event['relation'], len(event['outputs'])), ('split', 2))
+        full = np.zeros_like(parent, dtype=np.uint8)
+        for output in event['outputs']:
+            ys, xs = np.nonzero(output['mask'])
+            x, y = output['reference']['origin_xy']
+            full[ys+y, xs+x] += 1
+        np.testing.assert_array_equal(full, parent)
+        run = json.loads((Path(self.dataset['results_dir'])/'measurement_run.json').read_text(encoding='utf8'))
+        self.assertEqual(run['training_annotation']['replacement_events'][0]['geometry'], geometry)
+
     def test_failed_new_publication_and_undo_restore_history_and_version_pointers(self):
         stale = Project.load(self.project.path)
         old_history = list(self.project.history)

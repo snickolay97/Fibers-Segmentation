@@ -45,15 +45,18 @@ class RoiHelpTests(unittest.TestCase):
                 self.addCleanup(badge.deleteLater)
                 self.assertEqual(badge.toolTip(), HINT[i])
                 self.assertNotEqual(badge.toolTip(), help_text('unknown_key', lang))
-                for query in (tr('Regions…'), interpolation, tr('Set scale…'), 'ImageJ .roi', 'profiles.csv'):
+                for query in (tr('Regions…'), interpolation, tr('Set scale…'), 'ImageJ .roi', 'profiles.csv',
+                              'histogram.csv', tr('Scale bar PNG…'), tr('Intensity histogram…')):
                     self.guide.search.setText(query)
                     self.assertIn(('topic', 'roi_manager'), self.guide._nav_items, (lang, query))
                 self.guide.open_parameter(badge.property('helpKey'))
                 self.assertEqual(self.guide._current_topic, 'roi_manager')
                 text = self.guide.browser.toPlainText().translate(dict.fromkeys(map(ord, '\u2066\u2067\u2068\u2069')))
                 for label in ('Regions…', 'Save set', 'Open version…', 'Set scale…', 'Combine', 'Intersect',
-                              'Edit region…', 'Import…', 'Measure', 'Intensity profile', 'Export CSV…'):
+                              'Edit region…', 'Import…', 'Measure', 'Intensity profile', 'Export CSV…',
+                              'Scale bar PNG…', 'Intensity histogram…'):
                     self.assertIn(tr(label), text, (lang, label))
+                self.assertIn(tr('Show C {channel}', channel=1), text)
                 for token in (interpolation, alignment, 'Enter', 'Backspace', 'Esc', 'Home', 'End',
                               '1–101', '3 × 2', '20', 'TIFF', 'ImageJ', '.roi', '.zip', 'C/Z/T',
                               'measurements.csv', 'profiles.csv', 'manifest.json'):

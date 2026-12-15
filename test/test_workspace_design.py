@@ -128,7 +128,7 @@ class WorkspaceDesignTests(unittest.TestCase):
                 self.app.processEvents()
                 sidebar = self.window.sidebar
                 tabs = self.window.object_modes
-                self.assertEqual([sidebar.item(i).text() for i in range(sidebar.count())], pages)
+                self.assertEqual([sidebar.item(i).text() for i in range(sidebar.count())], pages + ['SoLoImage'])
                 self.assertEqual(self.window.page_title.text(), pages[3])
                 self.assertEqual([tabs.tabText(i) for i in range(tabs.count())], modes)
                 self.assertTrue(tabs.isVisible())
