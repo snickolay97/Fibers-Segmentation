@@ -63,6 +63,115 @@ class SettingsUiTests(unittest.TestCase):
         self.assertTrue(window._settings_fields['otsu_safety_factor'].isEnabled())
         self.assertAlmostEqual(window.collect_settings()['otsu_safety_factor'], .32)
 
+    def test_button_colors_are_searchable_and_fit_all_languages_at_large_scale(self):
+        from src.desktop.editor_preferences import read_profile
+        from src.desktop.settings_dialog import SettingsDialog
+
+        window = self.window()
+        for language, title in (('en', 'Colored buttons'), ('ru', 'Цветные кнопки'), ('he', 'כפתורים צבעוניים')):
+            window.set_language(language)
+            for scale in (100, 200):
+                with self.subTest(language=language, scale=scale):
+                    self.preferences.setValue('appearance/scale', str(scale))
+                    window.resize(1140 * scale // 100, 760 * scale // 100)
+                    window._update_interface_scale()
+                    self.assertEqual(window._ui_scale, scale / 100)
+                    dialog = SettingsDialog(window, window.collect_settings(), window._calibration_mode,
+                                            read_profile(self.preferences), window._factory_profile)
+                    dialog.show()
+                    dialog._filter(title)
+                    self.app.processEvents()
+                    self.assertIs(dialog.tabs.currentWidget(), dialog.appearance)
+                    button = dialog.button_colors
+                    self.assertTrue(button.isVisible())
+                    self.assertTrue(button.isChecked())
+                    self.assertEqual(button.text(), title)
+                    self.assertEqual(button.property('helpKey'), 'button_colors')
+                    self.assertIn('+', button.accessibleDescription())
+                    self.assertIn('−', button.accessibleDescription())
+                    note = dialog.appearance.findChild(QtWidgets.QLabel, 'muted')
+                    self.assertEqual(note.text(), button.accessibleDescription())
+                    self.assertFalse(button.geometry().intersects(note.geometry()))
+                    self.assertGreaterEqual(note.height(), note.heightForWidth(note.width()))
+                    self.assertTrue(dialog.appearance.rect().contains(note.geometry()))
+                    self.assertTrue(dialog.appearance.rect().contains(button.geometry()))
+                    dialog.reject()
+                    dialog.deleteLater()
+
+    def test_button_color_reset_is_limited_to_appearance_draft(self):
+        from src.desktop.editor_preferences import read_profile
+        from src.desktop.settings_dialog import SettingsDialog
+
+        self.preferences.setValue('appearance/button_colors', False)
+        self.preferences.setValue('appearance/scale', '125')
+        window = self.window()
+        dialog = SettingsDialog(window, window.collect_settings(), window._calibration_mode,
+                                read_profile(self.preferences), window._factory_profile)
+        before = dialog.result_values.copy()
+        dialog.show()
+        dialog.activateWindow()
+        dialog._filter('button_colors')
+        self.app.processEvents()
+        self.assertIs(dialog.tabs.currentWidget(), dialog.appearance)
+        self.assertFalse(dialog.button_colors.isChecked())
+        dialog.button_colors.setFocus()
+        self.app.processEvents()
+        dialog._reset(True)
+        self.assertTrue(dialog.button_colors.isChecked())
+        self.assertEqual(dialog.ui_scale.currentData(), '125')
+        dialog.button_colors.click()
+        dialog.tabs.setCurrentWidget(dialog._tabs['processing'])
+        dialog._reset(False)
+        self.assertFalse(dialog.button_colors.isChecked())
+        dialog.tabs.setCurrentWidget(dialog.appearance)
+        dialog._reset(False)
+        self.assertTrue(dialog.button_colors.isChecked())
+        self.assertEqual(dialog.ui_scale.currentData(), 'auto')
+        self.assertEqual(dialog.result_values, before)
+        dialog.reject()
+        self.assertFalse(self.preferences.value('appearance/button_colors', True, type=bool))
+        self.assertEqual(self.preferences.value('appearance/scale'), '125')
+        dialog.deleteLater()
+
+    def test_button_colors_persist_only_when_settings_are_accepted(self):
+        key = 'appearance/button_colors'
+        states = []
+
+        def toggle(window, *, accept):
+            def edit():
+                dialog = self.app.activeModalWidget()
+                dialog.tabs.setCurrentWidget(dialog.appearance)
+                states.append(dialog.button_colors.isChecked())
+                dialog.button_colors.click()
+                if accept:
+                    dialog.ok.click()
+                else:
+                    dialog.reject()
+
+            QtCore.QTimer.singleShot(0, edit)
+            window.open_settings()
+
+        window = self.window()
+        before = window.collect_settings()
+        toggle(window, accept=False)
+        self.assertTrue(self.preferences.value(key, True, type=bool))
+        self.assertIs(window.property('buttonColors'), True)
+        toggle(window, accept=True)
+        self.assertFalse(self.preferences.value(key, True, type=bool))
+        self.assertIs(window.property('buttonColors'), False)
+        self.assertEqual(window.collect_settings(), before)
+        window.close()
+        self.preferences = QtCore.QSettings(str(self.root/'preferences.ini'), QtCore.QSettings.Format.IniFormat)
+        reopened = self.window(Project.load(self.project.path))
+        toggle(reopened, accept=False)
+        self.assertFalse(self.preferences.value(key, True, type=bool))
+        self.assertIs(reopened.property('buttonColors'), False)
+        toggle(reopened, accept=True)
+        self.assertTrue(self.preferences.value(key, False, type=bool))
+        self.assertIs(reopened.property('buttonColors'), True)
+        self.assertEqual(states, [True, True, False, False])
+        self.assertEqual(reopened.collect_settings(), before)
+
     def test_actual_even_kernel_reopens_with_exact_backup_and_other_values_preserved(self):
         original = self.project.to_dict()
         original['settings'].update(buffer_kernel_size=6, gamma=1.6)

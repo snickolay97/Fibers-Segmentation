@@ -19,6 +19,10 @@ from .tile_pair_text import PAIR_SETTINGS
 _TEXT = {
     'Appearance': ('Внешний вид', 'מראה'),
     'Interface scale': ('Масштаб интерфейса', 'קנה מידה של הממשק'),
+    'Colored buttons': ('Цветные кнопки', 'כפתורים צבעוניים'),
+    'Turning this off keeps mask colors, icons and the + and − signs. The active button stays highlighted.': (
+        'При отключении сохраняются цвета масок, значки и знаки «+» и «−». Активная кнопка остаётся выделенной.',
+        'גם כשהאפשרות כבויה, צבעי המסכות, הסמלים והסימנים + ו־− נשמרים. הכפתור הפעיל נשאר מודגש.'),
     'Automatic · follow window size': ('Автоматически · по размеру окна', 'אוטומטי · לפי גודל החלון'),
     'Settings…': ('Настройки…', 'הגדרות…'),
     'Processing': ('Обработка', 'עיבוד'),
@@ -95,6 +99,8 @@ class SettingsDialog(QtWidgets.QDialog):
         for kind, title in (('tile', 'Tile editor'), ('mask', 'Mask editor')):
             self._add_tab(kind, title, profile[kind], editor_factory(kind))
         appearance = self.appearance = QtWidgets.QWidget()
+        if parent is not None:
+            appearance.setLayoutDirection(parent.layoutDirection())
         appearance_form = QtWidgets.QFormLayout(appearance)
         self.ui_scale = QtWidgets.QComboBox()
         self.ui_scale.addItem(tr('Automatic · follow window size'), 'auto')
@@ -104,12 +110,29 @@ class SettingsDialog(QtWidgets.QDialog):
         self.ui_scale.setCurrentIndex(max(0, self.ui_scale.findData(str(saved_scale))))
         self.drawing_cursor = DrawingCursor(getattr(parent, 'language', None))
         self.drawing_cursor.set_preference(editor_cursor_preference(parent))
+        # Keep both arrows aligned and clear of the cursor preview on RTL forms.
+        self.ui_scale.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
+        self.drawing_cursor.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
+        self.button_colors = QtWidgets.QCheckBox(tr('Colored buttons'))
+        self.button_colors.setChecked(parent.preferences.value('appearance/button_colors', True, type=bool)
+                                      if hasattr(parent, 'preferences') else True)
+        color_note = QtWidgets.QLabel(tr(
+            'Turning this off keeps mask colors, icons and the + and − signs. The active button stays highlighted.'))
+        color_note.setObjectName('muted')
+        color_note.setWordWrap(True)
+        color_note.setAlignment(QtCore.Qt.AlignmentFlag.AlignLeading | QtCore.Qt.AlignmentFlag.AlignTop)
+        self.button_colors.setAccessibleDescription(color_note.text())
         self._appearance_field = self.ui_scale
-        self.ui_scale.installEventFilter(self)
-        self.drawing_cursor.installEventFilter(self)
+        self._appearance_fields = (self.ui_scale, self.drawing_cursor, self.button_colors)
+        for field in self._appearance_fields:
+            field.installEventFilter(self)
         appearance_form.addRow(tr('Interface scale'), attach_help(self.ui_scale, 'interface_scale'))
         appearance_form.addRow(tr('Drawing cursor'), attach_help(self.drawing_cursor, 'editor_cursor'))
+        appearance_form.addRow(attach_help(self.button_colors, 'button_colors'), color_note)
         self.tabs.addTab(appearance, tr('Appearance'))
+        # QTabWidget's minimum height ignores the wrapped line at large UI scales.
+        color_note.ensurePolished()
+        color_note.setMinimumHeight(2 * color_note.fontMetrics().lineSpacing())
         search.textChanged.connect(self._filter)
         self.personal = QtWidgets.QCheckBox(tr('Save processing settings as my default'))
         self.personal.setToolTip(tr('My default for new projects'))
@@ -128,9 +151,11 @@ class SettingsDialog(QtWidgets.QDialog):
         layout.addWidget(info)
         actions = QtWidgets.QHBoxLayout()
         reset_one = QtWidgets.QPushButton(tr('Reset selected setting'))
+        reset_one.setProperty('buttonRole', 'clear')
         reset_one.clicked.connect(lambda: self._reset(True))
         actions.addWidget(reset_one)
         self.restore_factory_button = QtWidgets.QPushButton(tr('Restore factory defaults for this tab'))
+        self.restore_factory_button.setProperty('buttonRole', 'clear')
         self.restore_factory_button.clicked.connect(lambda: self._reset(False))
         actions.addWidget(self.restore_factory_button)
         load_personal = QtWidgets.QPushButton(tr('Load my default'))
@@ -149,6 +174,9 @@ class SettingsDialog(QtWidgets.QDialog):
         buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
                                             QtWidgets.QDialogButtonBox.StandardButton.Cancel)
         self.ok = buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Ok)
+        self.ok.setProperty('primary', True)
+        self.ok.setProperty('buttonRole', 'add')
+        buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Cancel).setText(tr('Cancel'))
         buttons.accepted.connect(self._accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -257,7 +285,8 @@ class SettingsDialog(QtWidgets.QDialog):
             if visible:
                 matches.append(table)
         if words and any(all(word in label.casefold() for word in words)
-                         for label in (tr('Interface scale'), tr('Drawing cursor'), tr('Appearance'))):
+                         for label in (tr('Interface scale'), tr('Drawing cursor'), tr('Appearance'),
+                                       self.button_colors.text() + ' appearance/button_colors')):
             matches.append(self.appearance)
         if matches and self.tabs.currentWidget() not in matches:
             self.tabs.setCurrentWidget(matches[0])
@@ -272,9 +301,12 @@ class SettingsDialog(QtWidgets.QDialog):
     def _reset(self, one):
         table = self.tabs.currentWidget()
         if table is self.appearance:
-            for field in (self.ui_scale, self.drawing_cursor):
+            for field in self._appearance_fields:
                 if not one or field is self._appearance_field:
-                    field.setCurrentIndex(0)
+                    if field is self.button_colors:
+                        field.setChecked(True)
+                    else:
+                        field.setCurrentIndex(0)
             return
         kind = next(name for name, widget in self._tabs.items() if widget is table)
         for index, _, _, factory, control in self._rows[kind].values():
@@ -282,7 +314,7 @@ class SettingsDialog(QtWidgets.QDialog):
                 self._put(control, factory)
 
     def eventFilter(self, watched, event):
-        if event.type() == QtCore.QEvent.Type.FocusIn and watched in (self.ui_scale, self.drawing_cursor):
+        if event.type() == QtCore.QEvent.Type.FocusIn and watched in self._appearance_fields:
             self._appearance_field = watched
         return super().eventFilter(watched, event)
 

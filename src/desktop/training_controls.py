@@ -303,12 +303,19 @@ class _ActionButton(QtWidgets.QPushButton):
             self.setText(display)
 
 
-def action_button(parent, title, callback):
+def action_button(parent, title, callback, *, primary=False):
     icon, topic, tip = _specs[title]
     button = _ActionButton(tr(title), parent)
     button.setAutoDefault(False)
     button.setAccessibleName(tr(title))
-    button.setProperty('primary', title in ('Generate mask', 'Export dataset…'))
+    button.setProperty('primary', primary or title in ('Generate mask', 'Export dataset…'))
+    button.setProperty('buttonIcon', icon)
+    role = {'Clear prompts': 'clear', 'Reject proposal': 'remove'}.get(title)
+    if role is None:
+        role = {'new': 'add', 'apply': 'add', 'contour': 'draw', 'delete': 'remove',
+                'save': 'save', 'export': 'save'}.get(icon)
+    if role:
+        button.setProperty('buttonRole', role)
     button.ensurePolished()
     button.setIcon(tool_icon(button, icon))
     button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)

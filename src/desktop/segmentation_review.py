@@ -237,7 +237,7 @@ class SegmentationReview(QtWidgets.QWidget):
         self.select_all_shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.select_all_shortcut.activated.connect(self.select_all_masks)
         self.clear_button = self._mask_action('Clear selection', 'close', lambda: self.select_ids([]),
-                                             'segmentation_review', compact='Clear', wrap=False,
+                                             'segmentation_review', role='clear', compact='Clear', wrap=False,
                                              hint='Deselect the masks without changing measurements.')
         selection = QtWidgets.QHBoxLayout()
         selection.addWidget(self.select_all_button, 1)
@@ -251,15 +251,19 @@ class SegmentationReview(QtWidgets.QWidget):
         self.merge_button = self._mask_action('Merge without a bridge', 'merge', self._merge, 'merge_objects',
                                               hint='The selected parts become one object using their mask union. Gaps remain unchanged.')
         self.correct_button = self._mask_action('Edit as one object', 'edit', self._correct, 'mask_correction',
+                                                role='draw',
                                                 hint='Edit or connect the selection into one continuous mask. The new object needs a new ID and class review.')
         self.batch_edit_button = self._mask_action('Edit separately, keep IDs', 'edit',
                                                    lambda: self._correct(keep_separate=True), 'mask_correction',
+                                                   role='draw',
                                                    hint='Edit each selected mask separately. IDs stay the same. Check the class of each changed object again.')
         self.draw_button = self._mask_action('Draw missing object', 'contour', self._draw_missing, 'manual_object',
-                                             compact='Trace new object')
-        self.add_button = self._mask_action('Create object from contour', 'apply', self._add_contour, 'manual_object')
+                                             role='draw', compact='Trace new object')
+        self.add_button = self._mask_action('Create object from contour', 'apply', self._add_contour,
+                                            'manual_object', role='add')
         self.objects_view.polygon.changed.connect(self._update_actions)
-        self.delete_button = self._mask_action('Delete selected masks', 'delete', self._delete, 'delete_masks')
+        self.delete_button = self._mask_action('Delete selected masks', 'delete', self._delete,
+                                               'delete_masks', role='remove')
         self.undo_button = self._mask_action('Undo mask edit', 'undo',
                                              lambda: self.undo_requested.emit(self.dataset['measurement_signature']),
                                              'merge_objects',
@@ -339,11 +343,13 @@ class SegmentationReview(QtWidgets.QWidget):
         return label
 
     @staticmethod
-    def _mask_action(title, icon, callback, help_key, *, compact=None, primary=False, wrap=True, hint=None):
+    def _mask_action(title, icon, callback, help_key, *, role=None, compact=None, primary=False, wrap=True, hint=None):
         button_type = _MaskActionButton if wrap else QtWidgets.QPushButton
         button = button_type(tr(compact or title))
         button.setAccessibleName(tr(title))
         button.setProperty('primary', primary)
+        if role:
+            button.setProperty('buttonRole', role)
         button.setProperty('workflowIcon', icon)
         button.setIcon(tool_icon(button, icon))
         button.clicked.connect(callback)

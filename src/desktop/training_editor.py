@@ -328,14 +328,13 @@ class TrainingEditor(QtWidgets.QDialog):
             if target['kind'] == 'source' and target['id'] == source_id:
                 self.targets.setCurrentIndex(self.targets.count() - 1)
         row.addWidget(self.targets, 1)
-        self.previous_tile_button = self._tile_button(
-            'Previous tile', QtWidgets.QStyle.StandardPixmap.SP_ArrowBack, -1)
-        self.next_tile_button = self._tile_button(
-            'Next tile', QtWidgets.QStyle.StandardPixmap.SP_ArrowForward, 1)
+        self.previous_tile_button = self._tile_button('Previous tile', -1)
+        self.next_tile_button = self._tile_button('Next tile', 1)
         row.addWidget(self.previous_tile_button)
         row.addWidget(self.next_tile_button)
         self.region_toggle = QtWidgets.QToolButton()
         self.region_toggle.setText(tr('Region'))
+        self.region_toggle.setProperty('buttonIcon', 'levels')
         self.region_toggle.setIcon(tool_icon(self, 'levels'))
         self.region_toggle.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.region_toggle.setCheckable(True)
@@ -350,7 +349,8 @@ class TrainingEditor(QtWidgets.QDialog):
         self.back_button.setEnabled(False)
         self.help_button = image_help_button(self, self._help_topic, get_language())
         self.help_button.setText(tr('Help'))
-        self.help_button.setIcon(self.style().standardIcon(QtWidgets.QStyle.StandardPixmap.SP_MessageBoxQuestion))
+        self.help_button.setProperty('buttonIcon', 'help')
+        self.help_button.setIcon(tool_icon(self, 'help'))
         self.help_button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         if embedded:
             for button in (self.previous_tile_button, self.next_tile_button, self.help_button):
@@ -476,10 +476,6 @@ class TrainingEditor(QtWidgets.QDialog):
         controls.addLayout(row)
         controls.addWidget(self.contour_button)
         if embedded:
-            self.draw_button.setProperty('primary', True)
-            self.contour_button.setProperty('primary', True)
-            self.draw_button.setIcon(tool_icon(self.draw_button, 'contour'))
-            self.contour_button.setIcon(tool_icon(self.contour_button, 'apply'))
             self.tabs.setTabVisible(1, False)
         comparison_row = QtWidgets.QHBoxLayout()
         comparison_label = QtWidgets.QLabel(tr('Comparison key'))
@@ -597,6 +593,7 @@ class TrainingEditor(QtWidgets.QDialog):
         self.export_progress.hide()
         exports.addWidget(self.export_progress)
         self.stop_export = QtWidgets.QPushButton(tr('Stop export'))
+        self.stop_export.setProperty('buttonIcon', 'close')
         self.stop_export.setIcon(tool_icon(self, 'close'))
         action_help(self.stop_export, 'training_annotations', 'Cancel the export and discard its unfinished output.')
         self.stop_export.clicked.connect(lambda: self._export_stop.set())
@@ -862,6 +859,7 @@ class TrainingEditor(QtWidgets.QDialog):
         self._more_tools.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
         self._more_tools.setText(tr('More tools'))
         if self.embedded:
+            self._more_tools.setProperty('buttonIcon', 'grid')
             self._more_tools.setIcon(tool_icon(self, 'grid'))
         self._more_tools.setAccessibleName(tr('More tools'))
         self._more_tools.setCheckable(True)
@@ -917,8 +915,8 @@ class TrainingEditor(QtWidgets.QDialog):
                 menu.addAction(action)
         self._tool_group.triggered.connect(self._choose_toolbar_tool)
         self.tools.currentIndexChanged.connect(self._tool_changed)
-        from .sam_prompt_style import SamPromptStyle
-        self._sam_prompt_style = SamPromptStyle(prompts)
+        from .sam_prompt_style import AnnotationToolStyle
+        self._annotation_style = AnnotationToolStyle(toolbar)
         return toolbar
 
     def _choose_toolbar_tool(self, action):
@@ -933,12 +931,15 @@ class TrainingEditor(QtWidgets.QDialog):
         spin.setMinimumWidth(round(90 * self._interface_scale)); return spin
 
     def _button(self, title, callback):
-        return action_button(self, title, callback)
+        primary = self.embedded and title in ('Draw contour', 'Use contour')
+        return action_button(self, title, callback, primary=primary)
 
-    def _tile_button(self, title, icon, step):
+    def _tile_button(self, title, step):
         button = QtWidgets.QToolButton(self)
         button.setText(tr(title))
-        button.setIcon(self.style().standardIcon(icon))
+        icon = 'forward' if (step > 0) != self.isRightToLeft() else 'back'
+        button.setProperty('buttonIcon', icon)
+        button.setIcon(tool_icon(self, icon))
         button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         action_help(button, 'training_annotations',
                     'Open the adjacent active tile in this dataset. The current draft is saved first.')
@@ -2282,6 +2283,7 @@ class TrainingEditor(QtWidgets.QDialog):
             row=QtWidgets.QHBoxLayout()
             row.addWidget(field,1)
             browse=QtWidgets.QToolButton()
+            browse.setProperty('buttonIcon', 'open')
             browse.setIcon(tool_icon(self, 'open'))
             tip = {self.sam_python: 'Choose a Python executable for the model worker.',
                    self.sam_checkpoint: 'Choose the local weights for this model.',

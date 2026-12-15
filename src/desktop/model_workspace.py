@@ -129,8 +129,11 @@ class InstanceComparison(QtWidgets.QWidget):
         layout.addWidget(_label(tr('Train and run these networks in SoLoData-Segmentation-Benchmarks. Open metrics.json or result.json from each evaluation folder. Only reports are read.')))
         actions = QtWidgets.QHBoxLayout()
         self.add_button = _action('Add report…', self.browse, 'models_workspace', True)
+        self.add_button.setProperty('buttonRole', 'add')
         self.remove = _action('Remove from comparison', self.remove_selected, 'models_workspace')
+        self.remove.setProperty('buttonRole', 'remove')
         self.clear_button = _action('Clear comparison', self.clear, 'models_workspace')
+        self.clear_button.setProperty('buttonRole', 'clear')
         for button in (self.add_button, self.remove, self.clear_button):
             actions.addWidget(button)
         actions.addStretch()

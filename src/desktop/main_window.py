@@ -45,6 +45,8 @@ from .editor_sessions import EditorSession, confirm_tile, prepare_transition, re
 from .image_ruler import measurement_ruler_scale, tile_ruler_scale
 from .editor_preferences import read_factory_profile, read_profile, write_factory_profile, write_profile
 from .settings_dialog import SettingsDialog
+from .button_colors import action_stylesheet
+from .sam_prompt_style import AnnotationToolStyle
 from .database_dialog import DatabaseDialog
 from .project_archive import restore_project_archive, save_project_archive
 from .project_archive_dialog import ArchiveProgress
@@ -368,7 +370,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.setLayoutDirection(QtCore.Qt.LayoutDirection.RightToLeft if self.language == "he"
                                 else QtCore.Qt.LayoutDirection.LeftToRight)
 
-    def _button(self, text, callback, primary=False, job_sensitive=True):
+    def _button(self, text, callback, primary=False, job_sensitive=True, *, button_role=None):
         button = QtWidgets.QPushButton(text)
         button.clicked.connect(callback)
         if primary:
@@ -383,7 +385,13 @@ class MainWindow(QtWidgets.QMainWindow):
             'edit_result_mask': 'edit',
             'use_saved_tile_edit': 'open', 'restore_prepared_tile': 'undo', 'open_detailed_map': 'enlarge',
             'finish_review': 'apply',
+            'export_results': 'export', 'export_analysis_filtered': 'export',
+            'export_excel': 'export', 'export_ml': 'export',
         }.get(getattr(callback, '__name__', ''))
+        role = button_role or {'new': 'add', 'apply': 'add', 'save': 'save',
+                               'export': 'save', 'edit': 'draw'}.get(icon)
+        if role:
+            button.setProperty('buttonRole', role)
         if icon:
             button.setProperty('workflowIcon', icon)
             button.setIcon(tool_icon(button, icon))
@@ -1109,6 +1117,7 @@ class MainWindow(QtWidgets.QMainWindow):
         draft, remember = dialog.result_values, dialog.personal.isChecked()
         save_factory = dialog.save_factory.isChecked()
         ui_scale, cursor = dialog.ui_scale.currentData(), dialog.drawing_cursor.currentData()
+        button_colors = dialog.button_colors.isChecked()
         dialog.deleteLater()
         if not accepted:
             return
@@ -1130,13 +1139,17 @@ class MainWindow(QtWidgets.QMainWindow):
         self.segmentation_review.editor_defaults = profile['mask']
         self.preferences.setValue('appearance/scale', ui_scale)
         self.preferences.setValue('appearance/drawing_cursor', cursor)
+        self.preferences.setValue('appearance/button_colors', button_colors)
         self.preferences.sync()
         self._update_interface_scale()
+        if self.property('buttonColors') != button_colors:
+            self._apply_theme()
         self._log(tr("Проект сохранён: ") + str(self.project.path))
 
     def mask_editor_button(self, callback):
         button = self._button(tr('Mask editor…'), callback, primary=True)
         button.setProperty('workflowIcon', 'contour')
+        button.setProperty('buttonRole', 'draw')
         button.setIcon(tool_icon(button, 'contour'))
         size_action(button, self.width())
         return attach_help(button, 'mask_start')
@@ -1527,8 +1540,8 @@ class MainWindow(QtWidgets.QMainWindow):
         attach_help(self.exclude_specs, "tile_ids")
         actions.addWidget(self.exclude_specs, 1)
         actions.addWidget(help_label("tile_ids"))
-        actions.addWidget(self._button(tr("Исключить"), lambda: self.change_exclusion(True)))
-        actions.addWidget(self._button(tr("Вернуть"), lambda: self.change_exclusion(False)))
+        actions.addWidget(self._button(tr("Исключить"), lambda: self.change_exclusion(True), button_role='clear'))
+        actions.addWidget(self._button(tr("Вернуть"), lambda: self.change_exclusion(False), button_role='add'))
         controls_layout.addLayout(actions)
         self.use_saved_edit_button = self._button(tr('Use saved edit…'), self.use_saved_tile_edit)
         self.restore_tile_button = self._button(tr('Restore prepared tile'), self.restore_prepared_tile)
@@ -1837,6 +1850,8 @@ class MainWindow(QtWidgets.QMainWindow):
                     QtCore.QTimer.singleShot(0, self._check_black_tiles_automatically)
 
     def _apply_theme(self):
+        colors = self.preferences.value('appearance/button_colors', True, type=bool)
+        self.setProperty('buttonColors', colors)
         if self._dark:
             bg, surface, text, muted = '#171d26', '#1f2732', '#eef1f5', '#afbac9'
             border, accent, alt = '#3b4655', '#77d6c5', '#293341'
@@ -1845,6 +1860,12 @@ class MainWindow(QtWidgets.QMainWindow):
             bg, surface, text, muted = '#f3f5f8', '#ffffff', '#172334', '#536479'
             border, accent, alt = '#d5dce6', '#116c62', '#eaf0f5'
             selection, selection_hover, selected_nav, canvas = '#116c62', '#095b53', '#e3f3ef', '#262b34'
+        if colors:
+            primary, primary_hover, highlight, outline = selection, selection_hover, selected_nav, accent
+        elif self._dark:
+            primary, primary_hover, highlight, outline = '#505661', '#606773', '#414853', '#e0e4ea'
+        else:
+            primary, primary_hover, highlight, outline = '#454b55', '#323740', '#e1e4e9', '#3d424a'
         stylesheet = f"""
             QWidget {{ background: {bg}; color: {text}; font-family: '{self._font_family}'; font-size: 13px; }}
             QFrame#workspaceHeader {{ border-bottom: 1px solid {border}; }}
@@ -1859,26 +1880,26 @@ class MainWindow(QtWidgets.QMainWindow):
             QLabel#helpBadge {{ color: {accent}; background: {surface}; border: 1px solid {border}; border-radius: 10px; font-weight: 700; }}
             QLabel#sectionTitle {{ font-size: 15px; font-weight: 600; }}
             QPushButton {{ background: {surface}; border: 1px solid {border}; border-radius: 6px; padding: 6px 11px; }}
-            QPushButton:enabled:hover, QToolButton:enabled:hover {{ background: {alt}; border-color: {accent}; }}
-            QPushButton#imageComparisonMode:checked {{ background: {alt}; border-color: {accent}; }}
+            QPushButton:enabled:hover, QToolButton:enabled:hover {{ background: {alt}; border-color: {outline}; }}
+            QPushButton#imageComparisonMode:checked {{ background: {highlight}; border-color: {outline}; }}
             QPushButton:disabled {{ color: {muted}; background: {alt}; }}
-            QPushButton[primary=true] {{ background: {selection}; color: white; border-color: {selection}; font-weight: 600; }}
-            QPushButton[primary=true]:enabled:hover {{ background: {selection_hover}; border-color: {selection_hover}; }}
+            QPushButton[primary=true] {{ background: {primary}; color: white; border-color: {primary}; font-weight: 600; }}
+            QPushButton[primary=true]:enabled:hover {{ background: {primary_hover}; border-color: {primary_hover}; }}
             QPushButton[primary=true]:disabled {{ background: {border}; color: {muted}; border-color: {border}; }}
             QSpinBox[invalidSetting=true], QDoubleSpinBox[invalidSetting=true], QCheckBox[invalidSetting=true] {{ border: 2px solid #c54d42; }}
             QFrame[noticeKind=error] {{ border: 1px solid #c54d42; border-radius: 6px; }}
             QFrame[noticeKind=recovered] {{ border: 1px solid {accent}; border-radius: 6px; }}
             QToolButton {{ background: {surface}; border: 1px solid {border}; border-radius: 6px; padding: 5px 8px; }}
             QToolButton#applicationHelp {{ padding-left: {18 if self.language == 'he' else 8}px; }}
-            QToolButton[annotationTool=true]:checked {{ background: {selected_nav}; border-color: {accent}; color: {accent}; }}
-            QPushButton:focus, QToolButton:focus, QLineEdit:focus, QComboBox:focus {{ border-color: {accent}; }}
+            QPushButton:focus, QToolButton:focus {{ border-color: {outline}; }}
+            QLineEdit:focus, QComboBox:focus {{ border-color: {accent}; }}
             QMenu {{ background: {surface}; border: 1px solid {border}; padding: 4px; }}
             QMenu::item {{ padding: 6px 22px; }}
             QMenu::item:selected {{ color: {accent}; background: {selected_nav}; }}
             QMenu::separator {{ height: 1px; background: {border}; margin: 4px 7px; }}
             QWidget#imageActions QToolButton {{ padding: 3px 4px; }}
-            QWidget#imageActions QToolButton:hover {{ border-color: {accent}; }}
-            QWidget#imageActions QToolButton:checked {{ background: {selected_nav}; border-color: {accent}; }}
+            QWidget#imageActions QToolButton:hover {{ border-color: {outline}; }}
+            QWidget#imageActions QToolButton:checked {{ background: {highlight}; border-color: {outline}; }}
             QWidget#dockTitle {{ background: {alt}; border-bottom: 1px solid {border}; }}
             QLabel#dockTitleText {{ background: transparent; font-weight: 600; }}
             QDockWidget::title {{ background: {alt}; border: 1px solid {border}; padding: 7px 9px; font-weight: 600; }}
@@ -1907,7 +1928,8 @@ class MainWindow(QtWidgets.QMainWindow):
             QTabBar::tab {{ padding: 8px 12px; border-bottom: 2px solid {border}; }}
             QTabBar#segmentationViewTabs::tab {{ padding: 7px 4px; }}
             QTabBar#objectModes::tab, QTabBar#modelTasks::tab {{ padding: 7px 12px; border-radius: 5px; border: 1px solid transparent; }}
-            QTabBar#objectModes::tab:selected, QTabBar#modelTasks::tab:selected, QToolButton:checked {{ background: {selected_nav}; color: {accent}; border: 1px solid {accent}; }}
+            QTabBar#objectModes::tab:selected, QTabBar#modelTasks::tab:selected {{ background: {selected_nav}; color: {accent}; border: 1px solid {accent}; }}
+            QToolButton:checked {{ background: {highlight}; color: {outline}; border: 1px solid {outline}; }}
             QTabBar#objectModes::tab:hover, QTabBar#modelTasks::tab:hover {{ border: 1px solid {accent}; }}
             QTabBar::tab:selected {{ border-bottom-color: {accent}; color: {accent}; font-weight: 600; }}
             QTabBar#tileViewTabs::tab {{ padding: 6px 9px; margin: 0 3px; background: {surface}; border: 1px solid {border}; border-radius: 5px; }}
@@ -1919,6 +1941,8 @@ class MainWindow(QtWidgets.QMainWindow):
             QToolTip {{ color: {text}; background: {surface}; border: 1px solid {border}; }}
         """
         stylesheet += table_stylesheet(self._dark)
+        if colors:
+            stylesheet += action_stylesheet(self._dark)
         self.setStyleSheet(re.sub(r'(\d+)px', lambda match: f'{round(int(match[1]) * self._ui_scale)}px', stylesheet))
         self.sidebar.ensurePolished()
         label_width = max(self.sidebar.fontMetrics().horizontalAdvance(tr(label)) for label in _PAGE_TITLES)
@@ -1941,8 +1965,10 @@ class MainWindow(QtWidgets.QMainWindow):
         for workspace in self._workspaces.values():
             for dock in workspace.panels.values():
                 dock.titleBarWidget().refresh_icons()
-        for button in self.findChildren(QtWidgets.QPushButton):
-            icon = button.property('workflowIcon')
+        for style in self.findChildren(AnnotationToolStyle):
+            style.refresh()
+        for button in self.findChildren(QtWidgets.QAbstractButton):
+            icon = button.property('workflowIcon') or button.property('buttonIcon')
             if icon:
                 button.ensurePolished()
                 button.setIcon(tool_icon(button, icon))

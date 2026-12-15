@@ -317,6 +317,10 @@ In **Tiles**, use **Overview** to find the crop, **Model** to check the model ca
 
 **Settings → Appearance** controls the starting cursor in both editors and the interface scale. Automatic grows text and controls with the main window. Choose a preferred scale from 100% to 200% in addition to Windows scaling. The interface temporarily reduces it in smaller windows to keep controls in view. The brightness and contrast tool shifts and stretches a clipped linear display interval. Gamma is nonlinear, while bilateral and white top-hat use neighboring pixels. Display levels apply to the view and displayed-image export.
 
+**Settings → Appearance → Colored buttons** is on by default. Some buttons use green for adding or confirming, red for deleting or rejecting, and blue for saving. **SAM +** is green, **SAM −** red and **SAM box** blue. Brush and Contour use purple, Eraser and Clear use amber, and the main run button is teal.
+
+For neutral buttons, clear the checkbox and click **OK**. The change applies to all open windows and persists across sessions. The active button stays highlighted, and icons and the + and − signs remain visible. Masks, SAM points and class swatches keep their colors.
+
 Long operations run in a separate process. **Stop** requests cancellation at a safe checkpoint; the current indivisible filter operation can take time to finish. Incomplete outputs are not presented as complete measurements. Project settings, stages, annotation versions, and current results survive reopening. A second window cannot mutate the same project. Changed annotations or active tiles block export of stale results. Zero detected objects produce a new CSV with headers.
 
 ## Connected masks and noise removal
@@ -389,7 +393,7 @@ Open **Objects → Masks → SAM** for a prepared tile. For a TIFF, choose **One
 
 | SAM mode | How to use it |
 |---|---|
-| **Interactive prompts** | Mark one object with green **SAM +** or frame it with blue **SAM box**. Mark excess areas with red **SAM −**. |
+| **Interactive prompts** | Mark one object with **SAM +** or frame it with **SAM box**. Mark excess areas with **SAM −**. |
 | **AMG** (Automatic Mask Generation) | The model samples points across the region and proposes masks for multiple objects. **Model → AMG grid per side** sets the density of the prompts. |
 | **AIS** (Automatic Instance Segmentation) | A matching instance decoder separates objects automatically. This option requires the `vit_b_lm` profile and its decoder. |
 

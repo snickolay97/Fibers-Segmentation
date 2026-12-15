@@ -108,7 +108,10 @@ def tool_icon(widget, name):
         painter.drawRect(3, 5, 18, 14)
         for x, y in ((3, 5), (21, 5), (3, 19), (21, 19)):
             painter.drawRect(x - 1, y - 1, 2, 2)
-    elif name == 'back':
+    elif name in ('back', 'forward'):
+        if name == 'forward':
+            painter.translate(24, 0)
+            painter.scale(-1, 1)
         line((11, 5), (4, 12), (11, 19))
         line((5, 12), (21, 12))
     elif name == 'export':

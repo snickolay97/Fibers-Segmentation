@@ -86,6 +86,17 @@ TOPIC_TEXT = {
         ('Use the dedicated Save full-resolution composite button for an RGB image at the original width and height. TIFF supports large exports and carries supported isotropic OME calibration. PNG and JPEG are available up to 32 MP. The blend is an 8-bit RGB visualization of the chosen plane.',
          'Кнопка «Сохранить наложение в исходном разрешении» записывает RGB в исходной ширине и высоте. TIFF поддерживает большой экспорт и записывает поддерживаемую одинаковую по X/Y калибровку OME. PNG и JPEG доступны до 32 Мп. Результат — 8-битная RGB-визуализация выбранной плоскости.',
          'כפתור השמירה ברזולוציית המקור יוצר RGB ברוחב ובגובה המקוריים. TIFF תומך בייצוא גדול וכולל כיול OME איזוטרופי נתמך. PNG ו־JPEG זמינים עד 32 מגה־פיקסל. התוצאה היא תצוגת RGB של 8 סיביות של המישור שנבחר.')),
+    'button_colors': (
+        ('Colored buttons', 'Цветные кнопки', 'כפתורים צבעוניים'),
+        ('Settings → Appearance → Colored buttons is on by default. Clear the checkbox for neutral buttons. Click OK to apply the change to all open windows and keep it for future sessions.',
+         'В разделе «Настройки → Внешний вид» по умолчанию включены «Цветные кнопки». Снимите флажок для нейтрального оформления. Нажмите OK, чтобы применить выбор ко всем открытым окнам и сохранить его для следующих запусков.',
+         'בהגדרות ← מראה האפשרות כפתורים צבעוניים מופעלת כברירת מחדל. בטלו את הסימון לכפתורים בגוונים ניטרליים. לחצו על OK כדי להחיל את הבחירה בכל החלונות הפתוחים ולשמור אותה להפעלות הבאות.'),
+        ('Some buttons use green for adding or confirming, red for deleting or rejecting, and blue for saving. SAM + is green, SAM − is red and SAM box is blue. Brush and Contour use purple. Eraser and Clear use amber. The main run button is teal.',
+         'Цвет некоторых кнопок подсказывает действие. Зелёный означает добавление или подтверждение, красный — удаление или отклонение, синий — сохранение. Кнопка SAM + зелёная, SAM − красная, а «SAM: прямоугольник» синяя. Кисть и контур выделены фиолетовым, ластик и очистка — янтарным. Основная кнопка запуска остаётся бирюзовой.',
+         'בחלק מהכפתורים הצבע מציין את הפעולה. ירוק מסמן הוספה או אישור, אדום מסמן מחיקה או דחייה וכחול מסמן שמירה. הכפתור SAM + ירוק, SAM − אדום וכפתור המלבן כחול. המברשת וקו המתאר מסומנים בסגול, והמחק והניקוי בצבע ענבר. כפתור ההפעלה הראשי בצבע טורקיז.'),
+        ('With colors off, the active button stays highlighted. Icons and the + and − signs remain visible. Masks, prompt points and class swatches keep their colors.',
+         'При отключении цветов активная кнопка остаётся выделенной. Значки и знаки «+» и «−» видны в обоих вариантах. Цвета масок, точек SAM и образцов классов не меняются.',
+         'גם כשהצבעים כבויים הכפתור הפעיל נשאר מודגש. הסמלים והסימנים + ו־− נשארים גלויים. צבעי המסכות, נקודות ההנחיה של SAM ודוגמאות הצבע של המחלקות נשמרים.')),
     'interface_scale': (
         ('Interface scale', 'Масштаб интерфейса', 'קנה מידה של הממשק'),
         ('Open Settings → Appearance. Automatic grows fonts and controls as the main window gets larger, up to 180%. You can also choose a preferred scale from 100% to 200%. In a smaller window the interface uses a smaller scale to keep the controls in view and returns to your choice when there is enough space. This setting applies in addition to Windows display scaling.',

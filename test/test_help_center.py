@@ -270,6 +270,34 @@ class HelpCenterTests(unittest.TestCase):
                 self.assertIn(('topic', 'object_workspace'), self.nav_payloads())
                 self.help.search.clear()
 
+    def test_colored_buttons_context_search_and_settings_link(self):
+        from src.desktop.help import help_text
+
+        for lang, title, path, neutral, swatches in (
+            ('en', 'Colored buttons', 'Settings → Appearance', 'neutral buttons', 'class swatches'),
+            ('ru', 'Цветные кнопки', 'Настройки → Внешний вид', 'нейтрального оформления', 'образцов классов'),
+            ('he', 'כפתורים צבעוניים', 'הגדרות ← מראה', 'ניטרליים', 'דוגמאות הצבע של המחלקות'),
+        ):
+            with self.subTest(language=lang):
+                self.help.retranslate(lang)
+                hint = help_text('button_colors', lang)
+                self.assertIn(title, hint)
+                self.assertIn(path, hint)
+                self.help.open_parameter('button_colors')
+                self.assertEqual(self.help._current_topic, 'button_colors')
+                self.help.search.setText(title)
+                self.assertIn(('topic', 'button_colors'), self.nav_payloads())
+                self.help.search.clear()
+                self.help.open_topic('settings')
+                self.assertIn('href="topic:button_colors"', self.help.browser.toHtml())
+                self.help._follow_link(QtCore.QUrl('topic:button_colors'))
+                self.assertEqual(self.help._current_topic, 'button_colors')
+                text = self.article_text()
+                for term in (title, path, neutral, swatches, 'SAM +', 'SAM −', 'OK'):
+                    self.assertIn(term, text)
+                self.help.open_topic('local_sam')
+                self.assertIn('href="topic:button_colors"', self.help.browser.toHtml())
+
     def test_yolo_import_is_under_automatic_search_settings(self):
         from src.desktop.help import help_text
 

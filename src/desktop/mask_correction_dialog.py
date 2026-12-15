@@ -158,6 +158,7 @@ class MaskCorrectionDialog(QtWidgets.QDialog):
         self.margin = self._spin(4, 256, defaults['search_margin'])
         self.find = QtWidgets.QPushButton(tr('Find connection')); self.find.setProperty('primary', True)
         self.add = QtWidgets.QPushButton(tr('Add previewed connection'))
+        self.add.setProperty('buttonRole', 'add')
         end_layout.addWidget(_ControlGrid([('Path', self.method), ('Connection width (native px)', self.connection_width),
                                           ('Search margin (native px)', self.margin)]))
         end_controls.setVisible(not keep_separate and not self.creating)
@@ -174,6 +175,7 @@ class MaskCorrectionDialog(QtWidgets.QDialog):
         if self.creating:
             self.save.setText(tr('Save object and label'))
         self.save.setProperty('primary', True)
+        self.save.setProperty('buttonRole', 'save')
         self.cancel = QtWidgets.QPushButton(tr('Cancel'))
         fields = [('Tool', self.tool), ('Brush width (native px)', self.brush)]
         self.paint_target = QtWidgets.QComboBox()
@@ -211,6 +213,7 @@ class MaskCorrectionDialog(QtWidgets.QDialog):
         self.undo.clicked.connect(self._undo); self.save.clicked.connect(self._save); self.cancel.clicked.connect(self.reject)
         self._action_buttons = (self.focus_button, self.find, self.add, self.undo, self.save, self.cancel)
         for button, icon in zip(self._action_buttons, ('fit', 'ruler', 'apply', 'undo', 'save', 'close')):
+            button.setProperty('buttonIcon', icon)
             button.setIcon(tool_icon(button, icon))
             button.setAutoDefault(False)
         self.compare.toggled.connect(self._comparison_changed)

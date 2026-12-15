@@ -163,10 +163,8 @@ class TileEditor(QtWidgets.QWidget):
                                 else QtCore.Qt.LayoutDirection.LeftToRight)
         self.setLocale(QtCore.QLocale({'en': 'en_US', 'ru': 'ru_RU', 'he': 'he_IL'}.get(viewer.language, 'en_US')))
 
-        self.start = self._button('Edit tile…', self._load)
+        self.start = self._button('Edit tile…', self._load, role='draw', primary=True)
         self.start.setEnabled(False)
-        self.start.setProperty('primary', True)
-        self.start.setIcon(tool_icon(self.start, 'edit'))
         self.help = self._button('?', self._show_help)
         self.help.setFixedWidth(34)
         self.help.setAccessibleName(self._text('Tile editor help'))
@@ -199,12 +197,8 @@ class TileEditor(QtWidgets.QWidget):
         self.undo_button = self._button('Undo', self._undo)
         self.original = attach_help(QtWidgets.QCheckBox(self._text('Show original')), 'tile_editor')
         self.original.toggled.connect(self._compare)
-        self.save_button = self._button('Save tile', self._save)
-        self.save_button.setProperty('primary', True)
-        self.save_button.setIcon(tool_icon(self.save_button, 'save'))
-        self.apply_button = self._button('Apply', self._apply_pending)
-        self.apply_button.setProperty('primary', True)
-        self.apply_button.setIcon(tool_icon(self.apply_button, 'apply'))
+        self.save_button = self._button('Save tile', self._save, role='save', primary=True)
+        self.apply_button = self._button('Apply', self._apply_pending, role='add', primary=True)
         self.cancel_button = self._button('Cancel preview', self._cancel_pending)
         self.smaller_button = self._button('Smaller side', self._select_smaller_side)
         self.gamma_scope = attach_help(QtWidgets.QComboBox(), 'tile_editor')
@@ -310,14 +304,19 @@ class TileEditor(QtWidgets.QWidget):
     def _text(self, value, **kwargs):
         return tr(value, language=self.viewer.language, **kwargs)
 
-    def _button(self, label, action):
+    def _button(self, label, action, *, role=None, primary=False):
         button = attach_help(QtWidgets.QPushButton(self._text(label)), 'tile_editor')
         button.clicked.connect(action)
         button.setAutoDefault(False)
         icon = {'Edit tile…': 'edit', 'Undo': 'undo', 'Save tile': 'save', 'Apply': 'apply',
                 'Cancel preview': 'close', 'Pick intensity': 'pick', 'Smaller side': 'fit',
                 'Compare with original…': 'compare'}.get(label)
+        if primary:
+            button.setProperty('primary', True)
+        if role:
+            button.setProperty('buttonRole', role)
         if icon:
+            button.setProperty('buttonIcon', icon)
             button.setIcon(tool_icon(button, icon))
             self._action_buttons.append(button)
         return button

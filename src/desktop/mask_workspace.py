@@ -73,6 +73,7 @@ class MaskWorkspace(QtWidgets.QWidget):
             row.addWidget(attach_help(button, 'object_workspace'))
             self.buttons[key] = button
         self.detach = QtWidgets.QToolButton()
+        self.detach.setProperty('buttonIcon', 'dock')
         self.detach.clicked.connect(self.open_window)
         row.addSpacing(4)
         row.addWidget(attach_help(self.detach, 'mask_start'))
@@ -115,7 +116,7 @@ class MaskWorkspace(QtWidgets.QWidget):
         self.detach.setText(title)
         self.detach.setToolTip(title)
         self.detach.setAccessibleName(title)
-        self.detach.setIcon(tool_icon(self.host, 'dock'))
+        self.detach.setIcon(tool_icon(self.detach, 'dock'))
 
     def fit_controls(self, width):
         style = QtCore.Qt.ToolButtonStyle

@@ -170,6 +170,7 @@ class MaskGuide(QtWidgets.QWidget):
         self.hint.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
         self.show_button = QtWidgets.QPushButton(tr('Show me'))
         self.show_button.setAutoDefault(False)
+        self.show_button.setProperty('buttonIcon', 'pointer')
         self.show_button.setIcon(tool_icon(editor, 'pointer'))
         self.show_button.setToolTip(tr('Highlight the suggested control without running it.'))
         if editor.embedded:
