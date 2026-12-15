@@ -418,6 +418,7 @@ class MainWindow(QtWidgets.QMainWindow):
         state = dict(page=self.sidebar.currentRow(), tile_search=self.tile_search.text(),
                      models=self.model_evaluation.capture_options(),
                      class_colors=self.segmentation_review.class_colors.isChecked(),
+                     mask_mode=self.objects_page.masks.mode,
                      object_mode=self.object_modes.currentIndex(), advance=self.classifier.auto_advance.isChecked(),
                      object_queue=list(self.objects_page.queue),
                      segmentation_tile=self.segmentation_review.record['id'] if self.segmentation_review.record else None,
@@ -458,6 +459,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.refresh_project()
         self._load_settings(state["draft"])
         self._manual_calibration = state['manual_calibration']
+        self.objects_page.masks.select_mode(state['mask_mode'])
         self.sidebar.setCurrentRow(state["page"])
         self.model_evaluation.restore_options(state['models'])
         self.analytics.tabs.setCurrentIndex(state['analysis_tab'])
@@ -861,6 +863,8 @@ class MainWindow(QtWidgets.QMainWindow):
         # Preserve the persisted gallery docks under their original key.
         if row == OBJECTS and self.object_modes.currentIndex() == GALLERY:
             return 'results'
+        if row == OBJECTS and self.objects_page.stack.currentWidget() is self.objects_page.masks:
+            return None
         return _PAGE_WORKSPACE[row]
 
     def _populate_panels_menu(self):
@@ -1648,6 +1652,10 @@ class MainWindow(QtWidgets.QMainWindow):
         dock_layout.setContentsMargins(0, 0, 0, 0)
         dock_layout.addWidget(scroll, 1)
         settings = workspace.add_panel("settings", "Search settings", dock_content)
+        self.search_settings_button = QtWidgets.QToolButton()
+        self.search_settings_button.setDefaultAction(settings.toggleViewAction())
+        self.search_settings_button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextOnly)
+        intro.insertWidget(1, self.search_settings_button)
         workspace.add_panel("image", "Object workspace", self.segmentation_review, QtCore.Qt.DockWidgetArea.RightDockWidgetArea)
         if not self.preferences.contains('workspaces/segmentation'):
             settings.hide()
@@ -1797,12 +1805,17 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _change_page(self, row):
         if row >= 0:
+            if row != OBJECTS and not self.objects_page.masks.leave():
+                with QtCore.QSignalBlocker(self.sidebar):
+                    self.sidebar.setCurrentRow(OBJECTS)
+                return
             key = self._workspace_key(row)
             for name, workspace in self._workspaces.items():
                 workspace.activate() if name == key else workspace.deactivate()
             self.pages.setCurrentIndex(row)
             if row == OBJECTS:
                 self.objects_page.update_search_visibility()
+                self.objects_page.masks.schedule()
             self.page_title.setText(tr(_PAGE_TITLES[row]))
             self.panels_button.setVisible(key in self._workspaces)
             if row == MODELS:
@@ -1910,6 +1923,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.sidebar.ensurePolished()
         label_width = max(self.sidebar.fontMetrics().horizontalAdvance(tr(label)) for label in _PAGE_TITLES)
         self.sidebar.setFixedWidth(max(round(156 * self._ui_scale), label_width + round(77 * self._ui_scale)))
+        self.objects_page.masks.fit_controls(self.objects_page.width())
         icon_size = round(17 * self._ui_scale)
         self.sidebar.setIconSize(QtCore.QSize(icon_size, icon_size))
         for row, icon in enumerate(_PAGE_ICONS):
@@ -2134,6 +2148,9 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def save_project(self):
         try:
+            editor = self.objects_page.masks.editor
+            if editor and editor.has_pending_changes() and not editor.save_active_draft():
+                return
             self._persist_settings()
             self._log(tr("Проект сохранён: ") + str(self.project.path))
             self.save_feedback.setText(tr('Project saved'))
@@ -2565,6 +2582,10 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         dataset = self.selected_dataset()
         previous_id = self.project.active_dataset_id
+        if previous_id != (dataset['id'] if dataset else None) and not self.objects_page.masks.leave():
+            with QtCore.QSignalBlocker(self.dataset_combo):
+                self.dataset_combo.setCurrentIndex(self.dataset_combo.findData(previous_id))
+            return
         self.project.active_dataset_id = dataset["id"] if dataset else None
         if dataset:
             reviewed = tr("Tiles reviewed") if dataset.get("reviewed") else tr("Нужна проверка тайлов")
@@ -3618,6 +3639,9 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.process is not None:
             self._error(tr("Дождитесь завершения текущей задачи или остановите её."))
             return False
+        masks = self.objects_page.masks
+        if masks.editor is not None and prepare_transition(self, only=masks.editor) is None:
+            return False
         try:
             # Corrections use the saved measurement's settings, independently
             # of an unfinished draft for a future extraction.
@@ -3639,6 +3663,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.request_path = version_file(folder, 'Job_' + action)
             request = self.build_request(action, **kwargs)
             self.request_path.write_text(json.dumps(request, ensure_ascii=False, indent=2), encoding="utf-8")
+            # A failed request must not discard a draft or detach its editor.
+            masks.release()
             self._stdout_buffer = self._stderr_buffer = b""
             self._job_result = self._job_error = None
             self._job_action = action
@@ -3680,6 +3706,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _set_busy(self, busy):
         self._busy = bool(busy)
+        self.objects_page.masks.schedule()
         self.segmentation_review.set_busy(busy)
         self.measurements.set_busy(busy)
         from .tile_editor import TileEditor
@@ -3896,6 +3923,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._open_objects(GALLERY)
                 self._restore_labeling_review(labeling_target)
             else:
+                self.objects_page.masks.select_mode('auto')
                 self._open_objects(MASKS)
             if self._job_action == 'add_object' and selected:
                 tile_name, object_id = summary['tile_name'], selected[0]
@@ -4042,6 +4070,7 @@ class MainWindow(QtWidgets.QMainWindow):
             elif succeeded and self._job_action == 'add_sources':
                 self._log(tr('Добавлено исходников: {v0}', v0=result.get('summary', {}).get('added', 0)))
             elif succeeded and self._job_action == "extract":
+                self.objects_page.masks.select_mode('auto')
                 self._open_objects(MASKS)
             elif succeeded and self._job_action == "pick_tile":
                 self._select_tile_id(result.get("summary", {}).get("tile_id"))

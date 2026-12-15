@@ -7,6 +7,15 @@ from .qt import QtCore, QtWidgets
 
 
 _MICROSCOPY_TEXT = {
+    'Check the mask and save the draft (Ctrl+S).': (
+        'Проверьте маску и сохраните черновик (Ctrl+S).',
+        'בדקו את המסכה ושמרו את הטיוטה (Ctrl+S).'),
+    'Review each SAM proposal before adding it to the draft.': (
+        'Проверьте каждое предложение SAM перед добавлением в черновик.',
+        'בדקו כל הצעה של SAM לפני הוספתה לטיוטה.'),
+    'Choose a saved draft for an active tile in this dataset.': (
+        'Выберите черновик активного тайла из этого набора.',
+        'בחרו טיוטה שמורה של אריח פעיל במערך זה.'),
     '2D Microscopy': ('2D-микроскопия', 'מיקרוסקופיה דו־ממדית'),
     'Cell or nucleus': ('Клетка или ядро', 'תא או גרעין'),
     'Nucleus': ('Ядро', 'גרעין'),

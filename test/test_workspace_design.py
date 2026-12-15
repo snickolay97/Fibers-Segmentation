@@ -66,6 +66,8 @@ class WorkspaceDesignTests(unittest.TestCase):
     def test_image_panels_get_more_space_with_the_default_layout(self):
         for index, stage, image_key in ((1, 'preparation', 'images'), (3, 'segmentation', 'image')):
             with self.subTest(stage=stage):
+                if stage == 'segmentation':
+                    self.window.objects_page.masks.select_mode('auto')
                 self.window.sidebar.setCurrentRow(index)
                 self.app.processEvents()
                 self.app.processEvents()

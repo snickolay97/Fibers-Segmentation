@@ -7,6 +7,8 @@ from .training_publication import measurement_ready
 
 
 _TEXT = {
+    'Select a dataset with active tiles.': (
+        'Выберите набор с активными тайлами.', 'בחרו מערך נתונים עם אריחים פעילים.'),
     'More editing options': ('Дополнительные действия', 'פעולות עריכה נוספות'),
     'Manual drawing': ('Ручная разметка', 'ציור ידני'),
     'One object with SAM': ('Один объект с SAM', 'עצם אחד עם SAM'),
@@ -170,10 +172,24 @@ class MaskGuide(QtWidgets.QWidget):
         self.show_button.setAutoDefault(False)
         self.show_button.setIcon(tool_icon(editor, 'pointer'))
         self.show_button.setToolTip(tr('Highlight the suggested control without running it.'))
-        row = QtWidgets.QHBoxLayout(self)
+        if editor.embedded:
+            # Task follows the active tool. The host chooses manual or deep
+            # learning and the SAM mode field chooses interactive or automatic.
+            self.task.setParent(self)
+            self.task.hide()
+            column = QtWidgets.QVBoxLayout(self)
+            column.setContentsMargins(0, 4, 0, 0)
+            row = QtWidgets.QHBoxLayout()
+            column.addLayout(row)
+            row.addWidget(self.toggle)
+            row.addWidget(self.step, 1)
+            row.addWidget(self.show_button)
+            column.addWidget(self.hint)
+        else:
+            row = QtWidgets.QHBoxLayout(self)
+            for widget in (self.task, self.toggle, self.step, self.hint, self.show_button):
+                row.addWidget(widget, int(widget is self.hint))
         row.setContentsMargins(0, 2, 0, 2)
-        for widget in (self.task, self.toggle, self.step, self.hint, self.show_button):
-            row.addWidget(widget, int(widget is self.hint))
         self.toggle.toggled.connect(self.refresh)
         self.show_button.clicked.connect(self.reveal)
         self.highlight = QtWidgets.QFrame(self)
@@ -194,12 +210,13 @@ class MaskGuide(QtWidgets.QWidget):
                       if b.defaultAction()}
         self.task.currentIndexChanged.connect(self.choose_task)
         self.task.activated.connect(self.activate_task)
-        e.sam_heading.toggled.connect(e.model_options.setVisible)
-        e.sam_heading.setToolTip(tr('SAM mode'))
-        e.sam_heading.setChecked(e.sam_mode.currentData() != 'interactive')
-        e.model_options.setVisible(e.sam_heading.isChecked())
+        if not e.embedded:
+            e.sam_heading.toggled.connect(e.model_options.setVisible)
+            e.sam_heading.setToolTip(tr('SAM mode'))
+            e.sam_heading.setChecked(e.sam_mode.currentData() != 'interactive')
+            e.model_options.setVisible(e.sam_heading.isChecked())
+            e.sam_profile.currentIndexChanged.connect(lambda: e.sam_heading.setChecked(True))
         e.tabs.currentChanged.connect(self.tab_changed)
-        e.sam_profile.currentIndexChanged.connect(lambda: e.sam_heading.setChecked(True))
         e.sam_mode.currentIndexChanged.connect(self.follow_mode)
         self.refresh()
 
@@ -261,9 +278,17 @@ class MaskGuide(QtWidgets.QWidget):
             self.select('sam')
             self.editor.sam_heading.setChecked(True)
         elif tool in ('paint', 'erase') and self.editor._proposal is None:
-            self.select('correct' if self.editor.objects.count() else 'manual')
+            if self.editor.objects.count():
+                self.select('correct')
+            elif self.editor.annotation_mode != 'deep':
+                self.select('manual')
 
     def follow_mode(self):
+        if self.editor.annotation_mode == 'manual':
+            return
+        if (self.editor.embedded and self.editor.sam_mode.currentData() != 'interactive'
+                and self.editor.tools.currentData() in ('positive', 'negative', 'box')):
+            self.editor._set_tool('select')
         self.select('sam' if self.editor.sam_mode.currentData() == 'interactive' else 'auto')
         self.refresh()
 
@@ -299,13 +324,20 @@ class MaskGuide(QtWidgets.QWidget):
             return
         e = self.editor
         task = self.task.currentData()
-        self.update_intro(task)
-        manual = task not in ('sam', 'auto') or e.viewer.polygon.active
+        if not e.embedded:
+            self.update_intro(task)
+        manual = (e.annotation_mode == 'manual' if e.embedded else task not in ('sam', 'auto'))
+        manual = manual or e.viewer.polygon.active
         for button in (e.new_button, e.draw_button):
             button.setVisible(manual and e.session is not None)
         prompts = e.tools.currentData() in ('positive', 'negative', 'box')
         automatic = task in ('sam', 'auto') and e.sam_mode.currentData() != 'interactive'
-        e.sam_panel.setVisible(bool(e._proposals) or prompts or automatic or bool(e.points or e.box))
+        if e.embedded:
+            deep = e.annotation_mode == 'deep'
+            e._draft_tools.show_prompts(deep and e.sam_mode.currentData() == 'interactive')
+            e.sam_panel.setVisible(deep)
+        else:
+            e.sam_panel.setVisible(bool(e._proposals) or prompts or automatic or bool(e.points or e.box))
         self.task.setEnabled(not e.recovery_pending)
         for widget in (self.step, self.hint, self.show_button):
             widget.setVisible(self.toggle.isChecked())
@@ -324,6 +356,8 @@ class MaskGuide(QtWidgets.QWidget):
         if not e.session:
             target = e.targets.currentData()
             if not target:
+                if e.embedded:
+                    return 1, 'Select a dataset with active tiles.', None
                 return 1, 'First add an image in Data or open a prepared tile.', None
             if target['kind'] == 'tile':
                 return 1, 'Wait for the tile to open. If it fails, check the message below.', e.targets
@@ -334,7 +368,7 @@ class MaskGuide(QtWidgets.QWidget):
             return 2, 'Click along the edge. Close with Enter or a double-click. Esc cancels.', e.viewer.view
         if e._job is not None or e._preview_queued:
             return 2, 'Wait for SAM. To stop, use Cancel SAM on the Model tab.', e.cancel_button
-        if not e.sam_run.isEnabled() and (e._proposal is None or not e.accept_button.isEnabled()):
+        if e.annotation_mode != 'manual' and not e.sam_run.isEnabled() and (e._proposal is None or not e.accept_button.isEnabled()):
             return 2, 'Too many points for EfficientSAM. Right-click the extra points or switch models.', e.viewer.view
         if e._proposal is not None:
             if e.sam_mask_visibility.isChecked():

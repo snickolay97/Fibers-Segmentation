@@ -57,6 +57,8 @@ class WindowLifecycleTests(unittest.TestCase):
         self.ticks += 1
 
     def show_workspace(self, name):
+        if name == 'segmentation':
+            self.window.objects_page.masks.select_mode('auto')
         self.window.sidebar.setCurrentRow(STAGES[name])
         # The gallery keeps the original 'results' layout key for saved panels.
         if name in ('segmentation', 'results'):
@@ -227,8 +229,8 @@ class WindowLifecycleTests(unittest.TestCase):
 
     def test_both_tab_comparisons_and_file_overlay_return_their_views(self):
         from src.desktop.image_comparison import ImageComparisonWindow
-        for page, tabs in ((1, self.window.preview_tabs), (3, self.window.segmentation_review.tabs)):
-            self.window.sidebar.setCurrentRow(page)
+        for stage, tabs in (('preparation', self.window.preview_tabs), ('segmentation', self.window.segmentation_review.tabs)):
+            self.show_workspace(stage)
             for _ in range(3):
                 tabs.setCurrentIndex(tabs.count() - 1)
                 tabs.cornerWidget().click()

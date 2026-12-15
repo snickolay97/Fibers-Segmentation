@@ -244,6 +244,7 @@ class SegmentationReviewTests(unittest.TestCase):
     def test_page_order_exact_selection_and_final_charts(self):
         preferences = QtCore.QSettings(str(self.root/'prefs.ini'),QtCore.QSettings.Format.IniFormat)
         self.window = MainWindow(self.project,language='en',preferences=preferences)
+        self.window.objects_page.masks.select_mode('auto')
         self.window.show(); self.window.sidebar.setCurrentRow(3)
         review = self.window.segmentation_review
         until = time.monotonic()+8
@@ -295,6 +296,7 @@ class SegmentationReviewTests(unittest.TestCase):
         preferences = QtCore.QSettings(str(self.root/'prefs.ini'), QtCore.QSettings.Format.IniFormat)
         self.window = MainWindow(self.project, language='en', preferences=preferences)
         self.window.show()
+        self.window.objects_page.masks.select_mode('auto')
         self.window.sidebar.setCurrentRow(3)
         review = self.window.segmentation_review
         image_pool().waitForDone(10000)
@@ -329,6 +331,7 @@ class SegmentationReviewTests(unittest.TestCase):
 
         preferences = QtCore.QSettings(str(self.root / 'prefs.ini'), QtCore.QSettings.Format.IniFormat)
         self.window = MainWindow(self.project, language='en', preferences=preferences)
+        self.window.objects_page.masks.select_mode('auto')
         self.window.sidebar.setCurrentRow(3)
         self.window.show()
         self.window.activateWindow()
@@ -382,6 +385,7 @@ class SegmentationReviewTests(unittest.TestCase):
     def test_compact_review_keeps_labeling_and_status_inside_the_workspace(self):
         preferences = QtCore.QSettings(str(self.root / 'prefs.ini'), QtCore.QSettings.Format.IniFormat)
         self.window = MainWindow(self.project, language='ru', preferences=preferences)
+        self.window.objects_page.masks.select_mode('auto')
         self.window.sidebar.setCurrentRow(3)
         self.window.show()
         self.window.show_log.setChecked(False)

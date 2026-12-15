@@ -239,6 +239,32 @@ class HelpCenterTests(unittest.TestCase):
                     self.assertIn(('topic', topic), self.nav_payloads())
                     self.help.search.clear()
 
+    def test_inline_mask_modes_and_editor_links_in_each_language(self):
+        for lang, path, manual, automatic, deep, detach, dataset, transfer in (
+            ('en', 'Objects → Masks', 'Manual', 'Automatic', 'Deep learning', 'Open in separate window',
+             'To dataset', 'Import measurement masks'),
+            ('ru', 'Объекты → Маски', 'Ручной', 'Автоматический', 'Глубокое обучение', 'В отдельном окне',
+             'К датасету', 'Импортировать маски измерения'),
+            ('he', 'עצמים ← מסכות', 'ידני', 'אוטומטי', 'למידה עמוקה', 'פתיחה בחלון נפרד',
+             'מעבר למערך הנתונים', 'ייבוא מסכות ממדידה'),
+        ):
+            with self.subTest(language=lang):
+                self.help.retranslate(lang)
+                self.help.open_topic('object_workspace')
+                text = self.help.browser.toPlainText()
+                for label in (path, manual, automatic, deep, detach, dataset, transfer, 'AMG', 'AIS', 'Ctrl+S'):
+                    self.assertIn(label, text)
+                self.assertLess(text.index(manual), text.index(automatic))
+                for topic in ('mask_start', 'training_annotations', 'local_sam', 'segmentation'):
+                    self.assertIn('topic:' + topic, self.help.browser.toHtml())
+                self.help._follow_link(QtCore.QUrl('topic:mask_start'))
+                self.assertEqual(self.help._current_topic, 'mask_start')
+                for label in (path, manual, deep, detach, dataset, transfer):
+                    self.assertIn(label, self.help.browser.toPlainText())
+                self.help.search.setText(deep)
+                self.assertIn(('topic', 'object_workspace'), self.nav_payloads())
+                self.help.search.clear()
+
     def test_first_run_navigation_and_troubleshooting_search_in_each_language(self):
         for language, heading, query in (
             ('en', 'First run, step by step', 'empty dataset list'),

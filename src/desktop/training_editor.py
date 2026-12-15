@@ -1,4 +1,4 @@
-"""Standalone native-grid training annotations and optional local SAM proposals."""
+"""Native-grid annotation editor for standalone and embedded mask workflows."""
 from copy import deepcopy
 import json
 import math
@@ -182,6 +182,7 @@ class _AnnotationToolStrip(QtWidgets.QWidget):
 
     def __init__(self, manual, prompts, more, parent):
         super().__init__(parent)
+        self._inline = parent.embedded
         self.setObjectName('annotationToolbar')
         self.setAccessibleName(tr('Annotation tools'))
         self._groups = manual, prompts, more
@@ -194,14 +195,23 @@ class _AnnotationToolStrip(QtWidgets.QWidget):
         self._place_groups(wrap=False)
 
     def minimumSizeHint(self):
+        if self._inline:
+            # The editor switches labels off as it narrows. Do not let the
+            # expanded captions keep the main window from shrinking again.
+            return QtCore.QSize(0, super().minimumSizeHint().height())
         manual, prompts, more = (group.minimumSizeHint().width() for group in self._groups)
         return QtCore.QSize(max(manual, prompts + more + self._grid.horizontalSpacing()),
                             super().minimumSizeHint().height())
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        if self._inline:
+            return
         full_width = sum(group.sizeHint().width() for group in self._groups) + self._grid.horizontalSpacing() * 2
         self._place_groups(wrap=event.size().width() < full_width)
+
+    def show_prompts(self, enabled):
+        self._groups[1].setVisible(enabled)
 
     def _place_groups(self, wrap):
         if self._wrapped == wrap:
@@ -218,10 +228,21 @@ class _AnnotationToolStrip(QtWidgets.QWidget):
 class TrainingEditor(QtWidgets.QDialog):
     """Keep annotation drafts, SAM prompts and model proposals visibly separate."""
     published = Signal()
+    tileChanged = Signal(str)
 
     def __init__(self, project, dataset=None, record=None, parent=None, *, microscopy=False,
-                 source_id=None, initial_tab=None):
+                 source_id=None, initial_tab=None, embedded=False, records=None):
         super().__init__(parent)
+        self.embedded = embedded
+        self.annotation_mode = 'manual' if embedded else None
+        self._last_tile = ''
+        self._region_reads = set()
+        self._paused_proposal = None
+        if embedded:
+            if microscopy or source_id is not None:
+                raise ValueError('Embedded annotation requires a tile dataset')
+            self.setWindowFlags(QtCore.Qt.WindowType.Widget)
+            self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Expanding)
         self.project = project
         self.microscopy = microscopy
         self.microscopy_contrast = None
@@ -261,7 +282,8 @@ class TrainingEditor(QtWidgets.QDialog):
         self._download_cancelled = False
         self.points, self.box = [], None
         self._dirty = False
-        self.setWindowFlag(QtCore.Qt.WindowType.WindowMaximizeButtonHint, True)
+        if not embedded:
+            self.setWindowFlag(QtCore.Qt.WindowType.WindowMaximizeButtonHint, True)
         self.setWindowTitle(tr('2D Microscopy' if microscopy else 'Mask editor'))
         self.setLayoutDirection(QtCore.Qt.LayoutDirection.RightToLeft if get_language() == 'he'
                                 else QtCore.Qt.LayoutDirection.LeftToRight)
@@ -278,14 +300,27 @@ class TrainingEditor(QtWidgets.QDialog):
             size = size.boundedTo(available.expandedTo(QtCore.QSize(1, 1)))
         self.resize(size)
         outer = QtWidgets.QVBoxLayout(self)
+        if embedded:
+            outer.setContentsMargins(0, 0, 0, 0)
+            outer.setSpacing(4)
         row = QtWidgets.QHBoxLayout()
+        navigation_row = row
         self.sam_heading = disclosure('SAM', 'local_sam')
-        self.sam_heading.setHidden(microscopy)
+        self.sam_heading.setHidden(microscopy or embedded)
         rtl = self.layoutDirection() == QtCore.Qt.LayoutDirection.RightToLeft
         if rtl:
             row.addWidget(self.sam_heading)
         self.targets = QtWidgets.QComboBox()
-        targets = annotation_targets(project, microscopy=microscopy)
+        if embedded:
+            if records is None:
+                records = tile_records(dataset) if dataset else ()
+            targets = [(item['filename'], dict(kind='tile', id=dataset['id'], tile_name=item['filename']))
+                       for item in records if dataset and not item.get('excluded') and item.get('native_filename')]
+            self.targets.setAccessibleName(tr('Tile'))
+            self.targets.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            self.targets.setMinimumContentsLength(8)
+        else:
+            targets = annotation_targets(project, microscopy=microscopy)
         for label, target in targets:
             self.targets.addItem(label, target)
             if target['kind'] == 'source' and target['id'] == source_id:
@@ -306,7 +341,8 @@ class TrainingEditor(QtWidgets.QDialog):
         row.addWidget(self.region_toggle)
         self.show_reference = QtWidgets.QCheckBox(tr('Show tile without overlays'))
         attach_help(self.show_reference, 'training_annotations')
-        row.addWidget(self.show_reference)
+        if not embedded:
+            row.addWidget(self.show_reference)
         self.back_button = self._button('Previous region', self.navigation.back)
         self.back_button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Minimum, QtWidgets.QSizePolicy.Policy.Preferred)
         self.back_button.setEnabled(False)
@@ -314,6 +350,11 @@ class TrainingEditor(QtWidgets.QDialog):
         self.help_button.setText(tr('Help'))
         self.help_button.setIcon(self.style().standardIcon(QtWidgets.QStyle.StandardPixmap.SP_MessageBoxQuestion))
         self.help_button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        if embedded:
+            for button in (self.previous_tile_button, self.next_tile_button, self.help_button):
+                button.setAccessibleName(button.text())
+                button.setToolTip(button.text())
+                button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonIconOnly)
         row.addWidget(self.help_button)
         if not rtl:
             row.addWidget(self.sam_heading)
@@ -339,18 +380,30 @@ class TrainingEditor(QtWidgets.QDialog):
         self.channel = self._spin(0, 100, 0)
         self.plane = self._spin(0, 100000, 0)
         for title, field in (('Channel', self.channel), ('Plane', self.plane)):
-            row.addWidget(QtWidgets.QLabel(tr(title))); row.addWidget(field)
+            if embedded:
+                # These are fixed on tiles and are displayed in tile_details.
+                field.setParent(region_options)
+                field.hide()
+            else:
+                row.addWidget(QtWidgets.QLabel(tr(title))); row.addWidget(field)
+        if embedded:
+            row.addWidget(self.show_reference)
         options.addLayout(row)
         row = QtWidgets.QHBoxLayout()
         self.region_fields = []
         for title, value in (('X', 0), ('Y', 0), ('Width', DEFAULTS['region_size']), ('Height', DEFAULTS['region_size'])):
             spin = self._spin(0 if title in ('X', 'Y') else 1,
                               1_000_000 if title in ('X', 'Y') else DEFAULTS['max_region_side'], value)
+            if embedded:
+                spin.setMinimumWidth(round(72 * self._interface_scale))
             self.region_fields.append(spin)
             row.addWidget(QtWidgets.QLabel(tr(title))); row.addWidget(spin)
         self.load_button = self._button('Apply region', self.load_region)
-        self.load_button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Minimum,
-                                       QtWidgets.QSizePolicy.Policy.Preferred)
+        if embedded:
+            self.back_button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
+        else:
+            self.load_button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Minimum,
+                                           QtWidgets.QSizePolicy.Policy.Preferred)
         row.addWidget(self.load_button)
         row.addWidget(self.back_button)
         options.addLayout(row)
@@ -358,8 +411,12 @@ class TrainingEditor(QtWidgets.QDialog):
         self.guide = None
         if not microscopy:
             self.guide = MaskGuide(self)
-            outer.addWidget(self.guide)
-        outer.addWidget(self._draft_tools)
+            if not embedded:
+                outer.addWidget(self.guide)
+        if embedded:
+            navigation_row.insertWidget(navigation_row.indexOf(self.help_button), self._draft_tools)
+        else:
+            outer.addWidget(self._draft_tools)
         splitter = QtWidgets.QSplitter()
         views = QtWidgets.QSplitter()
         self.viewer = ImageViewer()
@@ -383,11 +440,14 @@ class TrainingEditor(QtWidgets.QDialog):
         views.setStretchFactor(1, 1)
         self.reference_viewer.hide()
         self.pair = TilePairView(self)
-        outer.addWidget(self.pair)
+        if embedded:
+            options.addWidget(self.pair)
+        else:
+            outer.addWidget(self.pair)
         splitter.addWidget(views)
         self.tabs = QtWidgets.QTabWidget()
         self.tabs.setDocumentMode(True)
-        self.tabs.setMinimumWidth(round(360 * self._interface_scale))
+        self.tabs.setMinimumWidth(round((270 if embedded else 360) * self._interface_scale))
         controls = tab_page(self.tabs, 'Annotate')
         settings = tab_page(self.tabs, 'Model')
         exports = tab_page(self.tabs, '2D Microscopy' if microscopy else 'Dataset')
@@ -401,7 +461,7 @@ class TrainingEditor(QtWidgets.QDialog):
         brush_row.addWidget(QtWidgets.QLabel(tr('Width (native px)'))); brush_row.addWidget(self.brush)
         controls.addWidget(self.brush_controls)
         self._build_sam(settings, controls)
-        if self.guide:
+        if self.guide and not embedded:
             self.guide.add_intro(controls)
         row = QtWidgets.QHBoxLayout()
         self.new_button = self._button('New object', self.new_object)
@@ -413,6 +473,12 @@ class TrainingEditor(QtWidgets.QDialog):
         row.setStretch(1, 1)
         controls.addLayout(row)
         controls.addWidget(self.contour_button)
+        if embedded:
+            self.draw_button.setProperty('primary', True)
+            self.contour_button.setProperty('primary', True)
+            self.draw_button.setIcon(tool_icon(self.draw_button, 'contour'))
+            self.contour_button.setIcon(tool_icon(self.contour_button, 'apply'))
+            self.tabs.setTabVisible(1, False)
         comparison_row = QtWidgets.QHBoxLayout()
         comparison_label = QtWidgets.QLabel(tr('Comparison key'))
         self.comparison_key = QtWidgets.QLineEdit()
@@ -454,8 +520,9 @@ class TrainingEditor(QtWidgets.QDialog):
         controls.addWidget(self.classes)
         self.confirm_button = self._button('Confirm mask and class', self.confirm_object)
         controls.addWidget(self.confirm_button)
-        controls.addWidget(self.pair.auto_save)
-        controls.addWidget(self.pair.save_button)
+        if not embedded:
+            controls.addWidget(self.pair.auto_save)
+            controls.addWidget(self.pair.save_button)
         self.classes.setHidden(microscopy)
         self.confirm_button.setHidden(microscopy)
         if microscopy:
@@ -473,6 +540,9 @@ class TrainingEditor(QtWidgets.QDialog):
             controls.addWidget(panel)
             panel.hide()
             self.extra_toggle.toggled.connect(panel.setVisible)
+            if embedded:
+                extra.addWidget(self.pair.auto_save)
+                extra.addWidget(self.pair.save_button)
         extra.addWidget(self.merge_button)
         self.missed_button = self._button('Mark as a missed object', self._mark_missed)
         extra.addWidget(self.missed_button)
@@ -486,6 +556,8 @@ class TrainingEditor(QtWidgets.QDialog):
         extra.addWidget(self.ambiguous)
         if not microscopy:
             extra.addLayout(comparison_row)
+        if embedded:
+            controls.addWidget(self.guide)
         if microscopy:
             self._build_microscopy_controls(exports)
         else:
@@ -551,6 +623,12 @@ class TrainingEditor(QtWidgets.QDialog):
         model_controls.addRow(tr('Model'), self.sam_profile)
         model_controls.addRow(tr('SAM mode'), self.sam_mode)
         self.model_options = QtWidgets.QWidget()
+        if embedded:
+            self.model_options.hide()
+            for field in (self.sam_mode, self.sam_profile, self.proposal_list):
+                field.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+                field.setMinimumContentsLength(6)
+            model_controls.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapLongRows)
         model_box = QtWidgets.QVBoxLayout(self.model_options)
         model_box.setContentsMargins(0, 0, 0, 0)
         model_box.addLayout(model_controls)
@@ -565,17 +643,26 @@ class TrainingEditor(QtWidgets.QDialog):
         footer.addWidget(self.save_button, 1)
         sidebar_layout.addLayout(footer)
         splitter.addWidget(sidebar)
-        splitter.setSizes([round(900 * self._interface_scale), round(390 * self._interface_scale)])
+        if embedded:
+            splitter.setChildrenCollapsible(False)
+            splitter.setStretchFactor(0, 1)
+            splitter.setStretchFactor(1, 0)
+            splitter.setSizes([900, round(342 * self._interface_scale)])
+        else:
+            splitter.setSizes([round(900 * self._interface_scale), round(390 * self._interface_scale)])
         outer.addWidget(splitter, 1)
         self.tile_details = QtWidgets.QLabel()
         self.tile_details.setObjectName('muted')
         self.tile_details.setWordWrap(True)
         self.tile_details.hide()
-        outer.addWidget(self.tile_details)
+        (options if embedded else outer).addWidget(self.tile_details)
         outer.addWidget(self.proposal_legend)
         self.status = QtWidgets.QLabel(self._region_hint())
         self.status.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
+        if embedded:
+            self.status.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored,
+                                      QtWidgets.QSizePolicy.Policy.Preferred)
         outer.addWidget(self.status)
         self._recovery_bar = QtWidgets.QWidget()
         actions = QtWidgets.QHBoxLayout(self._recovery_bar)
@@ -602,6 +689,8 @@ class TrainingEditor(QtWidgets.QDialog):
             shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
             shortcut.activated.connect(lambda t=tool:self._set_tool(t)); self._shortcuts.append(shortcut)
         self._help_shortcut = install_image_help(self, self._help_topic, get_language())
+        if embedded:
+            self._help_shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
         if source_id is None and dataset and record:
             for i in range(self.targets.count()):
                 t = self.targets.itemData(i)
@@ -619,13 +708,123 @@ class TrainingEditor(QtWidgets.QDialog):
             self.guide.connect_editor()
         self._target_changed()
         try:
-            if not microscopy:
+            if not microscopy and not embedded:
                 self._apply_deployment()
         except (OSError, ValueError, RuntimeError) as error:
             # A detached or altered model must be explicitly selected again.
             self.sam_checkpoint.clear()
             from .segmentation_messages import operator_error
             self._error(operator_error(error))
+
+    @property
+    def current_tile_name(self):
+        return (self.targets.currentData() or {}).get('tile_name', '')
+
+    def select_tile(self, filename):
+        """Return whether navigation succeeded, including draft save and busy checks."""
+        if self.current_tile_name == filename:
+            return True
+        for index in range(self.targets.count()):
+            if self.targets.itemData(index).get('tile_name') == filename:
+                self.targets.setCurrentIndex(index)
+                return self.current_tile_name == filename
+        return False
+
+    def keyPressEvent(self, event):
+        if self.embedded and event.key() in (QtCore.Qt.Key.Key_Escape, QtCore.Qt.Key.Key_Enter,
+                                              QtCore.Qt.Key.Key_Return):
+            # The active tool handles contour shortcuts first. Never close the host
+            # or run an unrelated dialog default button for an unhandled key.
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_tool_labels()
+
+    def event(self, event):
+        result = super().event(event)
+        if event.type() == QtCore.QEvent.Type.LayoutRequest:
+            # A new UI scale or a change of SAM mode can change the toolbar's
+            # required width without resizing the editor.
+            self._fit_tool_labels()
+        return result
+
+    def _fit_tool_labels(self):
+        guide = getattr(self, 'guide', None)
+        if not (guide and guide.ready and self.embedded):
+            return
+        # Leave room for the tile name, navigation, region and help controls.
+        icon_width = self.previous_tile_button.sizeHint().width()
+        available = (self.width() - 3 * icon_width - self.region_toggle.sizeHint().width()
+                     - self.targets.fontMetrics().averageCharWidth() * 28 - 60)
+        tools = [button for button in guide.tools.values() if button.isVisibleTo(self)]
+        available -= (len(tools) + 1) * (icon_width + 5)
+        style = QtCore.Qt.ToolButtonStyle
+        # Keep brush and eraser labels at intermediate widths.
+        for group in ([b for b in tools if b.defaultAction().data() in ('paint', 'erase')],
+                      [b for b in tools if b.defaultAction().data() not in ('paint', 'erase')],
+                      [self._more_tools]):
+            available -= sum(b.fontMetrics().horizontalAdvance(b.text()) + 8 for b in group)
+            for button in group:
+                full = style.ToolButtonTextOnly if button is self._more_tools else style.ToolButtonTextBesideIcon
+                desired = full if available >= 0 else style.ToolButtonIconOnly
+                if button.toolButtonStyle() != desired:
+                    button.setToolButtonStyle(desired)
+
+    def _draft_hint(self):
+        if self.annotation_mode == 'manual':
+            return tr('Check the mask and save the draft (Ctrl+S).')
+        if self.annotation_mode == 'deep':
+            return tr('Review each SAM proposal before adding it to the draft.')
+        return tr('Manual draft. Create a contour or paint a new object. Model confidence never marks it reviewed.')
+
+    def _can_switch_editing(self):
+        if (self._contour_effort or self.gestures.points or self._split_preview is not None
+                or self.viewer.polygon.active or self.viewer.polygon.closed):
+            self._error(tr('Finish or cancel the current mask edit first.'))
+            return False
+        return self.can_leave()
+
+    def set_annotation_mode(self, mode):
+        """Show either manual tools or SAM over the same native pixels and draft."""
+        if not self.embedded or mode not in ('manual', 'deep'):
+            raise ValueError('Unknown embedded annotation mode')
+        if self.annotation_mode == mode:
+            return True
+        if not self._can_switch_editing():
+            return False
+        old_hint = self._draft_hint()
+        deep = mode == 'deep'
+        if self.tools.currentData() != 'select':
+            self._set_tool('select')
+        self.annotation_mode = mode
+        if deep and not getattr(self, '_deployment_checked', False):
+            self._deployment_checked = True
+            try:
+                self._apply_deployment()
+            except (OSError, ValueError, RuntimeError) as error:
+                self.sam_checkpoint.clear()
+                from .segmentation_messages import operator_error
+                self._error(operator_error(error))
+        self.tabs.setCurrentIndex(0)
+        self.tabs.setTabVisible(1, deep)
+        self.model_options.setVisible(deep)
+        self.guide.select(('sam' if self.sam_mode.currentData() == 'interactive' else 'auto')
+                          if deep else 'manual')
+        if not deep and self._proposal is not None:
+            self._paused_proposal = (self._proposal_undo, self._proposal_redo)
+        self._proposal_selected()
+        if deep and self._paused_proposal is not None:
+            self._proposal_undo, self._proposal_redo = self._paused_proposal
+            self._paused_proposal = None
+            self._draw()
+        self._sync_tools()
+        if self.session and self.status.text() in ('', old_hint):
+            self.status.setText(self._draft_hint())
+        self._fit_tool_labels()
+        return True
 
     def _annotation_toolbar(self):
         manual, prompts = QtWidgets.QWidget(self), QtWidgets.QWidget(self)
@@ -638,6 +837,8 @@ class TrainingEditor(QtWidgets.QDialog):
         self._more_tools.setProperty('annotationTool', True)
         self._more_tools.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
         self._more_tools.setText(tr('More tools'))
+        if self.embedded:
+            self._more_tools.setIcon(tool_icon(self, 'grid'))
         self._more_tools.setAccessibleName(tr('More tools'))
         self._more_tools.setCheckable(True)
         self._more_tools.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -682,7 +883,8 @@ class TrainingEditor(QtWidgets.QDialog):
                 button.setProperty('annotationTool', True)
                 button.setDefaultAction(action)
                 button.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
-                button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+                button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonIconOnly if self.embedded
+                                          else QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
                 button.setAccessibleName(tr(title))
                 action_help(button, 'local_sam' if is_prompt else self._help_topic, tip)
                 row = prompt_row if is_prompt else manual_row
@@ -743,6 +945,10 @@ class TrainingEditor(QtWidgets.QDialog):
         self.tile_pixels.setVisible(is_tile)
         self.show_reference.setVisible(is_tile)
         self.pair.set_tile(is_tile)
+        if self.embedded and self.current_tile_name != self._last_tile:
+            self._last_tile = self.current_tile_name
+            self.targets.setToolTip(self._last_tile)
+            self.tileChanged.emit(self._last_tile)
 
     def _update_reference_view(self):
         self.pair.update_reference()
@@ -1037,6 +1243,9 @@ class TrainingEditor(QtWidgets.QDialog):
             self.status.setText(tr('Apply the selected TIFF region before importing, running SAM, or exporting.'))
 
     def _leave_region(self):
+        if self.embedded and self.session is not None and not self._can_switch_editing():
+            self._set_region_controls(self.session.context)
+            return False
         self.gestures.cancel()
         if self._job is not None:
             self.cancel_sam()
@@ -1177,11 +1386,17 @@ class TrainingEditor(QtWidgets.QDialog):
 
     def can_leave(self):
         """A running operation owns the draft until its result is handled."""
-        if (self._job is not None or self._preview_queued or self._tasks
+        busy = self._tasks.keys() - self._region_reads if self.embedded else self._tasks
+        if (self._job is not None or self._preview_queued or busy
                 or self._publication_task is not None or self._export_task is not None):
             self.status.setText(tr('Wait for the annotation operation to finish before continuing.'))
             return False
         return True
+
+    def save_active_draft(self):
+        """Saving the host project does not end an ongoing annotation session."""
+        return (not self.recovery_pending and self._can_switch_editing()
+                and self.save_annotations() is not None)
 
     def save_for_transition(self):
         if not self.can_leave() or self.recovery_pending:
@@ -1215,12 +1430,14 @@ class TrainingEditor(QtWidgets.QDialog):
         channel, plane = self.channel.value(), self.plane.value()
         task = _RegionTask(token, lambda: restored_region(self.project, *read_annotation_region(
             self.project, target, channel, plane, [x, y, x+w, y+h], microscopy=self.microscopy)))
+        self._region_reads.add(token)
         self._tasks[token] = task; task.signals.done.connect(self._region_ready)
         self.status.setText(tr('Reading native region…'))
         self.viewer.set_caption(self.status.text())
         image_pool().start(task)
 
     def _region_ready(self, token, result, error):
+        self._region_reads.discard(token)
         self._tasks.pop(token, None)
         if token != self._region_token: return
         self._region_token = None
@@ -1291,7 +1508,7 @@ class TrainingEditor(QtWidgets.QDialog):
         self._update_reference_view()
         self._restore_proposals()
         self._dirty = False
-        self.status.setText(tr('Manual draft. Create a contour or paint a new object. Model confidence never marks it reviewed.'))
+        self.status.setText(self._draft_hint())
         if restored is not None:
             self.status.setText(tr('Saved annotations restored for this region.'))
         self.navigation.update_button()
@@ -1614,6 +1831,12 @@ class TrainingEditor(QtWidgets.QDialog):
         document = filesystem_path(path)
         if document.is_dir(): document = document/'annotation.json'
         context = json.loads(document.read_text(encoding='utf-8'))['context']
+        if self.embedded:
+            target = {k: v for k, v in (context.get('target') or {}).items() if k != 'pixel_source'}
+            if not any(self.targets.itemData(i) == target for i in range(self.targets.count())):
+                raise ValueError(tr('Choose a saved draft for an active tile in this dataset.'))
+            if not self._can_switch_editing():
+                return
         if (context.get('workflow') == MICROSCOPY_WORKFLOW) != self.microscopy:
             raise ValueError(tr('Open this draft in the editor mode that saved it.'))
         if self.microscopy and (context.get('target') or {}).get('kind') != 'source':
@@ -1825,7 +2048,10 @@ class TrainingEditor(QtWidgets.QDialog):
                 return
         self._release_sam_worker()
         self.request = ('publish_training_annotations', request)
-        self.accept()
+        if self.embedded:
+            self.published.emit()
+        else:
+            self.accept()
 
     def _refresh(self):
         selected = self.session.selected_id if self.session else None
@@ -1846,6 +2072,8 @@ class TrainingEditor(QtWidgets.QDialog):
             control.setEnabled(obj is not None)
         self.merge_button.setEnabled(bool(obj and len(self.session.objects)>1))
         if self.guide:
+            if self.embedded:
+                self.import_button.setEnabled(self.session is not None)
             for control in (self.object_heading, self.objects, self.rename_button, self.delete_button,
                             self.shape_button, self.classes, self.confirm_button):
                 control.setVisible(bool(self.objects.count()))
@@ -1936,6 +2164,8 @@ class TrainingEditor(QtWidgets.QDialog):
 
     def _draw_prompts(self):
         self._remove_items(self._prompt_items)
+        if self.annotation_mode == 'manual':
+            return
         if hasattr(self, 'prompt_hint'):
             limit = self._point_limit()
             count = len(self.points)
@@ -2488,6 +2718,7 @@ class TrainingEditor(QtWidgets.QDialog):
 
     def _update_proposals(self):
         from .sam_backend import SAM_PROFILES
+        self._paused_proposal = None
         with QtCore.QSignalBlocker(self.proposal_list):
             self.proposal_list.clear()
             for i in range(len(self._proposals)):
@@ -2498,7 +2729,10 @@ class TrainingEditor(QtWidgets.QDialog):
 
     def _proposal_selected(self,*_):
         i=self.proposal_list.currentIndex()
-        self._proposal=self._proposals[i].copy() if 0 <= i < len(self._proposals) else None
+        if i < 0:
+            self._paused_proposal = None
+        self._proposal = (self._proposals[i].copy() if self.annotation_mode != 'manual'
+                          and 0 <= i < len(self._proposals) else None)
         if self.session and 0 <= i < len(self.session.pending_proposals):
             self._proposal_provenance=deepcopy(self.session.pending_proposals[i]['provenance'])
         self._proposal_undo, self._proposal_redo = [], []

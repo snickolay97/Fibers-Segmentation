@@ -8,9 +8,9 @@ HINT = (
 )
 
 _SELECTION = (
-    'In Objects → Masks, select one or more objects on the same tile. Switch to Features and click Measure selected… to measure the current object or the entire selection. The calculation uses the saved masks and leaves manual classes and the six classifier features unchanged.',
-    'В разделе «Объекты → Маски» выберите один или несколько объектов на одном тайле. Перейдите в «Признаки» и нажмите «Измерить выбранные…» для текущего объекта или всей очереди выбранных объектов. Расчёт по сохранённым маскам оставляет ручные классы и шесть признаков классификатора без изменений.',
-    'בעצמים ← מסכות בחרו עצם אחד או כמה עצמים באותו אריח. עברו למאפיינים ולחצו על מדידת העצמים שנבחרו… כדי למדוד את העצם הנוכחי או את כל העצמים בתור הבחירה. החישוב משתמש במסכות השמורות ומשאיר את הסיווג הידני ואת ששת מאפייני המסווג ללא שינוי.',
+    'In Objects → Masks → Automatic, select one or more objects on the same tile. Switch to Features and click Measure selected… to measure the current object or the entire selection. The calculation uses the saved masks and leaves manual classes and the six classifier features unchanged.',
+    'В разделе «Объекты → Маски → Автоматический» выберите один или несколько объектов на одном тайле. Перейдите в «Признаки» и нажмите «Измерить выбранные…» для текущего объекта или всей очереди выбранных объектов. Расчёт по сохранённым маскам оставляет ручные классы и шесть признаков классификатора без изменений.',
+    'בעצמים ← מסכות ← אוטומטי בחרו עצם אחד או כמה עצמים באותו אריח. עברו למאפיינים ולחצו על מדידת העצמים שנבחרו… כדי למדוד את העצם הנוכחי או את כל העצמים בתור הבחירה. החישוב משתמש במסכות השמורות ומשאיר את הסיווג הידני ואת ששת מאפייני המסווג ללא שינוי.',
 )
 
 _ALL = (

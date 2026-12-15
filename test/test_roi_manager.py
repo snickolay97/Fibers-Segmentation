@@ -194,6 +194,7 @@ class ManagerTests(unittest.TestCase):
         host = MainWindow(project, language='ru', preferences=prefs)
         try:
             host.show()
+            host.objects_page.masks.select_mode('auto')
             host.sidebar.setCurrentRow(OBJECTS)
             for _ in range(5):
                 image_pool().waitForDone(5000)

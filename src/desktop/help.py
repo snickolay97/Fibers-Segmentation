@@ -165,9 +165,9 @@ HELP_HEBREW.update({
 
 
 for key, english, russian, hebrew in (
-    ('manual_object', 'Close a contour in Objects → Masks, then Create object from contour. Refine the draft with Brush/Eraser and Save object and label. Cancel discards the draft.',
-     'Замкните контур в разделе «Объекты → Маски» и нажмите «Создать объект из контура». Подправьте черновик кистью и ластиком, затем «Сохранить объект и разметить». Отмена удаляет черновик.',
-     'סגרו מתאר בעצמים ← מסכות ובחרו יצירת עצם ממתאר. תקנו את הטיוטה במברשת ובמחק ואז שמרו ועברו לתיוג. ביטול משליך את הטיוטה.'),
+    ('manual_object', 'Close a contour in Objects → Masks → Automatic, then Create object from contour. Refine the draft with Brush/Eraser and Save object and label. Cancel discards the draft.',
+     'Замкните контур в разделе «Объекты → Маски → Автоматический» и нажмите «Создать объект из контура». Подправьте черновик кистью и ластиком, затем «Сохранить объект и разметить». Отмена удаляет черновик.',
+     'סגרו מתאר בעצמים ← מסכות ← אוטומטי ובחרו יצירת עצם ממתאר. תקנו את הטיוטה במברשת ובמחק ואז שמרו ועברו לתיוג. ביטול משליך את הטיוטה.'),
     ('models_workspace', 'Choose what to predict or open instance segmentation reports to compare mask quality.',
      'Выберите, что нужно предсказать, или откройте отчёты сегментации экземпляров для сравнения качества масок.',
      'בחרו מה לחזות או פתחו דוחות פילוח מופעים להשוואת איכות המסכות.'),
@@ -213,7 +213,7 @@ for key, english, russian, hebrew in (
     ("measure_objects", "Import YOLO… compares pixel edges and indices. Measure from TXT skips tiles without files. Find and measure objects searches them automatically. Both activate a draft only on success.", "«Импорт YOLO…» сравнивает границы и индексы. «Измерить по TXT» пропускает тайлы без файлов. «Найти и измерить объекты» ищет на них автоматически. Черновик активируется только при успехе.", "ייבוא YOLO… משווה גבולות ואינדקסים. מדידה לפי TXT מדלגת על אריחים ללא קובץ. חיפוש ומדידת עצמים מזהה בהם עצמים אוטומטית. הטיוטה מופעלת רק לאחר הצלחה."),
     ("tile_resolution", "Choose the pixel detail for the map, model, native crop and tile mask.", "Выберите детализацию карты, модели, native-фрагмента и маски тайла.", "בחרו את רמת הפירוט במפה, במודל, בחיתוך המקור ובמסכת האריח."),
     ("open_measurements", "Open Objects to review existing measurements.", "Открыть «Объекты» для проверки готовых измерений.", "פתיחת דף עצמים לבדיקת המדידות הקיימות ללא הפעלת חיפוש חדש."),
-    ("object_workspace", "Choose Masks for outlines, Classes for classification, Features for measurements or Gallery to review crops.", "В «Масках» меняйте контур, в «Классах» назначайте тип, в «Признаках» проверяйте измерения. «Галерея» показывает фрагменты и таблицу.", "במסכות עורכים את קו המתאר, במחלקות מסווגים, במאפיינים בודקים מדידות ובגלריה רואים חיתוכים וטבלה."),
+    ("object_workspace", "Masks opens in Manual. Choose Automatic for measured masks and search, or Deep learning for SAM. Use Classes, Features or Gallery to review measured objects.", "«Маски» открываются в ручном режиме. Для измеренных масок и поиска выберите «Автоматический», для SAM — «Глубокое обучение». Измеренные объекты доступны в «Классах», «Признаках» и «Галерее».", "מסכות נפתחות במצב ידני. בחרו אוטומטי למסכות שנמדדו ולחיפוש, או למידה עמוקה ל־SAM. בדקו עצמים שנמדדו במחלקות, במאפיינים או בגלריה."),
     ("object_features", "Select a measured object to inspect its six mask features.", "Выберите измеренный объект, чтобы проверить шесть признаков маски.", "בחרו עצם שנמדד לבדיקת ששת מאפייני המסכה."),
     ("refresh_results", "Reload the current measurements without repeating the search.", "Обновить данные текущего измерения без повторного поиска объектов.", "טעינת המדידות הנוכחיות מחדש ללא חיפוש עצמים חוזר."),
     ("excel_export", "Save the full current measurement table as an Excel workbook.", "Сохранить всю актуальную таблицу измерений в Excel.", "שמירת טבלת המדידות העדכנית המלאה בחוברת Excel."),

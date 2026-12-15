@@ -27,9 +27,9 @@ class SegmentationWorkspaceDesignTests(unittest.TestCase):
     def test_mask_editor_and_sam_training_are_visible_on_their_workflow_pages(self):
         self.addCleanup(set_language, get_language())
         labels = {
-            'en': ('Mask editor…', 'SAM data and fine-tuning…'),
-            'ru': ('Редактор масок…', 'Данные и дообучение SAM…'),
-            'he': ('עורך המסכות…', 'נתונים וכוונון SAM…'),
+            'en': ('Mask editor…', 'Open in separate window', 'SAM data and fine-tuning…'),
+            'ru': ('Редактор масок…', 'В отдельном окне', 'Данные и дообучение SAM…'),
+            'he': ('עורך המסכות…', 'פתיחה בחלון נפרד', 'נתונים וכוונון SAM…'),
         }
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder)
@@ -38,20 +38,36 @@ class SegmentationWorkspaceDesignTests(unittest.TestCase):
             try:
                 window.resize(1050, 710)
                 window.show()
-                for language, (masks, training) in labels.items():
+                for language, (masks, separate, training) in labels.items():
                     window.set_language(language, persist=False)
-                    for row, text in ((0, masks), (3, masks), (5, training)):
+                    for row, text in ((0, masks), (3, separate), (5, training)):
                         with self.subTest(language=language, row=row):
                             window.sidebar.setCurrentRow(row)
                             if row == 5:
                                 window.model_evaluation.workspace.select('sam')
                             self.app.processEvents()
                             page = window.pages.currentWidget()
+                            if row == 3:
+                                workspace = window.objects_page
+                                self.assertEqual(workspace.masks.mode, 'manual')
+                                self.assertFalse(window.detect_objects_button.isVisible())
+                                self.assertFalse(window.import_txt_button.isVisible())
+                                self.assertFalse(workspace.search_dock.isVisible())
+                                self.assertFalse(workspace.settings.isVisible())
+                                detach = workspace.masks.detach
+                                self.assertTrue(detach.visibleRegion().contains(detach.rect()))
+                                self.assertFalse(detach.isEnabled())
+                                self.assertFalse(detach.icon().isNull())
+                                self.assertEqual(detach.property('helpKey'), 'mask_start')
+                                self.assertEqual(detach.text(), text)
+                                self.assertEqual(detach.accessibleName(), text)
+                                self.assertEqual(detach.toolTip(), text)
+                                continue
                             buttons = [button for button in page.findChildren(QtWidgets.QPushButton)
                                        if button.text() == text]
                             self.assertEqual(len(buttons), 1)
                             self.assertTrue(buttons[0].visibleRegion().contains(buttons[0].rect()))
-                            if row in (0, 3):
+                            if row == 0:
                                 self.assertTrue(buttons[0].property('primary'))
                                 self.assertFalse(buttons[0].icon().isNull())
                                 self.assertEqual(buttons[0].property('helpKey'), 'mask_start')
@@ -97,6 +113,7 @@ class SegmentationWorkspaceDesignTests(unittest.TestCase):
             preferences = QtCore.QSettings(str(path / 'preferences.ini'), QtCore.QSettings.Format.IniFormat)
             window = MainWindow(Project.create(path / 'project.json'), language='ru', preferences=preferences)
             try:
+                window.objects_page.masks.select_mode('auto')
                 window.sidebar.setCurrentRow(3)
                 window.show()
                 window.show_log.setChecked(False)
@@ -106,6 +123,7 @@ class SegmentationWorkspaceDesignTests(unittest.TestCase):
                     with self.subTest(language=language):
                         window.set_language(language, persist=False)
                         self.app.processEvents()
+                        self.assertEqual(window.objects_page.masks.mode, 'auto')
                         settings = window._workspaces['segmentation'].panels['settings']
                         if settings.isHidden():
                             toggle = window.objects_page.settings
@@ -138,6 +156,7 @@ class SegmentationWorkspaceDesignTests(unittest.TestCase):
             window = MainWindow(Project.create(path / 'project.json'), language='en', preferences=preferences)
             try:
                 window.show()
+                window.objects_page.masks.select_mode('auto')
                 window.sidebar.setCurrentRow(3)
                 for language in ('en', 'ru', 'he'):
                     window.set_language(language, persist=False)

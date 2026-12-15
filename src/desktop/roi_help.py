@@ -16,9 +16,9 @@ _VIEWER = (
 )
 
 _OBJECTS = (
-    'To start from masks, select objects on a tile in Objects → Masks and click Regions… in Features. The set captures the exact masks, including holes, with their measurement version. A matching project TIFF is required even if raw tiles exist. If any mask fails verification, check the selection and the current version before retrying.',
-    'Чтобы взять готовые маски, выберите объекты на тайле в разделе «Объекты → Маски», перейдите в «Признаки» и нажмите «Области…». В набор попадут точные копии масок с отверстиями и ссылкой на версию измерений. Даже при наличии необработанных тайлов нужен соответствующий исходный TIFF проекта. Если проверку не прошла хотя бы одна маска, проверьте выбранные объекты и актуальность версии и повторите попытку.',
-    'כדי להתחיל ממסכות בחרו עצמים באותו אריח בעצמים ← מסכות, עברו למאפיינים ולחצו על אזורים… הקבוצה מכילה עותקים מדויקים של המסכות כולל החורים ופרטי גרסת המדידות. נדרש קובץ TIFF תואם בפרויקט גם אם יש אריחים גולמיים. אם אחת המסכות לא עברה אימות, בדקו את הבחירה ואת גרסת המדידות הנוכחית ונסו שוב.',
+    'To start from masks, select objects on a tile in Objects → Masks → Automatic and click Regions… in Features. The set captures the exact masks, including holes, with their measurement version. A matching project TIFF is required even if raw tiles exist. If any mask fails verification, check the selection and the current version before retrying.',
+    'Чтобы взять готовые маски, выберите объекты на тайле в разделе «Объекты → Маски → Автоматический», перейдите в «Признаки» и нажмите «Области…». В набор попадут точные копии масок с отверстиями и ссылкой на версию измерений. Даже при наличии необработанных тайлов нужен соответствующий исходный TIFF проекта. Если проверку не прошла хотя бы одна маска, проверьте выбранные объекты и актуальность версии и повторите попытку.',
+    'כדי להתחיל ממסכות בחרו עצמים באותו אריח בעצמים ← מסכות ← אוטומטי, עברו למאפיינים ולחצו על אזורים… הקבוצה מכילה עותקים מדויקים של המסכות כולל החורים ופרטי גרסת המדידות. נדרש קובץ TIFF תואם בפרויקט גם אם יש אריחים גולמיים. אם אחת המסכות לא עברה אימות, בדקו את הבחירה ואת גרסת המדידות הנוכחית ונסו שוב.',
 )
 
 _VERSIONS = (

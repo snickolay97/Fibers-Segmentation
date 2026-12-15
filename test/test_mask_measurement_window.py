@@ -35,6 +35,7 @@ class MaskMeasurementWindowTests(unittest.TestCase):
         self.addCleanup(self._close)
         self.window.resize(1120, 730)
         self.window.show()
+        self.window.objects_page.masks.select_mode('auto')
         self.window.sidebar.setCurrentRow(OBJECTS)
         self._wait(lambda: len(self.window.objects_page.available) == 2 and
                    self.window.segmentation_review.objects_view._pixmap_item is not None)

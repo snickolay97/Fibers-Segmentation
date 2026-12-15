@@ -21,9 +21,9 @@ FIRST_RUN = (
 GUIDED_SECTIONS = {
     'getting_started': (
         (('What you need to start', 'Что нужно для первого запуска', 'מה דרוש להתחלה'),
-         ('One microscopy TIFF is enough. The walkthrough below uses one image, the displayed processing settings, and automatic detection. A project keeps the image copy and processing versions together.',
-          'Достаточно одного TIFF с микроскопа. В примере ниже используются одно изображение, показанные настройки обработки и автоматический поиск. Проект объединяет копию изображения и версии обработки.',
-          'די בקובץ TIFF אחד ממיקרוסקופ. המדריך משתמש בתמונה אחת, בהגדרות העיבוד המוצגות ובזיהוי אוטומטי. הפרויקט מרכז את עותק התמונה ואת גרסאות העיבוד.')),
+         ('One microscopy TIFF is enough. The walkthrough uses one image and the displayed processing settings. After preparing the tiles, draw a mask or run a search. A project keeps the image copy and processing versions together.',
+          'Достаточно одного TIFF с микроскопа. В примере используется один снимок с показанными настройками обработки. После подготовки тайлов нарисуйте маску или запустите поиск. Проект объединяет копию изображения и версии обработки.',
+          'די בקובץ TIFF אחד ממיקרוסקופ. המדריך משתמש בתמונה אחת ובהגדרות העיבוד המוצגות. לאחר הכנת האריחים ציירו מסכה או הפעילו חיפוש. הפרויקט מרכז את עותק התמונה ואת גרסאות העיבוד.')),
     ),
     'sources': (
         (('Project, source and dataset', 'Проект, исходник и набор', 'פרויקט, מקור ומערך'),
@@ -51,9 +51,9 @@ GUIDED_SECTIONS = {
           'Найдите участок на карте, проверьте модельный холст во вкладке «Модель» и рассмотрите участок в исходном масштабе во вкладке Native. «Маска тайла» показывает принадлежащие тайлу пиксели. Выберите нужное разрешение просмотра. Исключённый тайл можно вернуть из списка исключённых.',
           'מצאו את האזור במפה, בדקו את משטח המודל במודל ובחנו בקנה המידה המקורי בתצוגת המקור. מסכת האריח מציינת את הפיקסלים השייכים לאריח הנבחר. בחרו את רזולוציית התצוגה המתאימה. אפשר להחריג אריח ולהחזירו מרשימת המוחרגים.')),
         (('How does an edit reach training?', 'Как правка доходит до обучения?', 'כיצד עריכה מגיעה לאימון?'),
-         ('Save tile selects the edited input version. Check Model and Native, measure again in Objects → Masks and review the new objects in Gallery before assigning their types. Then export training data or open Models. For a copy saved by an earlier editor, first use Use saved edit and select its edit.json.',
-          '«Сохранить тайл» выбирает отредактированную входную версию. Проверьте «Модель» и Native, повторите измерение в разделе «Объекты → Маски» и изучите новые объекты в «Галерее» перед назначением типов. Затем экспортируйте обучающие данные или откройте «Модели». Для копии из прежнего редактора сначала нажмите «Использовать сохранённую правку…» и выберите её edit.json.',
-          'שמירת האריח בוחרת את גרסת הקלט הערוכה. בדקו מודל ומקור, מדדו שוב בעצמים ← מסכות ובדקו את העצמים החדשים בגלריה לפני שיוך סוגים. לאחר מכן ייצאו נתוני אימון או פתחו מודלים. לעותק שנשמר בעורך קודם בחרו תחילה שימוש בעריכה שמורה ואת edit.json שלו.')),
+         ('Save tile selects the edited input version. Check Model and Native, measure again in Objects → Masks → Automatic and review the new objects in Gallery before assigning their types. Then export training data or open Models. For a copy saved by an earlier editor, first use Use saved edit and select its edit.json.',
+          '«Сохранить тайл» выбирает отредактированную входную версию. Проверьте «Модель» и Native, повторите измерение в разделе «Объекты → Маски → Автоматический» и изучите новые объекты в «Галерее» перед назначением типов. Затем экспортируйте обучающие данные или откройте «Модели». Для копии из прежнего редактора сначала нажмите «Использовать сохранённую правку…» и выберите её edit.json.',
+          'שמירת האריח בוחרת את גרסת הקלט הערוכה. בדקו מודל ומקור, מדדו שוב בעצמים ← מסכות ← אוטומטי ובדקו את העצמים החדשים בגלריה לפני שיוך סוגים. לאחר מכן ייצאו נתוני אימון או פתחו מודלים. לעותק שנשמר בעורך קודם בחרו תחילה שימוש בעריכה שמורה ואת edit.json שלו.')),
     ),
     'segmentation': (
         (('From image to object', 'От изображения к объекту', 'מתמונה לעצם'),

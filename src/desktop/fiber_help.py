@@ -10,9 +10,9 @@ HINT = (
 )
 
 _OBJECTS = (
-    'In Objects → Masks, select one object. Open Features → Fiber… to inspect its exact measurement mask over the original TIFF. Start with an isolated fiber with two clear ends. Length and width describe the 2D projection on the mask channel and plane. A single image cannot give the true 3D length.',
-    'В разделе «Объекты → Маски» выберите один объект. Откройте «Признаки → Волокно…», чтобы проверить точную измерительную маску на исходном TIFF. Начните с отдельного волокна с двумя различимыми концами. Длина и ширина относятся к проекции 2D в канале и плоскости маски. По одному снимку нельзя определить истинную длину в 3D.',
-    'בעצמים ← מסכות בחרו עצם אחד. פתחו את מאפיינים ← סיב… כדי לבדוק את מסכת המדידה המדויקת על גבי קובץ ה־TIFF המקורי. התחילו בסיב מבודד בעל שני קצוות ברורים. האורך והרוחב מתארים את ההיטל במישור התמונה (2D) בערוץ ובמישור של המסכה. מתמונה אחת אי אפשר להסיק את האורך האמיתי במרחב (3D).',
+    'In Objects → Masks → Automatic, select one object. Open Features → Fiber… to inspect its exact measurement mask over the original TIFF. Start with an isolated fiber with two clear ends. Length and width describe the 2D projection on the mask channel and plane. A single image cannot give the true 3D length.',
+    'В разделе «Объекты → Маски → Автоматический» выберите один объект. Откройте «Признаки → Волокно…», чтобы проверить точную измерительную маску на исходном TIFF. Начните с отдельного волокна с двумя различимыми концами. Длина и ширина относятся к проекции 2D в канале и плоскости маски. По одному снимку нельзя определить истинную длину в 3D.',
+    'בעצמים ← מסכות ← אוטומטי בחרו עצם אחד. פתחו את מאפיינים ← סיב… כדי לבדוק את מסכת המדידה המדויקת על גבי קובץ ה־TIFF המקורי. התחילו בסיב מבודד בעל שני קצוות ברורים. האורך והרוחב מתארים את ההיטל במישור התמונה (2D) בערוץ ובמישור של המסכה. מתמונה אחת אי אפשר להסיק את האורך האמיתי במרחב (3D).',
 )
 
 _REGIONS = (

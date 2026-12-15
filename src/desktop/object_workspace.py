@@ -4,6 +4,7 @@ from pathlib import Path
 from .help import attach_help, help_label
 from . import fiber_text, roi_text  # Register the shared measurement actions.
 from .i18n import register_translations, tr
+from .mask_workspace import MaskWorkspace
 from .qt import QtCore, QtWidgets
 
 
@@ -163,22 +164,20 @@ class ObjectWorkspace(QtWidgets.QWidget):
         self.stack = QtWidgets.QStackedWidget()
         self.stack.addWidget(canvas)
         self.stack.addWidget(gallery)
+        self.masks = MaskWorkspace(self)
+        self.stack.addWidget(self.masks)
+        self.stack.setCurrentWidget(self.masks)
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
-        tools = QtWidgets.QHBoxLayout()
+        self.tools = tools = QtWidgets.QHBoxLayout()
         tools.addWidget(self.modes)
         tools.addWidget(help_label('object_workspace'))
         tools.addStretch()
         self.search_dock = window._workspaces['segmentation'].panels['settings']
         self._restore_search = False
-        self.settings = QtWidgets.QToolButton()
-        self.settings.setDefaultAction(self.search_dock.toggleViewAction())
-        self.settings.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextOnly)
-        tools.addWidget(self.settings)
-        self.editor = window.mask_editor_button(window.open_training_editor)
-        tools.addWidget(self.editor)
-        self.editor.setToolTip(tr('Manual drawing and SAM on the active tile'))
+        self.settings = window.search_settings_button
+        tools.addWidget(self.masks.controls)
         self.predictions = window._button(tr('Class predictions…'), window.open_prediction_review)
         tools.addWidget(attach_help(self.predictions, 'object_prediction_review'))
         self.predictions.setToolTip(tr('Class decisions on predictions are separate from manual labels.'))
@@ -366,20 +365,37 @@ class ObjectWorkspace(QtWidgets.QWidget):
             ident = ids[max(0, min(len(ids)-1, index + (-1 if direction == 'previous' else 1)))]
         self.pick(context[2], ident)
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.masks.fit_controls(event.size().width())
+
+    def show_surface(self):
+        self.masks.controls.setVisible(self.mode == MASKS)
+        if self.mode == GALLERY:
+            self.stack.setCurrentWidget(self.gallery)
+        elif self.mode == MASKS and self.masks.mode != 'auto':
+            self.stack.setCurrentWidget(self.masks)
+            self.masks.schedule()
+        else:
+            self.stack.setCurrentWidget(self.canvas)
+        if self.host.sidebar.currentRow() == OBJECTS:
+            self.host._change_page(OBJECTS)
+
     def _switch(self, mode):
         host, review, previous = self.host, self.review, self.mode
+        if previous == MASKS and mode != MASKS and not self.masks.leave():
+            with QtCore.QSignalBlocker(self.modes):
+                self.modes.setCurrentIndex(previous)
+            return
         ids = review.selected_ids()
         key = row_key(host.results_table.selected_row()) if previous == GALLERY else None
         if previous == MASKS and mode in (CLASSES, FEATURES):
             self.queue = list(ids) if len(ids) > 1 else []
             self._populate()
         self.mode = mode
-        self.stack.setCurrentWidget(self.gallery if mode == GALLERY else self.canvas)
         host.measurement_bar.setCurrentIndex(int(mode in (CLASSES, FEATURES)))
         self.count.setToolTip(host.scope_label.text())
         self.predictions.setVisible(mode in (CLASSES, GALLERY))
-        self.settings.setVisible(mode == MASKS)
-        self.editor.setVisible(mode == MASKS)
         self.features_help.setVisible(mode == FEATURES)
         if mode == CLASSES or previous == CLASSES:
             compact = mode == CLASSES
@@ -415,8 +431,7 @@ class ObjectWorkspace(QtWidgets.QWidget):
                     self._show_target()
             elif previous in (CLASSES, FEATURES) and self.queue:
                 review.select_ids(self.queue)
-        if host.sidebar.currentRow() == OBJECTS:
-            host._change_page(OBJECTS)
+        self.show_surface()
 
     def update_search_visibility(self):
         """Suspend the search controls while the shared canvas shows an inspector."""

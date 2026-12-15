@@ -30,7 +30,7 @@ class TrainingTranslationTests(unittest.TestCase):
         modules = ['training_text.py', 'training_annotations.py', 'training_publication.py',
                    'sam_backend.py', 'sam_worker.py']
         if QT_AVAILABLE:
-            from src.desktop import training_controls
+            from src.desktop import mask_guide, tile_pair_text, training_controls
             modules.extend(('training_editor.py', 'training_gestures.py', 'training_navigation.py'))
         for name in modules:
             tree = ast.parse((root / name).read_text(encoding='utf8'))

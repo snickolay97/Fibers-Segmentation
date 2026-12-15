@@ -1,24 +1,39 @@
 """Equivalent instructions for reviewing masks, union corrections and analysis."""
 
 WORKSPACE = (
-    'In Objects, use Masks to change the outline, Classes to name the object and Features to inspect its measurements. These tools share the tile and selection. Gallery shows crops and a table for reviewing many objects.',
-    'В разделе «Объекты» меняйте контур в «Масках», назначайте класс в «Классах» и проверяйте измерения в «Признаках». Эти три инструмента работают с одним тайлом и выделением. В «Галерее» есть фрагменты и таблица для проверки серии объектов.',
-    'בעצמים אפשר לתקן את קו המתאר במסכות, לשייך מחלקה במחלקות ולבדוק מדידות במאפיינים. שלושת הכלים שומרים על אותו אריח ועל הבחירה. הגלריה מציגה חיתוכים וטבלה לבדיקת עצמים רבים.',
+    'Objects → Masks opens the active tile for editing in the main window. Start in Manual. Choose Automatic to inspect measured masks or search the dataset. Choose Deep learning for SAM, including its automatic proposals.',
+    'В разделе «Объекты → Маски» активный тайл открывается прямо в главном окне. Сначала выбран режим «Ручной». Для просмотра измеренных масок или поиска по набору выберите «Автоматический». Для работы с SAM, в том числе для автоматической разметки моделью, выберите «Глубокое обучение».',
+    'בעצמים ← מסכות האריח הפעיל נפתח לעריכה בחלון הראשי במצב ידני. בחרו אוטומטי לצפייה במסכות שנמדדו או לחיפוש במערך. לעבודה עם SAM, כולל הצעות אוטומטיות של המודל, בחרו למידה עמוקה.',
+)
+MANUAL = (
+    'In Manual, select Draw contour, click around the edge and press Enter, then select Use contour. To paint instead, choose New object and use Brush. Save the draft with Ctrl+S. For more room in Manual or Deep learning, choose Open in separate window. Return to workspace brings the same draft back to the main window.',
+    'В режиме «Ручной» нажмите «Нарисовать контур», поставьте точки по краю объекта, нажмите Enter и «Применить контур». Чтобы рисовать кистью, выберите «Новый объект». Сохраните черновик сочетанием Ctrl+S. Если нужно больше места, в режимах «Ручной» и «Глубокое обучение» нажмите «В отдельном окне». Кнопка «Вернуть на страницу» откроет тот же черновик в главном окне.',
+    'במצב ידני בחרו ציור קו מתאר, סמנו נקודות לאורך הגבול, לחצו Enter והחילו את המתאר. לציור במברשת בחרו עצם חדש. שמרו את הטיוטה ב־Ctrl+S. אם דרוש יותר מקום במצב ידני או למידה עמוקה, בחרו פתיחה בחלון נפרד. חזרה לסביבת העבודה תחזיר את אותה טיוטה לחלון הראשי.',
 )
 SEGMENT = (
-    'In Objects → Masks choose a tile. To segment automatically, check Search settings, then click Find and measure objects. Find and measure again runs on every active tile and creates a fresh measurement version. Corrections and manual classes stay in the previous version.',
-    'В разделе «Объекты → Маски» выберите тайл. Для автоматической сегментации проверьте «Настройки поиска» и нажмите «Найти и измерить объекты». «Найти и измерить заново» обработает все активные тайлы и создаст новую версию измерений. Исправления и ручные классы остаются в предыдущей версии.',
-    'בעצמים ← מסכות בחרו אריח. לפילוח אוטומטי בדקו את הגדרות חיפוש ולחצו על חיפוש ומדידת עצמים. חיפוש ומדידה מחדש חל על כל האריחים הפעילים ויוצר גרסת מדידות חדשה. התיקונים והמחלקות הידניות נשמרים בגרסה הקודמת.',
+    'Objects → Masks → Automatic shows existing measurements without starting a search. To load existing polygons, select Import YOLO… For classical segmentation, check Search settings and click Find and measure objects. Find and measure again processes every active tile and creates a new measurement version. Corrections and manual classes stay in the previous version.',
+    'В разделе «Объекты → Маски → Автоматический» можно просматривать готовые измерения без запуска поиска. Для загрузки готовых полигонов нажмите «Импорт YOLO…». Для классической сегментации проверьте «Настройки поиска» и нажмите «Найти и измерить объекты». «Найти и измерить заново» обрабатывает все активные тайлы и создаёт новую версию измерений. Исправления и ручные классы остаются в предыдущей версии.',
+    'בעצמים ← מסכות ← אוטומטי מוצגות מדידות קיימות בלי להפעיל חיפוש. לטעינת מצולעים קיימים בחרו ייבוא YOLO… לפילוח קלאסי בדקו את הגדרות החיפוש ולחצו על חיפוש ומדידת עצמים. חיפוש ומדידה מחדש מעבד את כל האריחים הפעילים ויוצר גרסת מדידות חדשה. התיקונים והמחלקות הידניות נשמרים בגרסה הקודמת.',
 )
 SAM_MASKS = (
-    'To draw a mask by hand or use SAM, open Mask editor… on the tile. For SAM, choose a model, installed weights and a prompt mode. Add a proposal to the draft, check the outline, then click Confirm mask for binary training. To include an object in measurements, assign a class, click Confirm mask and class, then Dataset → Publish reviewed objects. For a project TIFF, open the editor in Data to prepare training annotations.',
-    'Чтобы нарисовать маску вручную или получить предложение SAM, на тайле откройте «Редактор масок…». Для SAM выберите модель, установленные веса и режим подсказок. Добавьте предложение в черновик, проверьте контур и нажмите «Подтвердить маску» для обучения по бинарным маскам. Для измерений назначьте класс, нажмите «Подтвердить маску и класс», затем «Датасет → Передать проверенные объекты». Для обучающей разметки TIFF проекта откройте редактор в разделе «Данные».',
-    'לציור מסכה ידני או לקבלת הצעה של SAM פתחו את עורך המסכות באריח. עבור SAM בחרו מודל, משקולות מותקנות ומצב הנחיה. הוסיפו את ההצעה לטיוטה, בדקו את קו המתאר ולחצו על אישור מסכה לאימון בינארי. למדידות שייכו מחלקה ולחצו על אישור מסכה ומחלקה ואז על מערך נתונים ← העברת עצמים מאושרים. להכנת תיוגי אימון של TIFF בפרויקט פתחו את העורך בנתונים.',
+    'In Deep learning, choose a model and installed weights. In SAM mode, use Interactive prompts for one object, or AMG or AIS for automatic proposals in the open region when the model supports them. Inspect each proposal and add it to the draft or reject it.',
+    'В режиме «Глубокое обучение» выберите модель и установленные веса. В поле «Режим SAM» выберите «Интерактивные подсказки» для одного объекта. Для автоматического поиска в открытой области выберите AMG или AIS, если модель их поддерживает. Проверьте каждое предложение и добавьте его в черновик или отклоните.',
+    'במצב למידה עמוקה בחרו מודל ומשקולות מותקנות. בשדה מצב SAM בחרו הנחיות אינטראקטיביות לעצם אחד. לקבלת הצעות אוטומטיות באזור הפתוח בחרו AMG או AIS אם המודל תומך בהם. בדקו כל הצעה והוסיפו אותה לטיוטה או דחו אותה.',
+)
+MEASUREMENTS_TO_DRAFT = (
+    'In Automatic, To dataset opens the Dataset tab in Manual on the same tile. This only changes the view. To copy measured masks into a draft, choose Dataset → Import measurement masks in Manual or Deep learning.',
+    'В режиме «Автоматический» нажмите «К датасету». На том же тайле откроется вкладка «Датасет» в режиме «Ручной». Маски автоматически не копируются. Чтобы перенести их в черновик, в режиме «Ручной» или «Глубокое обучение» выберите «Датасет → Импортировать маски измерения».',
+    'במצב אוטומטי בחרו מעבר למערך הנתונים. הלשונית מערך נתונים תיפתח במצב ידני באותו אריח. המסכות אינן מועתקות אוטומטית. להעתקה לטיוטה בחרו מערך נתונים ← ייבוא מסכות ממדידה במצב ידני או למידה עמוקה.',
+)
+DRAFT = (
+    'Check each outline and click Confirm mask for binary training. To publish a tile object to measurements, assign a class, click Confirm mask and class, then Dataset → Publish reviewed objects. Saving a draft alone leaves measurements unchanged. For a project TIFF, use Data → Mask editor…',
+    'Проверьте каждую границу и нажмите «Подтвердить маску» для обучения по форме. Для передачи объекта тайла в измерения назначьте класс, нажмите «Подтвердить маску и класс», затем «Датасет → Передать проверенные объекты». Сохранение черновика само по себе не меняет измерения. Для TIFF проекта откройте «Данные → Редактор масок…».',
+    'בדקו כל מתאר ולחצו על אישור מסכה לאימון בינארי. להעברת עצם מהאריח למדידות שייכו מחלקה, לחצו על אישור מסכה ומחלקה ואז על מערך נתונים ← העברת עצמים מאושרים. שמירת טיוטה לבדה אינה משנה מדידות. עבור TIFF של הפרויקט פתחו נתונים ← עורך המסכות…',
 )
 REVIEW_PANEL = (
-    'Source scale shows the original image when available. Model grid shows the model input. In Masks, click a measured object or check its ID in the list. By class colors masks by manual class. Gray means unclassified. A yellow frame marks the selection and pink hatching marks added pixels. Trace new object draws a contour directly on the tile. Select several masks and open Classes or Features to step through just those objects. All on tile restores the full list.',
-    '«Исходный масштаб» показывает исходное изображение, если оно доступно. «Сетка модели» показывает вход модели. В «Масках» нажмите на измеренный объект или отметьте его номер в списке. В режиме «Цвет по классу» цвет показывает ручной класс, серые маски ещё без класса. Жёлтая рамка отмечает выбор, розовая штриховка — добавленные пиксели. Кнопка «Обвести новый объект» позволяет рисовать контур прямо на тайле. Чтобы проверить несколько объектов по очереди, отметьте их и откройте «Классы» или «Признаки». Кнопка «Все на тайле» вернёт полный список.',
-    'קנה מידה מקורי מציג את תמונת המקור אם היא זמינה. רשת המודל מציגה את הקלט למודל. במסכות לחצו על עצם שנמדד או סמנו את מספרו ברשימה. במצב לפי מחלקה הצבע מייצג את המחלקה הידנית. אפור מציין עצם ללא סיווג. מסגרת צהובה מסמנת את הבחירה ופסים ורודים מסמנים פיקסלים שנוספו. שרטוט עצם חדש מאפשר לצייר מתאר על האריח. סמנו כמה מסכות ועברו למחלקות או למאפיינים כדי לעבור רק ביניהן. הכול באריח מחזיר את הרשימה המלאה.',
+    'In Masks → Automatic, Source scale shows the original image when available. Model grid shows the model input. In Masks, click a measured object or check its ID in the list. By class colors masks by manual class. Gray means unclassified. A yellow frame marks the selection and pink hatching marks added pixels. Trace new object draws a contour directly on the tile. Select several masks and open Classes or Features to step through just those objects. All on tile restores the full list.',
+    'В режиме «Автоматический» вкладка «Исходный масштаб» показывает исходное изображение, если оно доступно. «Сетка модели» показывает вход модели. В «Масках» нажмите на измеренный объект или отметьте его номер в списке. В режиме «Цвет по классу» цвет показывает ручной класс, серые маски ещё без класса. Жёлтая рамка отмечает выбор, розовая штриховка — добавленные пиксели. Кнопка «Обвести новый объект» позволяет рисовать контур прямо на тайле. Чтобы проверить несколько объектов по очереди, отметьте их и откройте «Классы» или «Признаки». Кнопка «Все на тайле» вернёт полный список.',
+    'במצב אוטומטי, קנה מידה מקורי מציג את תמונת המקור אם היא זמינה. רשת המודל מציגה את הקלט למודל. במסכות לחצו על עצם שנמדד או סמנו את מספרו ברשימה. במצב לפי מחלקה הצבע מייצג את המחלקה הידנית. אפור מציין עצם ללא סיווג. מסגרת צהובה מסמנת את הבחירה ופסים ורודים מסמנים פיקסלים שנוספו. שרטוט עצם חדש מאפשר לצייר מתאר על האריח. סמנו כמה מסכות ועברו למחלקות או למאפיינים כדי לעבור רק ביניהן. הכול באריח מחזיר את הרשימה המלאה.',
 )
 LABELING = (
     'In Objects → Classes, assign a class with a quick button or keys 1–6. Clear Open next after assigning to stay on the same object. Next unclassified (U) skips objects with a manual class. Queue for class prediction saves an unclassified object for Class predictions… without assigning a class. Reviewing a prediction leaves the manual class unchanged. Train a decision tree or random forest in Models.',
@@ -47,9 +62,9 @@ COMPARE = (
 )
 MERGE = (
     (
-        'To correct a split, open Masks, click each part or check its ID in the list, then choose Merge without a bridge. At least two different objects from one active tile are required. The yellow frame identifies the selection. Click a part again to deselect it, or choose Clear to remove all checks.',
-        'Чтобы исправить разделение, откройте «Маски», щёлкните по каждой части или отметьте её номер в списке и нажмите «Объединить без перемычки». Нужны минимум два разных объекта одного активного тайла. Жёлтая рамка отмечает выбор. Щёлкните по части повторно, чтобы снять её выбор, или нажмите «Сброс», чтобы убрать все галочки.',
-        'לתיקון פיצול פתחו מסכות, לחצו על כל חלק או סמנו את מספרו ברשימה ובחרו איחוד ללא גשר. נדרשים לפחות שני אובייקטים שונים מאריח פעיל אחד. מסגרת צהובה מסמנת את הבחירה. לחצו שוב על חלק כדי לבטל את בחירתו, או בחרו ניקוי כדי להסיר את כל הסימונים.'
+        'To correct a split, open Masks → Automatic, click each part or check its ID in the list, then choose Merge without a bridge. At least two different objects from one active tile are required. The yellow frame identifies the selection. Click a part again to deselect it, or choose Clear to remove all checks.',
+        'Чтобы исправить разделение, откройте «Маски → Автоматический», щёлкните по каждой части или отметьте её номер в списке и нажмите «Объединить без перемычки». Нужны минимум два разных объекта одного активного тайла. Жёлтая рамка отмечает выбор. Щёлкните по части повторно, чтобы снять её выбор, или нажмите «Сброс», чтобы убрать все галочки.',
+        'לתיקון פיצול פתחו מסכות ← אוטומטי, לחצו על כל חלק או סמנו את מספרו ברשימה ובחרו איחוד ללא גשר. נדרשים לפחות שני אובייקטים שונים מאריח פעיל אחד. מסגרת צהובה מסמנת את הבחירה. לחצו שוב על חלק כדי לבטל את בחירתו, או בחרו ניקוי כדי להסיר את כל הסימונים.'
     ),
     (
         'Merging takes the pixelwise union of the exact saved masks. It adds no pixels in gaps and does not change tile intensities or saved annotation files. Overlapping pixels count once: masks of 110 and 90 pixels sharing 20 pixels give Area=180 px². All six predictors are recomputed from the union; calibrated area uses the saved measurement calibration. Disconnected parts can remain one reviewed object with multiple components, so Euler number and skeleton endpoints can reflect those gaps.',
@@ -68,19 +83,19 @@ def install(topics, register):
     """Add workflow instructions alongside the measurement reference."""
     topics['object_workspace'] = dict(
         title=register('Objects', 'Объекты', 'עצמים'),
-        paragraphs=tuple(register(*p) for p in (WORKSPACE, SEGMENT, SAM_MASKS, LABELING)), parameters=())
+        paragraphs=tuple(register(*p) for p in (WORKSPACE, MANUAL, SEGMENT, SAM_MASKS, MEASUREMENTS_TO_DRAFT, DRAFT, REVIEW_PANEL, LABELING)), parameters=())
     topics['object_features'] = dict(
         title=register('Object features', 'Признаки объекта', 'מאפייני העצם'),
         paragraphs=(register(*FEATURES), register(*FINAL)), parameters=())
     manual = topics['manual_types']
     manual['paragraphs'] = (register(*LABELING), register(*LABELING_FILTERS)) + manual['paragraphs']
     segment = topics['segmentation']
-    segment['paragraphs'] = tuple(register(*p) for p in (SEGMENT, SAM_MASKS, REVIEW_PANEL, COMPARE)) + segment['paragraphs'] + tuple(register(*p) for p in MERGE)
+    segment['paragraphs'] = tuple(register(*p) for p in (SEGMENT, REVIEW_PANEL, COMPARE, MEASUREMENTS_TO_DRAFT, DRAFT)) + segment['paragraphs'] + tuple(register(*p) for p in MERGE)
     topics['results']['paragraphs'] = (register(*FINAL),) + topics['results']['paragraphs']
     topics['segmentation_review'] = dict(title=register('Tile images and measured masks','Изображения тайлов и измеренные маски','תמונות אריחים ומסכות מדידה'),
-        paragraphs=(register(*SEGMENT), register(*REVIEW_PANEL), register(*COMPARE)) + tuple(register(*p) for p in MERGE),parameters=())
+        paragraphs=(register(*SEGMENT), register(*REVIEW_PANEL), register(*COMPARE), register(*MEASUREMENTS_TO_DRAFT)) + tuple(register(*p) for p in MERGE),parameters=())
     topics['merge_objects'] = dict(title=register('Merge split objects','Объединение разделённых объектов','איחוד אובייקטים שפוצלו'),
         paragraphs=tuple(register(*p) for p in MERGE),parameters=())
 
 
-FIRST_STEPS = (SEGMENT, LABELING, FINAL)
+FIRST_STEPS = (WORKSPACE, MANUAL, DRAFT, LABELING, FINAL)

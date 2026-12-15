@@ -133,6 +133,10 @@ def prepare_transition(window, only=None):
         training = window._training_dialog if only is None else None
         if training is not None:
             editors.append(training)
+        if only is None:
+            embedded = window.objects_page.masks.editor
+            if embedded is not None:
+                editors.append(embedded)
         choices = []
         buttons = QtWidgets.QMessageBox.StandardButton
         for editor in editors:
@@ -179,6 +183,8 @@ def retire_editors(window, editors, *, closing=False):
                 # Do not queue deletion ahead of other close handlers.
                 editor.window().setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose, False)
             editor.window().close()
+        elif editor is window.objects_page.masks.editor:
+            window.objects_page.masks.release()
         else:
             editor.discard_pending_changes()
             editor.close()

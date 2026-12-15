@@ -434,7 +434,7 @@ class SegmentationReview(QtWidgets.QWidget):
     def select_tile(self, tile):
         for i in range(self.tiles.count()):
             record = self.tiles.itemData(i)
-            if tile in (record['id'], Path(record['filename']).stem):
+            if tile in (record['id'], record['filename'], Path(record['filename']).stem):
                 self.tiles.setCurrentIndex(i); return
 
     def select_ids(self, identifiers):

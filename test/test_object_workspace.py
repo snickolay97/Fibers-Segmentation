@@ -57,6 +57,7 @@ class ObjectWorkspaceTests(unittest.TestCase):
         self.addCleanup(self.close_window)
         self.window.resize(1050, 710)
         self.window.show()
+        self.window.objects_page.masks.select_mode('auto')
         self.window.sidebar.setCurrentRow(3)
         self.review = self.window.segmentation_review
         self.dataset = self.window.selected_dataset()

@@ -124,6 +124,7 @@ class CorrectionVersionsTests(baseline.SegmentationReviewTests):
         self.assertEqual(second['objects'],0); self.assertEqual(service.read_results(self.dataset)[1],[])
         from src.desktop.main_window import MainWindow
         self.window=MainWindow(self.project,language='en',preferences=QtCore.QSettings(str(self.root/'empty.ini'),QtCore.QSettings.Format.IniFormat))
+        self.window.objects_page.masks.select_mode('auto')
         self.window.show();self.window.sidebar.setCurrentRow(3);self.app.processEvents()
         self.assertTrue(self.window.segmentation_review.undo_button.isEnabled())
         self.assertEqual(self.window.analytics.table.rows,[])
@@ -245,6 +246,7 @@ class CorrectionVersionsTests(baseline.SegmentationReviewTests):
         self.window = MainWindow(self.project, language='en',
             preferences=QtCore.QSettings(str(self.root/'batch.ini'), QtCore.QSettings.Format.IniFormat))
         self.window.show()
+        self.window.objects_page.masks.select_mode('auto')
         self.window.sidebar.setCurrentRow(3)
         review = self.window.segmentation_review
         until = time.monotonic()+8

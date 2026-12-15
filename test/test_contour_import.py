@@ -62,6 +62,7 @@ class ContourImportTests(unittest.TestCase):
         self.addCleanup(window.close)
         window.resize(1050, 710)
         window.show()
+        window.objects_page.masks.select_mode('auto')
         window.sidebar.setCurrentRow(3)
         self.app.processEvents()
         return window
