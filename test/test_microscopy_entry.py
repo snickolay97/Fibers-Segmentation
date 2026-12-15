@@ -76,7 +76,7 @@ class MicroscopyEntryTests(unittest.TestCase):
               patch.object(QtWidgets.QMessageBox, 'warning')):
             self._entry_button().click()
         editor.assert_not_called()
-        self.assertEqual(self.window.statusBar().currentMessage(), 'Add a TIFF to open 2D Microscopy.')
+        self.assertEqual(self.window.statusBar().currentMessage(), 'Add an image to open 2D Microscopy.')
 
     def test_entry_has_a_localized_label_and_contextual_help_key(self):
         self._open_sources('sample')

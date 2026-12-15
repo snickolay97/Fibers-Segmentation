@@ -63,7 +63,7 @@ class PreparationViewingTests(unittest.TestCase):
                 window.sidebar.setCurrentRow(1)
                 panel = window._workspaces['preparation'].panels['images'].widget()
                 calculate = next(button for button in panel.findChildren(QtWidgets.QPushButton)
-                                 if button.text() == 'Preview selected TIFF')
+                                 if button.text() == 'Preview selected image')
 
                 def calculate_preview():
                     calculate.click()

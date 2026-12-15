@@ -22,9 +22,9 @@ _TEXT = {
     'Check the draft recovery message below before editing.': (
         'Перед правкой проверьте сообщение о восстановлении черновика внизу.',
         'לפני עריכה בדקו את הודעת שחזור הטיוטה למטה.'),
-    'First add a TIFF in Data or open a prepared tile.': (
-        'Сначала добавьте TIFF в разделе «Данные» или откройте подготовленный тайл.',
-        'תחילה הוסיפו TIFF בנתונים או פתחו אריח מוכן.'),
+    'First add an image in Data or open a prepared tile.': (
+        'Сначала добавьте изображение в разделе «Данные» или откройте подготовленный тайл.',
+        'תחילה הוסיפו תמונה בנתונים או פתחו אריח מוכן.'),
     'Wait for the tile to open. If it fails, check the message below.': (
         'Дождитесь открытия тайла. При ошибке прочтите сообщение внизу.',
         'המתינו לפתיחת האריח. במקרה שגיאה בדקו את ההודעה למטה.'),
@@ -324,7 +324,7 @@ class MaskGuide(QtWidgets.QWidget):
         if not e.session:
             target = e.targets.currentData()
             if not target:
-                return 1, 'First add a TIFF in Data or open a prepared tile.', None
+                return 1, 'First add an image in Data or open a prepared tile.', None
             if target['kind'] == 'tile':
                 return 1, 'Wait for the tile to open. If it fails, check the message below.', e.targets
             return 1, 'Check the channel, plane and area, then apply the region.', e.load_button

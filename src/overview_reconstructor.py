@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 from src import config
 from src.partition_geometry import (read_manifest, restore_ownership, render_overview,
-                                    checked_imwrite, validate_dataset, dataset_path,
+                                    checked_imwrite, read_tile_image, validate_dataset, dataset_path,
                                     find_dataset_manifest)
 from src.tile_edits import effective_tile_record, active_tile_edits, tile_artifact_path, tile_edit_signature
 
@@ -58,7 +58,7 @@ class HighResOverviewReconstructor:
         sample_path = tile_artifact_path(base, first, 'native_filename' if first.get('native_filename') else 'filename')
         if not sample_path.is_file():
             sample_path = dataset_path(base, 'excluded_tiles/'+first['filename'])
-        sample = cv2.imread(str(sample_path),cv2.IMREAD_UNCHANGED)
+        sample = read_tile_image(sample_path, cv2.IMREAD_UNCHANGED)
         if sample is None:
             raise ValueError('Unreadable tile')
         shape = (h,w) if sample.ndim==2 else (h,w,sample.shape[2])
@@ -77,9 +77,9 @@ class HighResOverviewReconstructor:
                     # v2 reconstruction can crop its model directly.
                     if 'native_filename' in rec:
                         path=tile_artifact_path(base, rec, 'native_filename')
-                    tile=cv2.imread(str(path),cv2.IMREAD_UNCHANGED)
+                    tile=read_tile_image(path, cv2.IMREAD_UNCHANGED)
                     x1,y1,x2,y2=[rec[k] for k in ('x1','y1','x2','y2')]
-                    valid=cv2.imread(str(tile_artifact_path(base, rec, 'valid_mask')),cv2.IMREAD_GRAYSCALE)
+                    valid=read_tile_image(tile_artifact_path(base, rec, 'valid_mask'), cv2.IMREAD_GRAYSCALE)
                     if tile is None or valid is None or tile.shape[0]<y2-y1 or tile.shape[1]<x2-x1:
                         raise ValueError('Missing/corrupt tile or valid mask')
                     canvas[y1:y2,x1:x2][valid>0]=tile[:y2-y1,:x2-x1][valid>0]

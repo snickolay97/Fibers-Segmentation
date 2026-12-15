@@ -8,8 +8,8 @@ from .qt import QtCore, QtWidgets
 
 
 _TEXT = {
-    'Check at least one TIFF on the Data page.': (
-        'Отметьте хотя бы один TIFF в разделе «Данные».', 'סמנו לפחות קובץ TIFF אחד בדף הנתונים.'),
+    'Check at least one image on the Data page.': (
+        'Отметьте хотя бы один снимок в разделе «Данные».', 'סמנו לפחות תמונה אחת בדף הנתונים.'),
     'Data': ('Данные', 'נתונים'),
     'Objects': ('Объекты', 'עצמים'),
     'Models': ('Модели', 'מודלים'),
@@ -24,8 +24,8 @@ _TEXT = {
     'Source scale': ('Исходный масштаб', 'קנה מידה מקורי'),
     'Valid pixels': ('Допустимые пиксели', 'פיקסלים תקפים'),
     'Mask editor…': ('Редактор масок…', 'עורך המסכות…'),
-    'Manual drawing and SAM on the selected TIFF': (
-        'Ручная разметка и SAM на выбранном TIFF', 'ציור ידני ו־SAM בקובץ TIFF שנבחר'),
+    'Manual drawing and SAM on the selected image': (
+        'Ручная разметка и SAM на выбранном снимке', 'ציור ידני ו־SAM בתמונה שנבחרה'),
     'Manual drawing and SAM on the active tile': (
         'Ручная разметка и SAM на активном тайле', 'ציור ידני ו־SAM באריח הפעיל'),
     'Search settings': ('Настройки поиска', 'הגדרות חיפוש'),

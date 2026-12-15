@@ -12,8 +12,8 @@ from .widgets import ImageViewer
 
 
 _TEXT = {
-    'Combine TIFF channels…': ('Объединить каналы TIFF…', 'שילוב ערוצי TIFF…'),
-    'TIFF channel composite': ('Наложение каналов TIFF', 'תמונה משולבת מערוצי TIFF'),
+    'Combine channels…': ('Объединить каналы…', 'שילוב ערוצים…'),
+    'Channel composite': ('Наложение каналов', 'תמונה משולבת מערוצים'),
     'Channel {index}': ('Канал {index}', 'ערוץ {index}'),
     'Channel color': ('Цвет канала', 'צבע הערוץ'),
     'Brightness gain (%)': ('Усиление яркости (%)', 'הגברת בהירות (%)'),
@@ -70,7 +70,7 @@ class ChannelCompositeDialog(QtWidgets.QDialog):
         self._closing = False
         self._layers = []
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.setWindowTitle(tr('TIFF channel composite') + ' — ' + info['name'])
+        self.setWindowTitle(tr('Channel composite') + ' — ' + info['name'])
         self.resize(1120, 850)
         layout = QtWidgets.QVBoxLayout(self)
         header = QtWidgets.QHBoxLayout()
@@ -78,7 +78,7 @@ class ChannelCompositeDialog(QtWidgets.QDialog):
         self.plane.setRange(0, info['plane_count'] - 1)
         self.plane.setValue(plane)
         self.plane.setEnabled(info['plane_count'] > 1)
-        header.addWidget(QtWidgets.QLabel(tr('TIFF slice / frame (0-based)')))
+        header.addWidget(QtWidgets.QLabel(tr('Slice / frame (0-based)')))
         header.addWidget(attach_help(self.plane, 'channel_composite'))
         header.addStretch()
         self.save = QtWidgets.QPushButton(tr('Save full-resolution composite…'))
@@ -186,7 +186,7 @@ class ChannelCompositeDialog(QtWidgets.QDialog):
             if self.viewer._base_image is not None and self.viewer._base_image.size() == frame.size():
                 self.viewer.replace_display_pixels(frame)
             else:
-                self.viewer.set_image_frame(frame, tr('TIFF channel composite'),
+                self.viewer.set_image_frame(frame, tr('Channel composite'),
                                             original_size=(self.info['width'], self.info['height']))
             self.status.setText(tr('Additive RGB · {width} × {height} source px · preview step {step}',
                                    width=self.info['width'], height=self.info['height'], step=step))

@@ -24,10 +24,13 @@ from .export_safety import publish_new
 from .file_revision import file_revision
 from .project_ownership import can_reuse_dataset, require_current, require_owned_dataset, require_owned_path
 
+INVALID_STILL = 'Cannot read {name}. Choose a valid single-frame PNG, JPEG, BMP or WebP image.'
+
 HISTORICAL_TABLE = ('Read-only table. The local Otsu version is unverified. '
                     'Measure again before using these results and review the classes.')
 
 register_translations({
+    INVALID_STILL: 'Не удалось прочитать {name}. Выберите исправное однокадровое изображение PNG, JPEG, BMP или WebP.',
     HISTORICAL_TABLE: ('Таблица только для чтения. Версия локального Otsu не подтверждена. '
                        'Перед использованием результатов повторите измерение и проверьте классы.'),
     'Tile edits changed during measurement. Recalculate the features.': 'Правки тайлов изменились во время измерения. Пересчитайте признаки.',
@@ -37,6 +40,7 @@ register_translations({
         'Сохранённый предпросмотр больше не соответствует этому TIFF. Рассчитайте предпросмотр для выбранного TIFF заново.',
     'Select a supported display resolution.': 'Выберите доступное разрешение просмотра.',
 }, hebrew={
+    INVALID_STILL: 'לא ניתן לקרוא את {name}. בחרו תמונה תקינה בעלת מסגרת אחת מסוג PNG, JPEG, BMP או WebP.',
     HISTORICAL_TABLE: ('הטבלה לקריאה בלבד. גרסת Otsu המקומי לא אומתה. '
                        'לפני השימוש בתוצאות, מדדו מחדש ובדקו את הסיווגים.'),
     'Tile edits changed during measurement. Recalculate the features.': 'עריכות האריחים השתנו במהלך המדידה. חשבו מחדש את התכונות.',
@@ -85,8 +89,8 @@ def _copy_dataset(source, destination, cancelled=None):
 
 
 def add_sources(project, paths, progress=None, cancelled=None):
-    """Inspect and stage each TIFF, then register only the finished local copy."""
-    from src.image_io import inspect_tiff
+    """Inspect and stage each source image, then register only the finished local copy."""
+    from src.image_io import STILL_FORMATS, inspect_tiff, open_tiff_array
     require_current(project)
     original = Path(project.path).read_bytes()
     staged_revisions = {}
@@ -103,7 +107,10 @@ def add_sources(project, paths, progress=None, cancelled=None):
             ident = uuid.uuid4().hex
             parent = require_owned_path(project, Path(project.workspace) / 'sources')
             parent.mkdir(parents=True, exist_ok=True)
-            target = unused_file(parent, readable_name(source.name), reserved)
+            name = readable_name(source.name)
+            if source.suffix.lower() in STILL_FORMATS:
+                name = readable_name(source.stem)[:100 - len(source.suffix)] + source.suffix
+            target = unused_file(parent, name, reserved)
             _event(progress, 'sources', tr('Copying source into project: {name}', name=source.name),
                    current=index, total=len(paths))
             with tempfile.TemporaryDirectory(prefix='.import_', dir=parent) as temporary:
@@ -111,7 +118,16 @@ def add_sources(project, paths, progress=None, cancelled=None):
                 staged.mkdir()
                 _copy_file(source, staged / source.name, cancelled=cancelled)
                 _check_cancel(cancelled)
-                info = inspect_tiff(staged / source.name)
+                if source.suffix.lower() in STILL_FORMATS:
+                    from PIL import Image
+                    try:
+                        info = inspect_tiff(staged / source.name)
+                        open_tiff_array(info)  # Reject incomplete files before publication.
+                    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+                        raise ValueError(tr(INVALID_STILL, name=source.name)) from exc
+                    _check_cancel(cancelled)
+                else:
+                    info = inspect_tiff(staged / source.name)
                 if file_sha256(staged / source.name) != signature['sha256'] or _source_revision(source) != signature:
                     raise ValueError(tr('The source changed during import. Import it again.'))
                 require_current(project)
@@ -181,6 +197,7 @@ def tile_records(dataset, *, filename=None, manifest=None):
 def hit_test_tile(dataset, x, y):
     """Resolve exact ownership, including irregular and overlapping crop rectangles."""
     import cv2
+    from src.partition_geometry import read_tile_image
     manifest = dataset_manifest(dataset)
     height, width = manifest['image_shape']
     x, y = int(x), int(y)
@@ -188,7 +205,7 @@ def hit_test_tile(dataset, x, y):
         return None
     for rec in manifest['tiles']:
         if rec['x1'] <= x < rec['x2'] and rec['y1'] <= y < rec['y2']:
-            mask = cv2.imread(str(Path(dataset['path']) / rec['valid_mask']), cv2.IMREAD_GRAYSCALE)
+            mask = read_tile_image(Path(dataset['path']) / rec['valid_mask'], cv2.IMREAD_GRAYSCALE)
             if mask is None:
                 raise ValueError(tr('Не удалось прочитать маску принадлежности тайла.'))
             owned = bool(mask[y - rec['y1'], x - rec['x1']])
@@ -484,7 +501,7 @@ def prepare(project, source_ids=None, settings=None, progress=None, cancelled=No
     project.settings = base_options.to_dict()
     selected = [s for s in project.sources if not source_ids or s['id'] in source_ids]
     if not selected:
-        raise ValueError(tr('Добавьте и выберите исходные TIFF.'))
+        raise ValueError(tr('Добавьте и выберите исходные снимки.'))
     overall = dict(status='completed', processed=0, skipped=0, failed=0, datasets=[], errors=[])
     run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S') + '-' + uuid.uuid4().hex[:8]
     runtime = runtime_provenance()
@@ -879,7 +896,7 @@ def preview(project, source_id=None, source_ids=None, settings=None, progress=No
     selected_id = source_id or ((source_ids or [None])[0])
     source = next((s for s in project.sources if s['id'] == selected_id), None)
     if source is None:
-        raise ValueError(tr('Выберите TIFF для предпросмотра.'))
+        raise ValueError(tr('Выберите снимок для предпросмотра.'))
     if type(display_limit) is not int or display_limit not in TIFF_VIEW_DEFAULTS['preview_sides']:
         raise ValueError(tr('Select a supported display resolution.'))
     cached = source.get('last_preview') or {}
@@ -919,7 +936,7 @@ def preview(project, source_id=None, source_ids=None, settings=None, progress=No
         native_paths, native_layers = _native_preview_layers(cached if matching else {}, root,
                                                             (height, width), opened)
         if not native_layers:
-            _event(progress, 'preview', tr('Reading and filtering the whole TIFF at source resolution'))
+            _event(progress, 'preview', tr('Reading and filtering the whole image at source resolution'))
         _raw, image = load_tiff_channel(source['path'], channel=options.channel, plane=options.plane)
         del _raw
         filtered, mask = (native_layers or

@@ -6,7 +6,7 @@ Previously named FiBreath. Existing projects and panel layouts remain compatible
 
 [SoLoData release notes](docs/SOLODATA_RELEASE_2026-11-11_RU.md).
 
-A local Windows application for microscopy TIFF processing, tile review, feature extraction, manual object classification, model training and evaluation. [Additional guide](README_RU.md).
+A local Windows application for microscopy image processing, tile review, feature extraction, manual object classification, model training and evaluation. [Additional guide](README_RU.md).
 
 ## Start
 
@@ -34,8 +34,8 @@ This release includes source code and a Windows launcher. An independent bundled
 
 ## Workflow
 
-1. Create or open a project. In **Data**, add TIFF images and check the sources to process.
-2. In **Preparation**, select the TIFF, channel, slice/frame, filters and tile size. Calibration defaults to supported TIFF metadata per source, with a manual option. Hover over **?**, click it or press **F1** for help. Preview the whole image before preparing the checked TIFF batch.
+1. Create or open a project. In **Data**, click **Add images** and check the sources to process.
+2. In **Preparation**, select the image, channel, slice/frame, filters and tile size. Calibration defaults to supported TIFF metadata per source, with a manual option. Hover over **?**, click it or press **F1** for help. Preview the whole image before preparing the checked TIFF batch.
 3. Select a prepared **Dataset**. In **Tiles**, inspect the overview, model/native crops, ownership masks, and polygons. Exclude or restore tiles by ID, then mark the review complete.
 4. In **Objects**, use **Masks** for outlines, **Classes** for labels and **Features** to inspect one object. These tools share the same tile and selection. **Gallery** shows crops and a table for batch review.
 5. In **Results**, inspect **Charts** and the **Feature table** or export CSV, Excel and ML data. Select a table row and click **Open object** to inspect it in **Objects → Features**. **Export visible rows** uses the filters on this table.
@@ -74,7 +74,9 @@ In **Results → Charts**, drag inside the plot to pan and use the wheel to zoom
 
 **Dataset** selects an existing prepared tile dataset in the current project. It is empty until preparation finishes or existing tiles are opened. **Open tiles… / Open prepared tiles** opens one dataset folder previously created by this pipeline, containing model PNGs plus `native`, `valid_masks`, and `overview/*_tiles_coords.json` (v3). Select the individual folder, for example `data/2_sliced_tiles_1500/synthetic_sample_01`, rather than its parent. This skips TIFF filtering and slicing.
 
-New project asks for a folder name and parent directory, then creates `<parent>/<name>/project.json`. Each project keeps its own `sources`, `previews`, `runs` (tiles, raw crops and animations), imported `datasets`, `annotations`, `measurements` (including object crops) and `jobs`. Add TIFF copies exact source bytes in a cancellable background job; allow enough disk space for large files. The default project is empty at `data/projects/default/project.json`; startup does not import TIFFs. New preparation settings create another run. Opening prepared tiles copies that dataset into the project; exclusion/restoration changes only the private copy and keeps native crops and metadata.
+**Data → Add images** accepts TIFF and single-frame PNG, JPEG (.jpg or .jpeg), BMP and WebP. For non-TIFF images, use plane 0 and set a known calibration manually. Print DPI is ignored. Coordinates follow the stored pixels without EXIF rotation. RGB channels are 0, 1 and 2. PNG retains 16-bit samples. Prefer lossless originals for measurements because JPEG compression can change intensities.
+
+New project asks for a folder name and parent directory, then creates `<parent>/<name>/project.json`. Each project keeps its own `sources`, `previews`, `runs` (tiles, raw crops and animations), imported `datasets`, `annotations`, `measurements` (including object crops) and `jobs`. SoLoData copies exact source bytes in a cancellable background job; allow enough disk space for large files. The default project is empty at `data/projects/default/project.json`; startup does not import images. New preparation settings create another run. Opening prepared tiles copies that dataset into the project; exclusion/restoration changes only the private copy and keeps native crops and metadata.
 
 Example paths for a synthetic dataset include `sources/synthetic_sample_01.tif`, `runs/Preparation_001/tiles/synthetic_sample_01`, `previews/synthetic_sample_01/Preview_001`, `annotations/synthetic_sample_01/Labels_001`, and `measurements/synthetic_sample_01/Measurement_001`. UUIDs are internal JSON identities. Legacy managed directories are renamed with an exact project backup and rollback journal in `backups/Storage_layout_001`; measurements and manual labels retain their identities and bytes. Required v3 `native`, `valid_masks` and `overview` folders are preserved. Temporary staging folders are removed after an operation.
 
@@ -263,7 +265,7 @@ Default step and radius are 2 and 32 px. Limits are 4 million crop pixels, 50,00
 
 ## Regions of interest and intensity profiles
 
-Open **Preparation → View whole TIFF… → Regions…** on a registered source. Alternatively, select objects on one tile in **Objects → Masks**, then open **Features → Regions…** to transfer verified mask snapshots, including holes, to the native grid. For older runs without a saved SHA-256, checks use available source attributes including size and modification time. New sets bind to the current SHA-256.
+Open **Preparation → View whole image… → Regions…** on a registered source. Alternatively, select objects on one tile in **Objects → Masks**, then open **Features → Regions…** to transfer verified mask snapshots, including holes, to the native grid. For older runs without a saved SHA-256, checks use available source attributes including size and modification time. New sets bind to the current SHA-256.
 
 1. Draw a point, line, polyline, rectangle, oval or polygon. Enter finishes a path and Backspace undoes a vertex. Set names, groups and colors in **Edit region…**. Checkboxes control visibility. Select **rows** for measurement. Union and intersection create separate exact masks.
 2. Choose measurement channels independently of the preview. SoLoData uses zero-based indices. Three regions over two channels yield six rows. Verify registration before confirming incomplete OME positions. Conflicting positions prevent measurement. Register misaligned images separately first.
@@ -295,7 +297,7 @@ Large complete objects may be reduced to fit a model tile. v3 measurements use t
 
 In **Preparation**, **Source channel** shows the selected TIFF channel and plane. **Filtering** shows the grayscale result of the enabled filters. **Protective mask** marks white regions to protect during tiling. Filtering, top-hat normalization and Otsu run on the entire plane. **Display resolution** sets a long-side limit of 2400, 4000 or 6000 pixels for all three previews. **View at source resolution** or **1:1** opens the selected layer at one source pixel per physical display pixel. Use **Fit to window** for the whole TIFF. The **Source pixels** setting keeps the visible area at its original resolution up to the viewer's memory limit and renders a higher-detail overview for larger areas. The status shows the rendered size. The first high-resolution request for a calculated layer may run the filters again and save two full-size TIFFs for reuse.
 
-**Combine TIFF channels…** uses one plane of the selected TIFF. Enable channels and set their display colors, brightness gains (0–1600%) and opacities (0–100%). The tool adds the colored contributions and clips each RGB component. The preview is sampled for responsiveness. **Save full-resolution composite…** exports RGB8 at the source width and height. TIFF can retain supported physical pixel sizes. PNG and JPEG are available for images up to 32 MP.
+**Combine channels…** uses one plane of the selected image. Enable channels and set their display colors, brightness gains (0–1600%) and opacities (0–100%). The tool adds the colored contributions and clips each RGB component. The preview is sampled for responsiveness. **Save full-resolution composite…** exports RGB8 at the source width and height. TIFF can retain supported physical pixel sizes. PNG and JPEG are available for images up to 32 MP.
 
 In **Tiles**, use **Overview** to find the crop, **Model** to check the model canvas, **Native** to inspect the source-scale grid and **Tile mask** to check valid pixels. White in the mask marks pixels that belong to the tile. **Display resolution** offers long-side limits of 2400, 4000 or 6000 pixels. **Saved pixels** loads the file grid up to 32 MP. **1:1** on the map requests the detailed boundary map. Click **Edit tile…** above the image to open the editor and find **Drawing cursor** below the tool selector.
 

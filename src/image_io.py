@@ -1,7 +1,66 @@
-"""TIFF inspection and explicit selection of spatial, channel and plane axes."""
+"""Source image inspection and explicit selection of spatial, channel and plane axes."""
 from pathlib import Path
 import numpy as np
 import tifffile
+
+
+STILL_FORMATS = {'.png': 'PNG', '.jpg': 'JPEG', '.jpeg': 'JPEG', '.bmp': 'BMP', '.webp': 'WEBP'}
+SOURCE_SUFFIXES = ('.tif', '.tiff', *STILL_FORMATS)
+
+
+def _still_layout(source):
+    """Read one image header in stored pixel coordinates, ignoring print DPI."""
+    from PIL import Image
+
+    fmt = STILL_FORMATS[source.suffix.lower()]
+    with source.open('rb') as stream, Image.open(stream, formats=[fmt]) as image:
+        if getattr(image, 'n_frames', 1) != 1:
+            raise ValueError('Expected a single still image')
+        # Pillow exposes 16-bit RGB PNG as RGB (8-bit). The PNG IHDR
+        # bit depth is authoritative even for interleaved color samples.
+        if fmt == 'PNG':
+            stream.seek(24)
+            if stream.read(1) == b'\x10':
+                color_type = stream.read(1)[0]
+                count = {0: 1, 2: 3, 4: 2, 6: 4}[color_type]
+                shape = (image.height, image.width)
+                return (shape if count == 1 else (*shape, count)), np.dtype('uint16')
+        mode = _still_mode(image)
+        shape = (image.height, image.width)
+        return (shape if mode == 'L' else (*shape, len(mode))), np.dtype('uint8')
+
+
+def _still_mode(image):
+    if image.mode in ('1', 'L'):
+        return 'L'
+    if image.mode == 'LA':
+        return 'LA'
+    return 'RGBA' if 'A' in image.mode or 'transparency' in image.info else 'RGB'
+
+
+def _read_still(info):
+    """Decode one still without rotating, rescaling or compositing its channels."""
+    from PIL import Image
+
+    path = Path(info['path'])
+    if info['dtype'] == 'uint16':
+        import cv2
+        pixels = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+        if pixels is None:
+            raise ValueError('Cannot decode PNG')
+        if pixels.ndim == 3:
+            if info['channels'] == 2:  # OpenCV expands gray + alpha into BGRA.
+                pixels = pixels[:, :, ::3]
+            else:
+                code = cv2.COLOR_BGRA2RGBA if pixels.shape[2] == 4 else cv2.COLOR_BGR2RGB
+                pixels = cv2.cvtColor(pixels, code)
+    else:
+        with Image.open(path, formats=[info['still_format']]) as image:
+            mode = _still_mode(image)
+            pixels = np.asarray(image if mode == image.mode else image.convert(mode))
+    if list(pixels.shape) != info['shape'] or pixels.dtype != np.dtype(info['dtype']):
+        raise ValueError('Image does not match its header')
+    return pixels
 
 
 def _layout(shape, axes):
@@ -25,23 +84,32 @@ def _layout(shape, axes):
 def inspect_tiff(path):
     """Read layout and calibration metadata without decoding the source pixels."""
     source = Path(path).resolve()
-    with tifffile.TiffFile(source) as tif:
-        if len(tif.series) != 1:
-            raise ValueError('TIFF contains multiple image series; export the intended series separately')
-        series = tif.series[0]
-        shape, axes, dtype = tuple(series.shape), series.axes, np.dtype(series.dtype)
-        from src.tiff_calibration import read_calibration
-        calibration = read_calibration(tif)
+    still_format = STILL_FORMATS.get(source.suffix.lower())
+    if still_format:
+        shape, dtype = _still_layout(source)
+        axes = 'YX' if len(shape) == 2 else 'YXS'
+        calibration = dict(status='missing', pixel_size_um=None, x_um=None, y_um=None, source=None)
+    else:
+        with tifffile.TiffFile(source) as tif:
+            if len(tif.series) != 1:
+                raise ValueError('TIFF contains multiple image series; export the intended series separately')
+            series = tif.series[0]
+            shape, axes, dtype = tuple(series.shape), series.axes, np.dtype(series.dtype)
+            from src.tiff_calibration import read_calibration
+            calibration = read_calibration(tif)
     channels, planes = _layout(shape, axes)
     if dtype not in (np.dtype('uint8'), np.dtype('uint16')):
         raise ValueError('Supported TIFF data types are uint8 and uint16; found ' + str(dtype))
-    return dict(name=source.name, path=str(source), shape=list(shape), axes=axes,
+    info = dict(name=source.name, path=str(source), shape=list(shape), axes=axes,
                 dtype=str(dtype), width=int(shape[axes.index('X')]),
                 height=int(shape[axes.index('Y')]),
                 channels=int(shape[channels[0]]) if channels else 1,
                 plane_count=int(shape[planes[0]]) if planes else 1,
                 plane_axis=axes[planes[0]] if planes else None,
                 calibration=calibration)
+    if still_format:
+        info['still_format'] = still_format
+    return info
 
 
 def _select(path, channel=0, plane=0, *, max_decode_bytes=None):
@@ -88,6 +156,11 @@ def _read_lzw_plane(tif, series, info):
 
 
 def open_tiff_array(info, *, max_decode_bytes=None):
+    if info.get('still_format'):
+        from math import prod
+        if max_decode_bytes is not None and prod(info['shape']) * np.dtype(info['dtype']).itemsize > max_decode_bytes:
+            raise BufferError('Image exceeds the full decode limit')
+        return _read_still(info)
     # Uncompressed layouts can expose a memory map. Compressed or otherwise
     # unmappable layouts require decoding the series before slicing the axes.
     try:

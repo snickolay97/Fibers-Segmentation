@@ -98,6 +98,9 @@ def _plane_positions(xml, info, plane, channels):
 
 def _check_grid(path, info, plane, channels):
     """Check the selected IFDs themselves, including frames sharing a keyframe."""
+    if info.get('still_format'):
+        # All samples of a raster pixel share one grid without OME positions.
+        return {0}, {}
     with tifffile.TiffFile(path, _multifile=False) as tif:
         series, = tif.series
         if series.axes != info['axes'] or list(series.shape) != info['shape']:

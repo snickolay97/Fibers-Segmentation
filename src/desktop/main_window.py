@@ -26,7 +26,7 @@ from .object_review import ObjectReviewGallery
 from .workspace import DockWorkspace
 from src.app_settings import PipelineSettings, search_window_end_range, straight_shift_limits
 from src.default_settings import FACTORY_DEFAULTS, STRAIGHT_SHIFT_FIELDS, TIFF_VIEW_DEFAULTS, TILE_VIEW_DEFAULTS
-from src.image_io import fit_image_size
+from src.image_io import SOURCE_SUFFIXES, fit_image_size
 from .settings_safety import recover_project_settings
 from .project_display import dataset_display_name, source_display_name
 from .help_center import HelpCenter
@@ -75,11 +75,11 @@ _PREVIEW_TEXT = {
         'Тайлу принадлежит весь native-фрагмент.', 'כל חיתוך המקור שייך לאריח זה.'),
     'No saved ownership mask for this tile.': (
         'Для этого тайла нет сохранённой маски принадлежности.', 'אין מסכת שיוך שמורה לאריח זה.'),
-    'Select a TIFF to view its source channel.': (
-        'Выберите TIFF, чтобы увидеть исходный канал.', 'בחרו TIFF כדי להציג את ערוץ המקור.'),
-    'Click Preview selected TIFF to see filtering and the protective mask.': (
-        'Нажмите «Предпросмотр выбранного TIFF», чтобы увидеть фильтрацию и защитную маску.',
-        'לחצו על ״תצוגה מקדימה של ה־TIFF הנבחר״ כדי לראות את הסינון ואת מסכת ההגנה.'),
+    'Select an image to view its source channel.': (
+        'Выберите изображение, чтобы увидеть исходный канал.', 'בחרו תמונה כדי להציג את ערוץ המקור.'),
+    'Click Preview selected image to see filtering and the protective mask.': (
+        'Нажмите «Предпросмотр снимка», чтобы увидеть фильтрацию и защитную маску.',
+        'לחצו על ״תצוגה מקדימה של התמונה שנבחרה״ כדי לראות את הסינון ואת מסכת ההגנה.'),
     'Saved preview. Recalculate after changing the channel, plane or filters.': (
         'Сохранённый предпросмотр. После смены канала, плоскости или фильтров пересчитайте его.',
         'תצוגה מקדימה שמורה. חשבו אותה מחדש לאחר שינוי הערוץ, המישור או המסננים.'),
@@ -170,7 +170,7 @@ register_translations({
     'SAM masks…': 'Маски с SAM…',
     'SAM data and fine-tuning…': 'Данные и дообучение SAM…',
     '2D Microscopy…': '2D-микроскопия…',
-    'Add a TIFF to open 2D Microscopy.': 'Добавьте TIFF, чтобы открыть 2D-микроскопию.',
+    'Add an image to open 2D Microscopy.': 'Добавьте изображение, чтобы открыть 2D-микроскопию.',
 }, hebrew={
     'Edit object mask…': 'עריכת מסכת האובייקט…',
     'Recalculate measurements before editing object masks.': 'חשבו מחדש את המדידות לפני עריכת מסכות אובייקטים.',
@@ -181,7 +181,7 @@ register_translations({
     'SAM masks…': 'מסכות עם SAM…',
     'SAM data and fine-tuning…': 'נתונים וכוונון SAM…',
     '2D Microscopy…': 'מיקרוסקופיה דו־ממדית…',
-    'Add a TIFF to open 2D Microscopy.': 'הוסיפו קובץ TIFF כדי לפתוח מיקרוסקופיה דו־ממדית.',
+    'Add an image to open 2D Microscopy.': 'הוסיפו תמונה כדי לפתוח מיקרוסקופיה דו־ממדית.',
 })
 
 
@@ -201,12 +201,12 @@ _STAGES = {
     'train_pixel_segmentation': 'Train pixel model',
     'apply_pixel_segmentation': 'Apply pixel model',
     'pixel_segmentation': 'Pixel class map…',
-    'add_sources': 'Adding TIFFs', 'sources': 'Adding TIFFs',
+    'add_sources': 'Adding images', 'sources': 'Adding images',
     "prepare": tr("Подготовка"), "extract": tr("Измерения"), "overview": tr("Обзорная карта"),
     "preview": tr("Предпросмотр"), "connect": tr("Подключение набора"), "pick_tile": tr("Выбор тайла"),
-    "import_labels": tr("Импорт разметки"), "discard_pending_labels": "Discard import", "loading": tr("Чтение TIFF"),
+    "import_labels": tr("Импорт разметки"), "discard_pending_labels": "Discard import", "loading": tr("Чтение изображения"),
     "preprocessing": tr("Фильтрация"), "slicing": tr("Нарезка"),
-    "preprocess": tr("Фильтрация"), "load": tr("Чтение TIFF"), "features": tr("Измерения"),
+    "preprocess": tr("Фильтрация"), "load": tr("Чтение изображения"), "features": tr("Измерения"),
     "validation": tr("Проверка набора"), "proposals": tr("Поиск границ"), "components": tr("Защитные компоненты"),
     "export": tr("Сохранение тайлов"), "loading_tiles": tr("Чтение тайлов"),
     "filter": tr("Фильтрация"), "slice": tr("Нарезка"), "dataset": tr("Набор"),
@@ -739,7 +739,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._dataset_heading = (dataset_label, self.dataset_combo, dataset_help)
         heading.addWidget(self.panels_button)
         content_layout.addLayout(heading)
-        self.dataset_status = self._note(tr("Добавьте TIFF или подключите готовую нарезку"))
+        self.dataset_status = self._note(tr("Добавьте изображения или подключите готовую нарезку"))
         content_layout.addWidget(self.dataset_status)
         self.pages = QtWidgets.QStackedWidget()
         self.pages.addWidget(self._sources_page())
@@ -1120,9 +1120,9 @@ class MainWindow(QtWidgets.QMainWindow):
         page = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(page)
         layout.setContentsMargins(0, 8, 0, 0)
-        layout.addWidget(self._note(tr("Исходные изображения остаются на диске. Выберите TIFF для подготовки или подключите существующий набор v3.")))
+        layout.addWidget(self._note(tr("Исходные изображения остаются на диске. Выберите изображения для подготовки или подключите существующий набор v3.")))
         actions = QtWidgets.QHBoxLayout()
-        actions.addWidget(self._button(tr("Добавить TIFF"), self.add_sources, True))
+        actions.addWidget(self._button(tr("Добавить изображения"), self.add_sources, True))
         open_tiles = self._button(tr("Открыть подготовленные тайлы"), self.connect_dataset)
         attach_help(open_tiles, "open_tiles")
         actions.addWidget(open_tiles)
@@ -1132,7 +1132,7 @@ class MainWindow(QtWidgets.QMainWindow):
         editors = QtWidgets.QHBoxLayout()
         sam = self.mask_editor_button(lambda: self.open_training_editor(source_id=self._selected_source_id()))
         editors.addWidget(sam)
-        sam.setToolTip(tr('Manual drawing and SAM on the selected TIFF'))
+        sam.setToolTip(tr('Manual drawing and SAM on the selected image'))
         microscopy = self._button(tr('2D Microscopy…'), self.open_microscopy)
         editors.addWidget(attach_help(microscopy, 'microscopy_2d'))
         editors.addWidget(help_label('microscopy_2d'))
@@ -1155,7 +1155,7 @@ class MainWindow(QtWidgets.QMainWindow):
         workspace.add_panel("images", "Source images", self.source_table)
         workspace.finish_layout()
         layout.addWidget(workspace, 1)
-        self.source_details = self._note(tr("Выберите строку, чтобы увидеть путь и свойства TIFF. Галочки задают пакет обработки."))
+        self.source_details = self._note(tr("Выберите строку, чтобы увидеть путь и свойства изображения. Галочки задают пакет обработки."))
         layout.addWidget(self.source_details)
         return page
 
@@ -1232,7 +1232,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._form_row(form, tr("Размер обзорной карты"), self._spin("overview_size", 200, 12000, 6000), "overview_size")
         self._form_row(form, tr("Канал (нумерация с 0)"), self._spin("channel", 0, 31, 0), "channel")
         plane = self._spin("plane", 0, 100000, 0)
-        self._form_row(form, tr("TIFF slice / frame (0-based)"), plane, "plane")
+        self._form_row(form, tr("Slice / frame (0-based)"), plane, "plane")
         pixel = self._spin("pixel_size_um", 0, 100000, 0, True)
         pixel.setDecimals(6)
         pixel.setSpecialValueText(tr("Не задана · исходные px"))
@@ -1320,7 +1320,7 @@ class MainWindow(QtWidgets.QMainWindow):
         scroll.setMinimumWidth(330)
         self.preview_tabs = QtWidgets.QTabWidget()
         maximum = max(TIFF_VIEW_DEFAULTS['preview_sides'])
-        self.input_preview = ImageViewer(empty_text=tr("Предпросмотр выбранного TIFF"), maximum=maximum)
+        self.input_preview = ImageViewer(empty_text=tr("Предпросмотр снимка"), maximum=maximum)
         self.filtered_preview = ImageViewer(empty_text=tr("Здесь появится отфильтрованное изображение"), maximum=maximum)
         self.protective_preview = ImageViewer(empty_text=tr("Здесь появится защитная маска"), maximum=maximum)
         self.preview_tabs.addTab(self.input_preview, tr("Исходный канал"))
@@ -1345,9 +1345,9 @@ class MainWindow(QtWidgets.QMainWindow):
         images_layout = QtWidgets.QVBoxLayout(images)
         images_layout.setContentsMargins(0, 0, 0, 0)
         preview_actions = QtWidgets.QHBoxLayout()
-        self.preparation_preview_note = self._note(tr('Select a TIFF to view its source channel.'))
+        self.preparation_preview_note = self._note(tr('Select an image to view its source channel.'))
         preview_actions.addWidget(self.preparation_preview_note, 1)
-        preview_actions.addWidget(self._button(tr("Предпросмотр выбранного TIFF"), self.preview_source))
+        preview_actions.addWidget(self._button(tr("Предпросмотр снимка"), self.preview_source))
         images_layout.addLayout(preview_actions)
         resolution_row = QtWidgets.QHBoxLayout()
         quality_label = QtWidgets.QLabel(tr('Display resolution'))
@@ -1373,7 +1373,7 @@ class MainWindow(QtWidgets.QMainWindow):
         workspace.add_panel("images", "Image previews", images, QtCore.Qt.DockWidgetArea.RightDockWidgetArea)
         workspace.finish_layout(default_widths={'settings': 355, 'images': 750})
         layout.addWidget(workspace, 1)
-        layout.addWidget(self._note(tr('Preview processes the whole selected TIFF before reducing it for display. It can take time; unchanged completed previews are reused.')))
+        layout.addWidget(self._note(tr('Preview processes the whole selected image before reducing it for display. It can take time; unchanged completed previews are reused.')))
         self.uint16_notice = self._note(tr(UINT16_NOTICE))
         self.uint16_notice.setObjectName('uint16Notice')
         self.uint16_notice.hide()
@@ -1383,12 +1383,12 @@ class MainWindow(QtWidgets.QMainWindow):
         attach_help(self.preview_source_combo, 'source_selection')
         self.preview_source_combo.currentIndexChanged.connect(self._preview_source_changed)
         actions.addWidget(self.preview_source_combo, 1)
-        self.whole_tiff_button = self._button(tr('View whole TIFF…'), self.open_source_viewer)
+        self.whole_tiff_button = self._button(tr('View whole image…'), self.open_source_viewer)
         actions.addWidget(attach_help(self.whole_tiff_button, 'source_viewer'))
-        self.combine_channels_button = self._button(tr('Combine TIFF channels…'), self.open_channel_composite)
+        self.combine_channels_button = self._button(tr('Combine channels…'), self.open_channel_composite)
         actions.addWidget(attach_help(self.combine_channels_button, 'channel_composite'))
         actions.addStretch()
-        actions.addWidget(self._button(tr("Подготовить выбранные TIFF"), self.prepare_sources, True))
+        actions.addWidget(self._button(tr("Подготовить выбранные снимки"), self.prepare_sources, True))
         layout.addLayout(actions)
         return page
 
@@ -1650,7 +1650,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         source_id = self._selected_source_id()
         if source_id is None:
-            self._error(tr('Add a TIFF to open 2D Microscopy.'))
+            self._error(tr('Add an image to open 2D Microscopy.'))
             return
         from .training_editor import TrainingEditor
         dialog = TrainingEditor(self.project, parent=self, microscopy=True, source_id=source_id)
@@ -1960,7 +1960,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _require_dataset(self, *, allow_unavailable=False):
         dataset = self.selected_dataset()
         if dataset is None:
-            self._error(tr("Сначала подготовьте TIFF или подключите готовую нарезку."))
+            self._error(tr("Сначала подготовьте снимок или подключите готовую нарезку."))
         elif self._dataset_error and not allow_unavailable:
             self._error(self._dataset_error)
             return None
@@ -2214,7 +2214,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._error(exc)
 
     def add_sources(self):
-        paths, _ = QtWidgets.QFileDialog.getOpenFileNames(self, tr("Добавить TIFF"), "", "TIFF (*.tif *.tiff *.TIF *.TIFF)")
+        patterns = ' '.join('*' + suffix for ext in SOURCE_SUFFIXES for suffix in (ext, ext.upper()))
+        paths, _ = QtWidgets.QFileDialog.getOpenFileNames(
+            self, tr("Добавить изображения"), "", f"{tr('Изображение')} ({patterns})")
         if paths:
             self.start_job('add_sources', paths=paths)
 
@@ -2263,8 +2265,8 @@ class MainWindow(QtWidgets.QMainWindow):
     def _reset_preparation_previews(self):
         self._has_preparation_cache = False
         self._quick_preview_key = None
-        self.input_preview.clear(tr('Select a TIFF to view its source channel.'))
-        message = tr('Click Preview selected TIFF to see filtering and the protective mask.')
+        self.input_preview.clear(tr('Select an image to view its source channel.'))
+        message = tr('Click Preview selected image to see filtering and the protective mask.')
         self.filtered_preview.clear(message)
         self.protective_preview.clear(message)
 
@@ -2294,8 +2296,8 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             if self._has_preparation_cache:
                 self._reset_preparation_previews()
-            self.preparation_preview_note.setText(tr('Click Preview selected TIFF to see filtering and the protective mask.'
-                                                     if source else 'Select a TIFF to view its source channel.'))
+            self.preparation_preview_note.setText(tr('Click Preview selected image to see filtering and the protective mask.'
+                                                     if source else 'Select an image to view its source channel.'))
             self._request_quick_preview()
 
     def _quick_input_key(self):
@@ -2372,7 +2374,7 @@ class MainWindow(QtWidgets.QMainWindow):
         plane = self._settings_fields['plane']
         single = source is not None and source.get('plane_count',1) == 1
         plane.setReadOnly(bool(plane.property('unrepresentableSetting')) or (single and plane.value() == 0))
-        self.plane_note.setText(tr('This TIFF has one 2D plane. Slice/frame is not used (0).') if single else
+        self.plane_note.setText(tr('This image has one 2D plane. Slice/frame is not used (0).') if single else
             tr('Slice/frame selects one Z, time or image plane; it does not combine the stack.'))
         field = self._settings_fields['pixel_size_um']
         if self._calibration_mode == 'auto':
@@ -2403,7 +2405,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if row < 0 and self.project.sources:
             row = 0
         if row < 0 or row >= len(self.project.sources):
-            self._error(tr("Добавьте TIFF для предпросмотра."))
+            self._error(tr("Добавьте изображение для предпросмотра."))
             return
         source = self.project.sources[row]
         self._native_preview_request = None
@@ -2502,7 +2504,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def prepare_sources(self):
         ids = self.selected_source_ids()
         if not ids:
-            self._error(tr("Check at least one TIFF on the Data page."))
+            self._error(tr("Check at least one image on the Data page."))
             return
         self.start_job("prepare", source_ids=ids, settings=self.collect_settings())
 

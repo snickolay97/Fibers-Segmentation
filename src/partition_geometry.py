@@ -24,10 +24,27 @@ register_translations({
 })
 
 
+def read_tile_image(path, flags):
+    """Keep Windows filenames out of OpenCV's narrow-character file API."""
+    if str(path).isascii():
+        return cv2.imread(str(path), flags)
+    try:
+        data = np.fromfile(path, np.uint8)
+    except OSError:
+        return None
+    return cv2.imdecode(data, flags) if data.size else None
+
+
 def checked_imwrite(path, image):
     """Raise on an unsuccessful OpenCV write so the caller can abort publication."""
-    if not cv2.imwrite(str(path), image):
-        raise IOError("Could not write image: {}".format(path))
+    if not str(path).isascii():
+        ok, data = cv2.imencode(Path(path).suffix, image)
+        if ok:
+            data.tofile(path)
+            return
+    elif cv2.imwrite(str(path), image):
+        return
+    raise IOError("Could not write image: {}".format(path))
 
 
 def connected_components_striped(mask, labels, stripe_height=256):
@@ -293,7 +310,7 @@ def validate_dataset(base_dir, manifest=None, require_v3=True, check_pixels=Fals
                 owners[:] = 0
                 for rec in records:
                     x1, y1, x2, y2 = [rec[k] for k in ('x1','y1','x2','y2')]
-                    mask = cv2.imread(str(dataset_path(base, rec['valid_mask'])), cv2.IMREAD_UNCHANGED)
+                    mask = read_tile_image(dataset_path(base, rec['valid_mask']), cv2.IMREAD_UNCHANGED)
                     if mask is None or mask.ndim != 2 or np.any((mask != 0) & (mask != 255)):
                         raise ValueError('Unreadable or nonbinary valid mask: {}'.format(rec['valid_mask']))
                     valid = mask > 0
@@ -306,11 +323,11 @@ def validate_dataset(base_dir, manifest=None, require_v3=True, check_pixels=Fals
                     view[valid] = 1
                     del view
                     if version == 3:
-                        native = cv2.imread(str(dataset_path(base, rec['native_filename'])), cv2.IMREAD_UNCHANGED)
+                        native = read_tile_image(dataset_path(base, rec['native_filename']), cv2.IMREAD_UNCHANGED)
                         model_path = dataset_path(base, rec['filename'])
                         if not model_path.is_file():
                             model_path = dataset_path(base, 'excluded_tiles/'+rec['filename'])
-                        model = cv2.imread(str(model_path), cv2.IMREAD_UNCHANGED)
+                        model = read_tile_image(model_path, cv2.IMREAD_UNCHANGED)
                         if native is None or model is None or np.any(native[~valid]):
                             raise ValueError('Corrupt native/model or nonzero outside ownership: {}'.format(rec['filename']))
                         if not np.array_equal(fixed_canvas(native, rec['transform']), model):
@@ -336,7 +353,7 @@ def restore_ownership(base_dir, manifest, owners, active_ids=None):
         path = (base / rec['valid_mask']).resolve()
         if base not in path.parents:
             raise ValueError('Mask path must stay inside the dataset')
-        mask = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+        mask = read_tile_image(path, cv2.IMREAD_GRAYSCALE)
         x1, y1, x2, y2 = [rec[k] for k in ('x1', 'y1', 'x2', 'y2')]
         if not (0 <= x1 < x2 <= owners.shape[1] and 0 <= y1 < y2 <= owners.shape[0]):
             raise ValueError('Invalid tile coordinates')

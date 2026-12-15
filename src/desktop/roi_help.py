@@ -10,9 +10,9 @@ HINT = (
 )
 
 _VIEWER = (
-    'In Preparation, select the source TIFF, channel and plane. Open View whole TIFF… and click Regions… to work with regions of interest (ROI) on that plane. Channel and plane indices start at 0.',
-    'В «Подготовке» выберите исходный TIFF, канал и плоскость. Откройте «Просмотр всего TIFF…» и нажмите «Области…», чтобы работать с областями интереса (ROI) на этой плоскости. Нумерация каналов и плоскостей начинается с 0.',
-    'בהכנה בחרו את קובץ ה־TIFF המקורי, את הערוץ ואת המישור. פתחו את תצוגת TIFF שלם… ולחצו על אזורים… כדי לעבוד עם אזורי עניין (ROI) במישור הזה. מספור הערוצים והמישורים מתחיל ב־0.',
+    'In Preparation, select the source TIFF, channel and plane. Open View whole image… and click Regions… to work with regions of interest (ROI) on that plane. Channel and plane indices start at 0.',
+    'В «Подготовке» выберите исходный TIFF, канал и плоскость. Откройте «Просмотр всего снимка…» и нажмите «Области…», чтобы работать с областями интереса (ROI) на этой плоскости. Нумерация каналов и плоскостей начинается с 0.',
+    'בהכנה בחרו את קובץ ה־TIFF המקורי, את הערוץ ואת המישור. פתחו את תצוגת התמונה המלאה… ולחצו על אזורים… כדי לעבוד עם אזורי עניין (ROI) במישור הזה. מספור הערוצים והמישורים מתחיל ב־0.',
 )
 
 _OBJECTS = (

@@ -22,7 +22,7 @@ class IdentityHelpTests(unittest.TestCase):
                 window.retranslate(language)
                 window.open_topic('sources')
                 text = window.browser.toPlainText().replace('\u2066', '').replace('\u2069', '')
-                for fragment in ('255', '256', 'uint16', version, 'SHA-256'):
+                for fragment in ('255', '256', 'uint16', version, 'SHA-256', 'PNG', 'JPEG', 'BMP', 'WebP'):
                     self.assertIn(fragment, text)
                 self.assertIn(version, help_text('pixel_size_um', language))
                 window.open_topic('measure_objects')

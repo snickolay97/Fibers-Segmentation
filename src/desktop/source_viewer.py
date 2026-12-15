@@ -16,8 +16,8 @@ from .widgets import ImageViewer, image_pool
 
 
 _TEXT = {
-    'View whole TIFF…': ('Просмотр всего TIFF…', 'תצוגת TIFF שלם…'),
-    'Open TIFF file in Windows': ('Открыть файл TIFF в Windows', 'פתיחת קובץ TIFF ב־Windows'),
+    'View whole image…': ('Просмотр всего снимка…', 'תצוגת התמונה המלאה…'),
+    'Open image in Windows': ('Открыть снимок в Windows', 'פתיחת תמונה ב־Windows'),
     'Overview · {width} × {height} source px · channel {channel}, plane {plane}': (
         'Обзор · {width} × {height} исходных px · канал {channel}, плоскость {plane}',
         'סקירה · {width} × {height} פיקסלי מקור · ערוץ {channel}, מישור {plane}'),
@@ -25,29 +25,29 @@ _TEXT = {
         'Нажмите на обзор, чтобы увидеть исходные пиксели выбранного участка.',
         'לחצו על הסקירה כדי לראות את פיקסלי המקור באזור שנבחר.'),
     'Navigation overview · reduced': ('Карта навигации · уменьшена', 'מפת ניווט · מוקטנת'),
-    'Drag to move through the TIFF. Use the wheel to zoom or click the navigation overview to jump.': (
-        'Перетаскивайте изображение для перемещения по TIFF. Используйте колесо для масштаба или щёлкните по карте навигации.',
-        'גררו לניווט ב־TIFF. השתמשו בגלגלת לזום או לחצו על מפת הניווט למעבר מהיר.'),
+    'Drag to pan the image. Use the wheel to zoom or click the navigation overview to jump.': (
+        'Перетаскивайте изображение для перемещения по снимку. Используйте колесо для масштаба или щёлкните по карте навигации.',
+        'גררו לניווט בתמונה. השתמשו בגלגלת לזום או לחצו על מפת הניווט למעבר מהיר.'),
     'Display resolution': ('Разрешение просмотра', 'רזולוציית תצוגה'),
     'Up to {size} px': ('До {size} пкс', 'עד {size} פיקסלים'),
     'Source pixels': ('Исходные пиксели', 'פיקסלים במקור'),
     'Loading visible area…': ('Загружается видимая область…', 'האזור הגלוי נטען…'),
     '{percent} of source scale': ('{percent} от исходного масштаба', '{percent} מקנה המידה המקורי'),
-    'At 100%, one TIFF pixel uses one physical display pixel.': (
-        'При 100% одному пикселю TIFF соответствует один физический пиксель экрана.',
-        'ב־100% כל פיקסל TIFF תואם לפיקסל פיזי אחד במסך.'),
+    'At 100%, one image pixel uses one physical display pixel.': (
+        'При 100% одному пикселю снимка соответствует один физический пиксель экрана.',
+        'ב־100% כל פיקסל בתמונה תואם לפיקסל פיזי אחד במסך.'),
     'Source region · x={x}, y={y} · {width} × {height} source px · rendered {dw} × {dh} px': (
-        'Участок TIFF · x={x}, y={y} · {width} × {height} исходных пкс · просмотр {dw} × {dh} пкс',
-        'אזור TIFF · x={x}, y={y} · {width} × {height} פיקסלי מקור · תצוגה {dw} × {dh} פיקסלים'),
+        'Участок снимка · x={x}, y={y} · {width} × {height} исходных пкс · просмотр {dw} × {dh} пкс',
+        'אזור בתמונה · x={x}, y={y} · {width} × {height} פיקסלי מקור · תצוגה {dw} × {dh} פיקסלים'),
     'Original pixels · x={x}, y={y} · {width} × {height} px loaded': (
         'Исходные пиксели · x={x}, y={y} · загружено {width} × {height} px',
         'פיקסלי מקור · x={x}, y={y} · נטענו {width} × {height} פיקסלים'),
     'Source region · x={x}, y={y} · {width} × {height} px': (
         'Участок исходника · x={x}, y={y} · {width} × {height} px',
         'אזור מקור · x={x}, y={y} · {width} × {height} פיקסלים'),
-    'This TIFF requires decoding a large series to read a region. Open the file in Windows.': (
-        'Для чтения участка этого TIFF нужно декодировать большую серию целиком. Откройте файл в Windows.',
-        'קריאת אזור ב־TIFF הזה דורשת פענוח של סדרה גדולה שלמה. פתחו את הקובץ ב־Windows.'),
+    'This image exceeds the decode limit for region viewing. Open the file in Windows.': (
+        'Для просмотра участка этого снимка требуется слишком много памяти. Откройте файл в Windows.',
+        'הצגת אזור בתמונה זו דורשת יותר מדי זיכרון. פתחו את הקובץ ב־Windows.'),
 }
 register_translations({key: pair[0] for key, pair in _TEXT.items()},
                       hebrew={key: pair[1] for key, pair in _TEXT.items()})
@@ -72,7 +72,7 @@ class ReadTiffViewTask(QtCore.QRunnable):
             else:
                 pixels, size = read_tiff_overview(*self.args, self.maximum)
         except BufferError:
-            self.signals.failed.emit(tr('This TIFF requires decoding a large series to read a region. Open the file in Windows.'))
+            self.signals.failed.emit(tr('This image exceeds the decode limit for region viewing. Open the file in Windows.'))
         except (OSError, ValueError, RuntimeError, MemoryError) as error:
             self.signals.failed.emit(str(error))
         else:
@@ -91,7 +91,7 @@ class _RegionTask(QtCore.QRunnable):
         try:
             pixels = read_tiff_region(*self.args, size=self.size, binary=self.binary)
         except BufferError:
-            self.signals.failed.emit(tr('This TIFF requires decoding a large series to read a region. Open the file in Windows.'))
+            self.signals.failed.emit(tr('This image exceeds the decode limit for region viewing. Open the file in Windows.'))
         except (OSError, ValueError, RuntimeError, MemoryError) as error:
             self.signals.failed.emit(str(error))
         else:
@@ -120,7 +120,7 @@ class _TiffImageViewer(ImageViewer):
         label = self._text('{percent} of source scale', percent=percent)
         if self.view_readout.text() != label:
             self.view_readout.setText(label)
-        self.view_readout.setToolTip(self._text('At 100%, one TIFF pixel uses one physical display pixel.'))
+        self.view_readout.setToolTip(self._text('At 100%, one image pixel uses one physical display pixel.'))
         self.view_readout.show()
 
     def _zoom_view(self, view, factor, anchor=None):
@@ -149,7 +149,7 @@ class SourceViewer(QtWidgets.QDialog):
         self._export_bounds = None
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowFlag(QtCore.Qt.WindowType.WindowMinMaxButtonsHint)
-        self.setWindowTitle((title or tr('View whole TIFF…')) + ' — ' + self.filename.name)
+        self.setWindowTitle((title or tr('View whole image…')) + ' — ' + self.filename.name)
         self.resize(1200, 820)
         layout = QtWidgets.QVBoxLayout(self)
         quality_row = QtWidgets.QHBoxLayout()
@@ -193,7 +193,7 @@ class SourceViewer(QtWidgets.QDialog):
         layout.addWidget(split, 1)
         self.overview.clicked.connect(self._select_region)
         actions = QtWidgets.QHBoxLayout()
-        external = QtWidgets.QPushButton(tr('Open TIFF file in Windows'))
+        external = QtWidgets.QPushButton(tr('Open image in Windows'))
         external.clicked.connect(self._open_file)
         actions.addWidget(external)
         self.regions_button = QtWidgets.QPushButton(tr('Regions…'))
@@ -239,7 +239,7 @@ class SourceViewer(QtWidgets.QDialog):
         width, height = self._source_size
         self.overview.set_grayscale_pixels(pixels, tr('Navigation overview · reduced'))
         self.detail.set_image_frame(grayscale_image(pixels),
-            tr('Drag to move through the TIFF. Use the wheel to zoom or click the navigation overview to jump.'),
+            tr('Drag to pan the image. Use the wheel to zoom or click the navigation overview to jump.'),
             ruler_scale=(1, 1, self.pixel_um), original_size=(width, height))
         self._actual_size(center=True)
         self.regions_button.setEnabled(True)
