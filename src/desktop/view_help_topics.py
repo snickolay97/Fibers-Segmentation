@@ -49,9 +49,9 @@ TOPIC_TEXT = {
          'שמירת התמונה המוצגת והשוואה לקובץ משתמשות באזור הנראה ברזולוציית התצוגה שלו. לחצו 1:1 לשימוש בסריג פיקסלי המקור.')),
     'tile_overview': (
         ('Overview tab', 'Вкладка «Обзорная карта»', 'לשונית מפת סקירה'),
-        ('Find the tile on the whole source map. Tile IDs and boundaries give context. Click a region to select its tile. Detailed boundary map or 1:1 generates a separate map with source dimensions.',
-         'Найдите тайл на карте всего исходника. Номера и границы дают контекст. Щёлкните по области, чтобы выбрать её тайл. «Подробная карта границ» или 1:1 создаёт отдельную карту в размерах исходника.',
-         'מצאו את האריח במפת המקור המלאה. מזהים וגבולות מספקים הקשר. לחצו על אזור לבחירת האריח. מפת גבולות מפורטת או 1:1 יוצרת מפה נפרדת במידות המקור.')),
+        ('Click a tile to select it. Its number appears on Edit tile. If nothing is selected, click Edit tile first, then click a tile on the map to open it. Drag with the left or middle button to move the map, even at Fit. Use the middle button with the ruler or contour. Fit recenters the map. Detailed boundary map or 1:1 generates a separate map with source dimensions.',
+         'Щёлкните по тайлу. Его номер появится на кнопке «Править тайл». Если тайл ещё не выбран, можно сначала нажать «Править тайл…», затем щёлкнуть по тайлу на карте. Тяните карту левой или средней кнопкой мыши, в том числе вверх. С линейкой или контуром используйте среднюю кнопку. «По размеру окна» вернёт карту в центр. «Подробная карта границ» или 1:1 создаёт отдельную карту в размерах исходника.',
+         'לחצו על אריח כדי לבחור אותו. מספרו יופיע בכפתור עריכת אריח. כשאין בחירה אפשר ללחוץ תחילה על עריכת אריח ואז על האריח במפה. גררו עם הלחצן השמאלי או האמצעי כדי להזיז את המפה גם כלפי מעלה. עם סרגל או קו מתאר גררו בלחצן האמצעי. התאמה לחלון מחזירה את המפה למרכז. מפת גבולות מפורטת או 1:1 יוצרת מפה נפרדת במידות המקור.')),
     'tile_model': (
         ('Model tab', 'Вкладка «Модель»', 'לשונית מודל'),
         ('Fixed-size canvas for the model. The crop may be padded or reduced to fit. For example, a 3000-pixel crop can fit a 1500-pixel model canvas at two source pixels per model pixel.',

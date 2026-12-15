@@ -55,7 +55,6 @@ from .pixel_segmentation_ui import PixelSegmentationDialog, overlay_legend
 from src.tile_edits import tile_artifact_path
 
 _PREVIEW_TEXT = {
-    'Edit selected tile…': ('Редактировать выбранный тайл…', 'עריכת האריח הנבחר…'),
     'Preview tile': ('Просмотр тайла', 'תצוגה מקדימה של האריח'),
     'Saved pixels': ('Пиксели файла', 'פיקסלים מהקובץ'),
     'Automatic': ('Авто', 'אוטומטי'),
@@ -90,6 +89,17 @@ _PREVIEW_TEXT = {
         'חשבו תצוגה מקדימה כדי להחיל את רזולוציית התצוגה שנבחרה.'),
     'Channel {channel}, plane {plane}': (
         'Канал {channel}, плоскость {plane}', 'ערוץ {channel}, מישור {plane}'),
+    'Click a tile to edit it': ('Щёлкните по тайлу для правки', 'לחצו על אריח לעריכה'),
+    'Choose a tile on the map or in the list': ('Выберите тайл на карте или в списке', 'בחרו אריח במפה או ברשימה'),
+    'Cancel selection': ('Отменить выбор', 'ביטול הבחירה'),
+    'Turn off the ruler or contour to pick a tile': (
+        'Для выбора тайла отключите линейку или контур', 'כבו את הסרגל או את קו המתאר כדי לבחור אריח'),
+    'Edit tile {number}…': ('Править тайл {number}…', 'עריכת אריח {number}…'),
+    'No ownership mask for this tile': ('Для этого тайла нет маски принадлежности', 'אין מסכת שיוך לאריח זה'),
+    'Cannot open tile pixels': ('Не удалось открыть изображение тайла', 'לא ניתן לפתוח את תמונת האריח'),
+    'Map · click to select, drag to move, scroll to zoom': (
+        'Карта · щелчок выбирает тайл, перетаскивание двигает карту, колесо меняет масштаб',
+        'מפה · לחיצה לבחירת אריח, גרירה להזזת המפה, גלילה לשינוי קנה המידה'),
 }
 register_translations({key: text[0] for key, text in _PREVIEW_TEXT.items()},
                       hebrew={key: text[1] for key, text in _PREVIEW_TEXT.items()})
@@ -1475,7 +1485,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tile_tabs.setDocumentMode(True)
         self.tile_tabs.setElideMode(QtCore.Qt.TextElideMode.ElideRight)
         self.tile_tabs.setUsesScrollButtons(False)
-        self.overview_view = ImageViewer(empty_text=tr("Обзорная карта ещё не открыта"))
+        self.overview_view = ImageViewer(empty_text=tr("Обзорная карта ещё не открыта"), pan_past_edges=True)
         self.overview_view.clicked.connect(self._overview_clicked)
         self.model_view = ImageViewer(empty_text=tr("Выберите тайл из списка или нажмите на карту"), full_when_safe=True)
         self.native_view = ImageViewer(empty_text=tr("Native-фрагмент сохраняет исходный пространственный масштаб"), full_when_safe=True)
@@ -1494,11 +1504,20 @@ class MainWindow(QtWidgets.QMainWindow):
             self.tile_tabs.setTabToolTip(index, viewer.view.toolTip())
         self.overview_view.resolution_action = self.open_detailed_map
         self.edit_selected_tile_button = self._button(tr('Edit tile…'), self.edit_selected_tile, job_sensitive=False)
-        self.edit_selected_tile_button.setAccessibleName(tr('Edit selected tile…'))
         self.edit_selected_tile_button.setEnabled(False)
-        self.native_view.loaded.connect(lambda *_: self.edit_selected_tile_button.setEnabled(
-            self.native_view._tile_editor is not None and self.process is None))
-        self.native_view.failed.connect(lambda *_: self.edit_selected_tile_button.setEnabled(False))
+        self._choosing_tile = False
+        self._edit_on_load = None
+        self.tile_pick_hint = QtWidgets.QLabel()
+        self.tile_pick_hint.setObjectName('muted')
+        self.tile_pick_hint.setWordWrap(True)
+        self.tile_pick_hint.setAlignment(QtCore.Qt.AlignmentFlag.AlignTrailing | QtCore.Qt.AlignmentFlag.AlignVCenter)
+        self.native_view.loaded.connect(self._tile_pixels_ready)
+        self.native_view.failed.connect(self._update_tile_edit)
+        self.overview_view.loaded.connect(self._update_tile_edit)
+        self.overview_view.failed.connect(self._update_tile_edit)
+        self.overview_view.ruler.changed.connect(self._update_tile_edit)
+        self.overview_view.polygon.changed.connect(self._update_tile_edit)
+        self.tile_tabs.currentChanged.connect(self._cancel_tile_pick)
         images = QtWidgets.QWidget()
         image_layout = QtWidgets.QVBoxLayout(images)
         image_layout.setContentsMargins(0, 0, 0, 0)
@@ -1518,7 +1537,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._tile_quality_changed()
         view_controls.addWidget(quality_label)
         view_controls.addWidget(attach_help(self.tile_quality, 'tile_resolution'))
-        view_controls.addStretch()
+        view_controls.addWidget(self.tile_pick_hint, 1)
         view_controls.addWidget(attach_help(self.edit_selected_tile_button, 'tile_editor'))
         image_layout.addLayout(view_controls)
         image_layout.addWidget(self.tile_tabs, 1)
@@ -1826,6 +1845,8 @@ class MainWindow(QtWidgets.QMainWindow):
             for name, workspace in self._workspaces.items():
                 workspace.activate() if name == key else workspace.deactivate()
             self.pages.setCurrentIndex(row)
+            if row != 2:
+                self._cancel_tile_pick()
             if row == OBJECTS:
                 self.objects_page.update_search_visibility()
                 self.objects_page.masks.schedule()
@@ -2044,7 +2065,7 @@ class MainWindow(QtWidgets.QMainWindow):
         for button in (self.add_images_button, self.open_tiles_button, self.open_tiles_in_header):
             button.setEnabled(enabled)
 
-    def refresh_project(self):
+    def refresh_project(self, *, preserve_overview=False):
         """Rebuild selectors from persisted state while retaining source checks by ID."""
         self._refreshing = True
         selected_sources = {
@@ -2101,7 +2122,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._refreshing = False
         self._update_uint16_notice()
         self._restore_preparation_previews()
-        self._dataset_changed()
+        self._dataset_changed(preserve_overview=preserve_overview)
         self.model_evaluation.refresh(self.project)
 
     def _load_settings(self, values=None):
@@ -2606,7 +2627,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if path:
             self.start_job("connect", dataset_path=path)
 
-    def _dataset_changed(self, selected_index=None):
+    def _dataset_changed(self, selected_index=None, *, preserve_overview=False):
         if self._refreshing:
             return
         dataset = self.selected_dataset()
@@ -2629,24 +2650,25 @@ class MainWindow(QtWidgets.QMainWindow):
             except Exception as exc:
                 self._log(tr("Не удалось обновить набор: ") + str(exc))
         try:
-            self.refresh_tiles()
+            self.refresh_tiles(preserve_overview=preserve_overview)
             self.refresh_results(quiet=True)
             if self.sidebar.currentRow() == 2 and not self._dataset_error:
                 QtCore.QTimer.singleShot(0,self._check_black_tiles_automatically)
         except Exception as exc:
             self._log(tr("Не удалось обновить набор: ") + str(exc))
 
-    def refresh_tiles(self):
+    def refresh_tiles(self, *, preserve_overview=False):
         dataset = self.selected_dataset()
         previous_error, self._dataset_error = self._dataset_error, None
         self._manifest = None
         self._tile_records = []
         self._selected_tile = None
-        self.edit_selected_tile_button.setEnabled(False)
+        self._cancel_tile_pick()
         self.tile_actions.setEnabled(True)
         self.tile_details.setText(tr("На карте выбор определяется точной маской принадлежности пикселей."))
         for viewer in self._tile_views:
-            viewer.clear()
+            if not (preserve_overview and dataset and viewer is self.overview_view):
+                viewer.clear()
         if not dataset:
             self.tile_list.clear()
             self.tile_summary.setText(tr("Подключите или подготовьте набор, чтобы проверить тайлы"))
@@ -2656,6 +2678,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._tile_records = self.service.tile_records(dataset)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             self._manifest = None
+            self.overview_view.clear()
             self._black_scan_attempts.discard(dataset['id'])
             self._dataset_error = tr("Набор недоступен или незавершён: ") + str(exc)
             self.tile_list.clear()
@@ -2670,7 +2693,8 @@ class MainWindow(QtWidgets.QMainWindow):
             bright = sum(bool(record.get("quality", {}).get("review_bright_region")) for record in self._tile_records)
             self.tile_summary.setText(tr('Тайлов: {v0} · Активных: {v1} · Исключённых: {v2} · Ярких областей: {v3}', v0=len(self._tile_records), v1=len(self._tile_records) - excluded, v2=excluded, v3=bright))
             self._filter_tiles()
-            self._refresh_overview(dataset)
+            self._refresh_overview(dataset, reload_image=not preserve_overview)
+            self._update_tile_edit()
         except Exception as exc:
             self.tile_list.clear()
             self.tile_summary.setText(tr("Набор недоступен или незавершён: ") + str(exc))
@@ -2688,7 +2712,7 @@ class MainWindow(QtWidgets.QMainWindow):
         image = images[-1]
         marker = image.with_suffix('.edits.json')
         recorded = json.loads(marker.read_text(encoding='utf-8')) if marker.is_file() else {}
-        caption = tr("Обзорная карта · нажмите на область для выбора тайла")
+        caption = tr('Map · click to select, drag to move, scroll to zoom')
         if any(record['excluded'] for record in self._tile_records):
             caption += '\n' + tr('EXCLUDED labels mark excluded tiles; Restore returns a selected tile to measurement.')
         # This caption compares saved version identities. Scientific operations
@@ -2743,7 +2767,14 @@ class MainWindow(QtWidgets.QMainWindow):
     def _tile_selected(self, item, previous=None, *, preserve_view=False):
         """Open the model, native and ownership views for a tile."""
         self.tile_preview_button.setEnabled(item is not None)
+        self._choosing_tile = False
+        self._edit_on_load = None
         if item is None:
+            self._selected_tile = None
+            for viewer in (self.model_view, self.native_view, self.ownership_view):
+                viewer.clear()
+            self.tile_details.setText(tr("На карте выбор определяется точной маской принадлежности пикселей."))
+            self._update_tile_edit()
             return
         dataset = self.selected_dataset()
         if dataset is None:
@@ -2772,6 +2803,7 @@ class MainWindow(QtWidgets.QMainWindow):
                                   preserve_view=preserve_view)
         self.native_view.set_image(native, tr("Native · исходный пространственный масштаб"), tile_editor=native_editor,
                                    ruler_scale=tile_ruler_scale(dataset, record, native_space), preserve_view=preserve_view)
+        self._update_tile_edit()
         if mask and mask.is_file():
             caption = tr('White: belongs to this tile. Black: outside its active area.')
             shape = transform.get('native_crop_shape')
@@ -2806,9 +2838,57 @@ class MainWindow(QtWidgets.QMainWindow):
                                    editor_defaults=self._editor_profile['tile'], session=self._editor_session)
         return None
 
+    def _cancel_tile_pick(self):
+        self._choosing_tile = False
+        self._edit_on_load = None
+        self._update_tile_edit()
+
+    def _update_tile_edit(self):
+        button = self.edit_selected_tile_button
+        record = self._selected_tile
+        native = self.native_view
+        hint = ''
+        if record is None:
+            label = tr('Cancel selection') if self._choosing_tile else tr('Edit tile…')
+            has_masks = any(r.get('valid_mask') for r in self._tile_records)
+            ready = has_masks and self.overview_view._pixmap_item is not None and not self.overview_view._loading
+            if self._tile_records:
+                hint = tr('Click a tile to edit it') if self._choosing_tile else tr('Choose a tile on the map or in the list')
+                if self.overview_view.ruler.active or self.overview_view.polygon.active:
+                    hint = tr('Turn off the ruler or contour to pick a tile')
+                elif not has_masks:
+                    hint = tr('No ownership mask for this tile')
+        else:
+            label = tr('Edit tile {number}…', number=f"{record['id']:04d}")
+            ready = False
+            if not record.get('valid_mask'):
+                hint = tr('No ownership mask for this tile')
+            elif native._loading:
+                hint = tr('Loading preview…')
+            elif native._error or native._tile_editor is None:
+                hint = tr('Cannot open tile pixels')
+            else:
+                ready = True
+        button.setText(label)
+        button.setAccessibleName(label)
+        button.setEnabled(ready and not self._busy)
+        self.tile_pick_hint.setText(hint)
+
+    def _tile_pixels_ready(self):
+        self._update_tile_edit()
+        requested, self._edit_on_load = self._edit_on_load, None
+        if requested is not None and requested == self.native_view._token and self.sidebar.currentRow() == 2:
+            self.edit_selected_tile()
+
     def edit_selected_tile(self):
-        if self.process is None and self._selected_tile is not None:
+        if self._busy or not self.edit_selected_tile_button.isEnabled():
+            return
+        if self._selected_tile is not None:
             self.native_view.open_original(start_editor=True)
+        else:
+            self.tile_tabs.setCurrentWidget(self.overview_view)
+            self._choosing_tile = not self._choosing_tile
+            self._update_tile_edit()
 
     def _tile_edit_saved(self, dataset_id, tile_id, directory):
         try:
@@ -3675,7 +3755,7 @@ class MainWindow(QtWidgets.QMainWindow):
             # Corrections use the saved measurement's settings, independently
             # of an unfinished draft for a future extraction.
             independent = action in ('add_sources','merge_objects','undo_object_merge','correct_objects','delete_objects','add_object',
-                                     'exclude_black','publish_training_annotations','import_labels','discard_pending_labels')
+                                     'exclude_black','pick_tile','publish_training_annotations','import_labels','discard_pending_labels')
             display_only = action == 'preview' and kwargs.get('display_only')
             self._job_settings_draft = None
             if independent or display_only:
@@ -3750,8 +3830,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.preparation_resolution.setEnabled(not busy and self._preview_source_id is not None)
         self.preparation_quality.setEnabled(not busy and self._preview_source_id is not None)
         self.combine_channels_button.setEnabled(not busy and self._preview_source_id is not None)
-        self.edit_selected_tile_button.setEnabled(not busy and not self.native_view._loading
-                                                   and self.native_view._tile_editor is not None)
+        self._update_tile_edit()
         self.dataset_combo.setEnabled(not busy and bool(self.project.datasets))
         self.language_combo.setEnabled(not busy)
         self.classifier.setEnabled(not busy)
@@ -4057,6 +4136,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self.project = saved
             self._set_busy(False)
             summary = (result or {}).get('summary', {})
+            picked = (succeeded and self._job_action == 'pick_tile' and previous_dataset is not None
+                      and previous_dataset['id'] == summary.get('dataset_id') == self.project.active_dataset_id)
+            edit_picked = picked and self._choosing_tile and not self._close_requested
             mask_change = self._job_action in ('merge_objects', 'undo_object_merge', 'correct_objects', 'delete_objects', 'add_object', 'publish_training_annotations')
             edited_tile = succeeded and self._job_action == 'tile_edit' and self._manifest is not None
             scanned_unchanged = (succeeded and self._job_action == 'exclude_black'
@@ -4073,7 +4155,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._refresh_overview(self.selected_dataset(), preserve_view=True)
                 self._job_settings_draft = None
             else:
-                self.refresh_project()
+                self.refresh_project(preserve_overview=picked)
                 if self._job_settings_draft is not None:
                     values, mode, manual = self._job_settings_draft
                     self._load_processing_settings(values, mode)
@@ -4101,8 +4183,16 @@ class MainWindow(QtWidgets.QMainWindow):
             elif succeeded and self._job_action == "extract":
                 self.objects_page.masks.select_mode('auto')
                 self._open_objects(MASKS)
-            elif succeeded and self._job_action == "pick_tile":
-                self._select_tile_id(result.get("summary", {}).get("tile_id"))
+            elif picked:
+                tile_id = summary.get('tile_id')
+                self._select_tile_id(tile_id)
+                if tile_id is None:
+                    self.tile_pick_hint.setText(tr("В выбранном пикселе нет тайла"))
+                elif edit_picked and self._selected_tile and self._selected_tile['id'] == tile_id:
+                    if self.native_view._loading:
+                        self._edit_on_load = self.native_view._token
+                    else:
+                        self.edit_selected_tile()
         except Exception as exc:
             self._reload_failed(exc)
         if self._close_requested:

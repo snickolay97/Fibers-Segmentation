@@ -369,13 +369,9 @@ class WallReviewWorkflowTests(unittest.TestCase):
         service.exclusion(self.project, 'dataset', dialog.result_ids, excluded=False)
         self.assertFalse(any(row['excluded'] for row in service.tile_records(self.dataset)))
 
-    def test_preview_opens_the_selected_native_tile_and_follows_the_list(self):
+    def map_window(self):
         from src.desktop.main_window import MainWindow
-        from src.desktop.qt import BINDING, QtCore
-        if BINDING == 'PySide6':
-            from PySide6.QtTest import QTest
-        else:
-            from PyQt6.QtTest import QTest
+        from src.desktop.qt import QtCore
 
         self.project.active_dataset_id = self.dataset['id']
         self.project.save()
@@ -388,6 +384,17 @@ class WallReviewWorkflowTests(unittest.TestCase):
         window._black_scan_attempts.add(self.dataset['id'])
         window.show()
         window.sidebar.setCurrentRow(2)
+        self.drain()
+        return window
+
+    def test_preview_opens_the_selected_native_tile_and_follows_the_list(self):
+        from src.desktop.qt import BINDING, QtCore
+        if BINDING == 'PySide6':
+            from PySide6.QtTest import QTest
+        else:
+            from PyQt6.QtTest import QTest
+
+        window = self.map_window()
         self.assertTrue(hasattr(window, 'tile_preview_button'))
         self.assertFalse(window.tile_preview_button.isEnabled())
         self.drain()
@@ -413,6 +420,106 @@ class WallReviewWorkflowTests(unittest.TestCase):
         window.tile_tabs.setCurrentWidget(window.overview_view)
         window.tile_list.itemActivated.emit(window.tile_list.currentItem())
         self.assertIs(window.tile_tabs.currentWidget(), window.native_view)
+
+    def test_map_drag_up_at_fit_does_not_pick_and_fit_restores_center(self):
+        from src.desktop.qt import BINDING, QtCore
+        if BINDING == 'PySide6':
+            from PySide6.QtTest import QTest
+        else:
+            from PyQt6.QtTest import QTest
+
+        window = self.map_window()
+        viewer = window.overview_view
+        view = viewer.view
+        QTest.qWait(100)
+        with patch.object(window, 'start_job') as job:
+            for button in (QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.MouseButton.MiddleButton):
+                viewer.fit()
+                QTest.qWait(40)
+                center = QtCore.QPointF(100, 50)
+                start = view.mapFromScene(center)
+                end = start - QtCore.QPoint(0, 46)
+                QTest.mousePress(view.viewport(), button, pos=start)
+                QTest.mouseMove(view.viewport(), end, 15)
+                QTest.mouseRelease(view.viewport(), button, pos=end)
+                QTest.qWait(30)
+                self.assertAlmostEqual(view.mapFromScene(center).y(), end.y(), delta=2)
+                viewer.fit()
+                QTest.qWait(40)
+                self.assertAlmostEqual(view.mapFromScene(center).y(), start.y(), delta=2)
+            QTest.qWait(self.app.doubleClickInterval() + 40)
+            job.assert_not_called()
+
+    def test_map_pick_preserves_zoom_and_edit_first_opens_only_picked_tile(self):
+        from src.desktop.qt import BINDING, QtCore
+        if BINDING == 'PySide6':
+            from PySide6.QtTest import QTest
+        else:
+            from PyQt6.QtTest import QTest
+
+        window = self.map_window()
+        window._workspaces['tiles'].panels['browser'].hide()
+        viewer = window.overview_view
+        QTest.qWait(100)
+        view = viewer.view
+        viewer.zoom(3)
+        view.centerOn(119, 70)
+        zoom = view.transform().m11()
+        point = QtCore.QPointF(120, 70)
+        pos = view.mapFromScene(point)
+        with patch.object(window.native_view, 'open_original') as opened:
+            window.edit_selected_tile_button.click()
+            opened.assert_not_called()
+            QTest.mouseClick(view.viewport(), QtCore.Qt.MouseButton.LeftButton, pos=pos)
+            deadline = time.monotonic() + 15
+            while not window.tile_preview_button.isEnabled() and time.monotonic() < deadline:
+                QTest.qWait(10)
+            self.drain()
+            QTest.qWait(90)
+            self.assertIsNone(window._job_error)
+            self.assertEqual(window._selected_tile['id'], 3)
+            self.assertTrue(window.edit_selected_tile_button.isEnabled())
+            self.assertAlmostEqual(view.transform().m11(), zoom, delta=.001)
+            self.assertLessEqual((view.mapFromScene(point)-pos).manhattanLength(), 3)
+            self.assertEqual(Path(window.native_view.filename).name, self.records[2]['native_filename'])
+            opened.assert_called_once_with(start_editor=True)
+            window.tile_search.setText('no such tile')
+            self.assertIsNone(window._selected_tile)
+            window.edit_selected_tile_button.click()
+            opened.assert_called_once_with(start_editor=True)
+
+    def test_cancel_map_edit_and_ownership_gap_do_not_open_an_old_tile(self):
+        from src.desktop.qt import BINDING
+        if BINDING == 'PySide6':
+            from PySide6.QtTest import QTest
+        else:
+            from PyQt6.QtTest import QTest
+
+        window = self.map_window()
+        QTest.qWait(80)
+        button = window.edit_selected_tile_button
+        self.assertTrue(button.isEnabled())
+        with patch.object(window.native_view, 'open_original') as opened:
+            button.click()
+            self.assertTrue(window._choosing_tile)
+            button.click()
+            self.assertFalse(window._choosing_tile)
+            window._overview_clicked(20, 20)
+            deadline = time.monotonic() + 15
+            while window.process is not None and time.monotonic() < deadline:
+                QTest.qWait(15)
+            self.drain()
+            self.assertIn('0001', button.text())
+            opened.assert_not_called()
+            window._overview_clicked(2, 2)
+            deadline = time.monotonic() + 15
+            while window.process is not None and time.monotonic() < deadline:
+                QTest.qWait(15)
+            self.drain()
+            self.assertIsNone(window._selected_tile)
+            self.assertIsNone(window.native_view._tile_editor)
+            button.click()
+            opened.assert_not_called()
 
     def test_changed_ownership_clears_highlights_and_blocks_confirmation(self):
         dialog = self.open_dialog()

@@ -235,7 +235,7 @@ class ImageViewer(QtWidgets.QWidget):
     view_transform_changed = Signal()
 
     def __init__(self, parent=None, empty_text="Select an image to preview", *, maximum=2400, full_when_safe=False,
-                 show_contour_readout=True, binary=False):
+                 show_contour_readout=True, binary=False, pan_past_edges=False):
         super().__init__(parent)
         self._preview_maximum = maximum
         self._full_when_safe = full_when_safe
@@ -263,6 +263,7 @@ class ImageViewer(QtWidgets.QWidget):
         self._fullscreen_dialog = None
         self._host_window = None
         self._comparison_pan = False
+        self._pan_past_edges = pan_past_edges
         self._levels_dialog = None
         self._comparison_window = None
         self._base_image = None
@@ -434,9 +435,9 @@ class ImageViewer(QtWidgets.QWidget):
         if item is None:
             return
         bounds = item.boundingRect()
-        if view is self.view and self._comparison_pan:
-            # Allow the pane to center on any image point at the current zoom.
-            # The inner scrollbars are hidden inside the comparison panes.
+        if self._pan_past_edges or (view is self.view and self._comparison_pan):
+            # Let any image point reach the viewport center. Keep the actual
+            # pixmap and scene coordinates unchanged for measurements and picks.
             transform = view.transform()
             dx = view.viewport().width() / (2 * transform.m11())
             dy = view.viewport().height() / (2 * transform.m22())
@@ -1207,6 +1208,8 @@ class ImageViewer(QtWidgets.QWidget):
             elif event.type() == QtCore.QEvent.Type.MouseMove:
                 origin = self._press_positions.get(view)
                 if origin is not None and (event.position().toPoint() - origin).manhattanLength() >= 5:
+                    # A drag remains a drag even when it returns to its origin.
+                    self._press_positions.pop(view, None)
                     if view is embedded:
                         self._keep_manual_transform()
                     elif dialog is not None:
