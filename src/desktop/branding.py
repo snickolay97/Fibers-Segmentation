@@ -7,6 +7,17 @@ from .qt import QtGui
 
 ASSET_DIRECTORY = Path(__file__).with_name('assets')
 WINDOWS_APP_ID = 'SoLoData.Desktop'
+APP_USER_MODEL_FORMAT = '9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3'
+
+
+def taskbar_properties(command):
+    """Set relaunch properties before Explorer receives the window ID."""
+    return (
+        (2, command),                                      # RelaunchCommand
+        (3, f'{ASSET_DIRECTORY / "solodata.ico"},0'),       # RelaunchIconResource
+        (4, 'SoLoData'),                                   # RelaunchDisplayNameResource
+        (5, WINDOWS_APP_ID),
+    )
 
 
 def app_icon():
@@ -71,10 +82,8 @@ def configure_taskbar_window(window):
         launcher = ASSET_DIRECTORY.parents[2] / 'launch_app.ps1'
         command = list2cmdline([str(powershell), '-NoProfile', '-WindowStyle', 'Hidden',
                                '-ExecutionPolicy', 'Bypass', '-File', str(launcher), '-Shortcut'])
-        fmt = Guid.from_buffer_copy(UUID('9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3').bytes_le)
-        # Explorer reads the relaunch properties when it receives the ID.
-        for ident, text in ((2, f'{ASSET_DIRECTORY / "solodata.ico"},0'),
-                            (4, 'SoLoData'), (1, command), (5, WINDOWS_APP_ID)):
+        fmt = Guid.from_buffer_copy(UUID(APP_USER_MODEL_FORMAT).bytes_le)
+        for ident, text in taskbar_properties(command):
             key = PropertyKey(fmt, ident)
             value = StringValue(kind=31, text=text)  # VT_LPWSTR
             if set_value(store, c.byref(key), c.byref(value)) < 0:

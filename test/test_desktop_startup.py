@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -77,6 +78,40 @@ class DesktopStartupTests(unittest.TestCase):
         with self.open_window(smoke_test=True) as window:
             self.assertEqual(Path(window.project.path), self.default)
         self.assertEqual(self.preferences.value(LAST_PROJECT_KEY), self.study.path)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Requires the Windows property system')
+    def test_taskbar_fields_match_windows_property_names(self):
+        import ctypes as c
+        from ctypes import wintypes as w
+        from uuid import UUID
+
+        class Key(c.Structure):
+            _fields_ = [('format_id', c.c_ubyte * 16), ('property_id', w.DWORD)]
+
+        # The offscreen Qt platform does not initialize COM.
+        ole = c.WinDLL('ole32')
+        result = ole.CoInitializeEx(None, 2)
+        if result >= 0:
+            self.addCleanup(ole.CoUninitialize)
+        else:
+            self.assertEqual(result & 0xffffffff, 0x80010106)  # Already initialized as MTA.
+        lookup = c.WinDLL('propsys').PSGetPropertyKeyFromName
+        lookup.argtypes = w.LPCWSTR, c.POINTER(Key)
+        lookup.restype = c.c_long
+        fields = dict(branding.taskbar_properties('example.exe'))
+        expected = {'RelaunchCommand': 'example.exe',
+                    'RelaunchIconResource': str(branding.ASSET_DIRECTORY / 'solodata.ico') + ',0',
+                    'RelaunchDisplayNameResource': 'SoLoData',
+                    'ID': branding.WINDOWS_APP_ID}
+        for name, value in expected.items():
+            with self.subTest(name=name):
+                key = Key()
+                self.assertEqual(lookup('System.AppUserModel.' + name, c.byref(key)), 0)
+                self.assertEqual(bytes(key.format_id), UUID(branding.APP_USER_MODEL_FORMAT).bytes_le)
+                self.assertEqual(fields.get(key.property_id), value)
+                if name == 'ID':
+                    self.assertEqual(list(fields)[-1], key.property_id)
+        self.assertEqual(len(fields), len(expected))
 
     def test_png_renders_if_the_ico_cannot_be_decoded(self):
         shutil.copyfile(branding.ASSET_DIRECTORY / 'solodata.png', self.root / 'solodata.png')
