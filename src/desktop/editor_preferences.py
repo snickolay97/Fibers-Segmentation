@@ -15,6 +15,7 @@ EDITOR_LIMITS = {
 }
 _CATALOGS = {'tile': EDITOR_DEFAULTS, 'mask': MASK_EDITOR_DEFAULTS}
 _KEY = 'personal_scientific_settings'
+_LOCAL_FACTORY = 'local_factory_processing_settings'
 
 
 def editor_factory(kind):
@@ -41,14 +42,38 @@ def editor_value(kind, key, value):
     return value
 
 
+def _read_object(preferences, key):
+    try:
+        data = json.loads(preferences.value(key, '{}'))
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _processing_profile(data):
+    try:
+        processing = PipelineSettings.from_dict(data.get('processing')).to_dict()
+    except ValueError:
+        return dict(processing=PipelineSettings().to_dict(), calibration_mode='auto')
+    mode = 'manual' if data.get('calibration_mode') == 'manual' else 'auto'
+    if mode == 'auto':
+        processing['pixel_size_um'] = None
+    return dict(processing=processing, calibration_mode=mode)
+
+
+def read_factory_profile(preferences):
+    """Load the local reset target, falling back to the shipped catalog."""
+    return _processing_profile(_read_object(preferences, _LOCAL_FACTORY))
+
+
+def write_factory_profile(preferences, processing, calibration_mode):
+    values = dict(processing=processing, calibration_mode=calibration_mode)
+    preferences.setValue(_LOCAL_FACTORY, json.dumps(values, allow_nan=False))
+
+
 def read_profile(preferences):
     """An invalid personal value falls back locally without touching saved projects."""
-    try:
-        data = json.loads(preferences.value(_KEY, '{}'))
-        if not isinstance(data, dict):
-            data = {}
-    except (TypeError, ValueError):
-        data = {}
+    data = _read_object(preferences, _KEY)
     result = {}
     for kind in EDITOR_LIMITS:
         result[kind] = editor_factory(kind)
@@ -60,14 +85,7 @@ def read_profile(preferences):
                         result[kind][key] = editor_value(kind, key, value)
                     except ValueError:
                         pass
-    try:
-        result['processing'] = PipelineSettings.from_dict(data.get('processing')).to_dict()
-        mode = data.get('calibration_mode', 'auto')
-        result['calibration_mode'] = mode if mode in ('auto', 'manual') else 'auto'
-        if result['calibration_mode'] == 'auto':
-            result['processing']['pixel_size_um'] = None
-    except ValueError:
-        result.update(processing=PipelineSettings().to_dict(), calibration_mode='auto')
+    result.update(_processing_profile(data))
     return result
 
 

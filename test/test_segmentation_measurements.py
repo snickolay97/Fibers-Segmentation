@@ -112,7 +112,7 @@ class MeasurementFeedbackTests(unittest.TestCase):
         vertices = [(3, 2), (22, 2), (22, 18), (3, 18)]
         polygon = ' '.join(str(value/side) for point in vertices for value in point)
         (label_dir/(self.tile+'.txt')).write_text('2 '+polygon+'\n')
-        service.import_labels(self.project, 'one', label_dir)
+        service.import_labels(self.project, 'one', label_dir, polygon_profile='pixel_edges')
         service.extract(self.project, 'one', labels_mode='annotations_only')
         session = self.session()
         ident, = import_measurement_masks(self.project, session)['object_ids']

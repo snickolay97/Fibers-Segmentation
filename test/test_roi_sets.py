@@ -53,6 +53,12 @@ class RoiSetTests(unittest.TestCase):
     def snapshot(self):
         return roi_sets.document(self.grid, self.meta, 'Области', self.rois, self.settings)
 
+    def test_roi_export_cannot_publish_in_a_different_project(self):
+        other = Project.create(self.root / 'other' / 'project.json')
+        with self.assertRaises(ValueError):
+            roi_sets.export_csv(Path(other.workspace), self.snapshot(), [], [])
+        self.assertFalse(list(Path(other.workspace).glob('RegionMeasurements_*')))
+
     def test_two_versions_reopen_copy_and_move_project(self):
         first = self.save()
         self.line['name'] = 'Новая линия'

@@ -417,3 +417,80 @@ register_translations({
 
 register_translations({"Export training CSV / Excel": "Экспорт обучения CSV / Excel"},
                       hebrew={"Export training CSV / Excel": "ייצוא נתוני אימון CSV / Excel"})
+
+
+register_translations({
+    'Choose a new export name. Existing files cannot be replaced.': 'Выберите новое имя файла для экспорта. Заменять существующие файлы нельзя.',
+    'Choose an export folder outside protected project data.': 'Выберите для экспорта папку за пределами защищённых данных проекта.',
+    'This dataset is read-only. Import a private copy into this project before editing.': 'Набор доступен только для чтения. Перед правкой импортируйте его копию в этот проект.',
+    'The destination changed. Choose a new export path.': 'Место сохранения изменилось. Выберите новый путь для экспорта.',
+    'The project changed or cannot be verified. Reopen it before saving.': 'Проект изменился или его не удалось проверить. Заново откройте проект перед сохранением.',
+    'Another operation is saving this project. Try again.': 'Другая операция уже сохраняет проект. Повторите попытку.',
+    'Retry reading drafts': 'Повторить чтение черновиков',
+    'Continue from this version…': 'Продолжить с этой версии…',
+    'Could not verify {version}. Retry reading the drafts.': 'Не удалось проверить {version}. Повторите чтение черновиков.',
+    'Viewing {version} only. Saving and export are blocked.': 'Версия {version} открыта для просмотра. Сохранение и экспорт заблокированы.',
+    'Continue from {version}? Saving will create a new draft. Existing versions will be kept.': 'Продолжить с версии {version}? При сохранении появится новый черновик. Прежние версии сохранятся.',
+    'The saved drafts changed. Reopen the region before continuing.': 'Сохранённые черновики изменились. Откройте область заново, чтобы продолжить.',
+    'Conflicting annotation histories. Open a saved version to review it.': 'Истории разметки расходятся. Откройте сохранённую версию для проверки.',
+    'Save changes': 'Сохранить изменения',
+    'Discard changes': 'Отказаться от изменений',
+    'Cancel transition': 'Отменить переход',
+    'Unsaved tile changes': 'Несохранённые изменения тайла',
+    'Save changes to tile {tile} in project {project} before continuing?': 'Сохранить изменения тайла {tile} в проекте «{project}», прежде чем продолжить?',
+    'Wait for the tile operation to finish before continuing.': 'Дождитесь завершения операции с тайлом.',
+    'Apply or cancel the preview before saving.': 'Перед сохранением примените изменения из предпросмотра или отмените их.',
+    'This editor no longer owns the project. Reopen the tile.': 'Сеанс редактора завершён. Заново откройте тайл.',
+    'The tile save could not be confirmed. Check the active version before trying again.': 'Не удалось подтвердить сохранение тайла. Перед повторной попыткой проверьте активную версию.',
+    'The project could not be reloaded. Reopen it before making changes.': 'Не удалось перечитать проект. Заново откройте его перед внесением изменений.',
+    'The project was saved, but the search index could not be updated.': 'Проект сохранён. Обновить поисковый индекс не удалось.',
+    'The project catalog changed or cannot be verified. Reopen the project before retrying.': 'Каталог проекта изменился или недоступен для проверки. Заново откройте проект и повторите попытку.',
+    'Unsaved annotations': 'Несохранённая разметка',
+    'Save changes to annotations in project {project} before continuing?': 'Сохранить изменения разметки в проекте «{project}», прежде чем продолжить?',
+}, hebrew={
+    'Choose a new export name. Existing files cannot be replaced.': 'בחרו שם קובץ חדש לייצוא. אי אפשר להחליף קובץ קיים.',
+    'Choose an export folder outside protected project data.': 'בחרו תיקיית ייצוא מחוץ לנתוני הפרויקט המוגנים.',
+    'This dataset is read-only. Import a private copy into this project before editing.': 'המערך זמין לקריאה בלבד. לפני העריכה ייבאו עותק נפרד לפרויקט הזה.',
+    'The destination changed. Choose a new export path.': 'יעד השמירה השתנה. בחרו נתיב חדש לייצוא.',
+    'The project changed or cannot be verified. Reopen it before saving.': 'הפרויקט השתנה או שהאימות נכשל. פתחו מחדש את הפרויקט לפני השמירה.',
+    'Another operation is saving this project. Try again.': 'פעולה אחרת שומרת את הפרויקט כרגע. נסו שוב.',
+    'Retry reading drafts': 'קריאה חוזרת של הטיוטות',
+    'Continue from this version…': 'המשך מהגרסה הזאת…',
+    'Could not verify {version}. Retry reading the drafts.': 'לא ניתן לאמת את {version}. נסו לקרוא שוב את הטיוטות.',
+    'Viewing {version} only. Saving and export are blocked.': 'הגרסה {version} פתוחה לצפייה בלבד. השמירה והייצוא חסומים.',
+    'Continue from {version}? Saving will create a new draft. Existing versions will be kept.': 'להמשיך מהגרסה {version}? השמירה תיצור טיוטה חדשה. הגרסאות הקיימות יישמרו.',
+    'The saved drafts changed. Reopen the region before continuing.': 'הטיוטות השמורות השתנו. כדי להמשיך פתחו מחדש את האזור.',
+    'Conflicting annotation histories. Open a saved version to review it.': 'יש סתירה בין היסטוריות הסימון. פתחו גרסה שמורה לבדיקה.',
+    'Save changes': 'שמירת השינויים',
+    'Discard changes': 'ויתור על השינויים',
+    'Cancel transition': 'ביטול המעבר',
+    'Unsaved tile changes': 'שינויים באריח שטרם נשמרו',
+    'Save changes to tile {tile} in project {project} before continuing?': 'לשמור את השינויים באריח {tile} בפרויקט {project} לפני ההמשך?',
+    'Wait for the tile operation to finish before continuing.': 'המתינו עד לסיום הפעולה באריח.',
+    'Apply or cancel the preview before saving.': 'לפני השמירה החילו את שינויי התצוגה המקדימה או בטלו אותם.',
+    'This editor no longer owns the project. Reopen the tile.': 'ההפעלה של העורך הסתיימה. פתחו מחדש את האריח.',
+    'The tile save could not be confirmed. Check the active version before trying again.': 'לא ניתן לאמת את שמירת האריח. בדקו את הגרסה הפעילה לפני ניסיון נוסף.',
+    'The project could not be reloaded. Reopen it before making changes.': 'לא ניתן לטעון שוב את הפרויקט. פתחו אותו מחדש לפני עריכה.',
+    'The project was saved, but the search index could not be updated.': 'הפרויקט נשמר. עדכון אינדקס החיפוש נכשל.',
+    'The project catalog changed or cannot be verified. Reopen the project before retrying.': 'קטלוג הפרויקט השתנה או שאי אפשר לאמת אותו. פתחו מחדש את הפרויקט ונסו שוב.',
+    'Unsaved annotations': 'סימונים שטרם נשמרו',
+    'Save changes to annotations in project {project} before continuing?': 'לשמור את שינויי הסימון בפרויקט {project} לפני ההמשך?',
+})
+
+register_translations({
+    'The tile version is already active. Choose Save changes to finish recording it in the project history.': 'Версия тайла уже активна. Нажмите «Сохранить изменения», чтобы завершить запись в историю проекта.',
+    'Finish or cancel the current contour before saving.': 'Перед сохранением завершите или отмените текущий контур.',
+    'Wait for the annotation operation to finish before continuing.': 'Дождитесь завершения операции с разметкой.',
+}, hebrew={
+    'The tile version is already active. Choose Save changes to finish recording it in the project history.': 'גרסת האריח כבר פעילה. בחרו ״שמירת השינויים״ כדי להשלים את הרישום בהיסטוריית הפרויקט.',
+    'Finish or cancel the current contour before saving.': 'לפני השמירה השלימו את קו המתאר הנוכחי או בטלו אותו.',
+    'Wait for the annotation operation to finish before continuing.': 'המתינו לסיום פעולת הסימון לפני שתמשיכו.',
+})
+
+register_translations({
+    'Draft already saved. Press Ctrl+S to finish the history entry. {reason}':
+        'Черновик уже сохранён. Нажмите Ctrl+S, чтобы завершить запись в историю. {reason}',
+}, hebrew={
+    'Draft already saved. Press Ctrl+S to finish the history entry. {reason}':
+        'הטיוטה כבר נשמרה. לחצו על Ctrl+S כדי להשלים את הרישום בהיסטוריה. {reason}',
+})

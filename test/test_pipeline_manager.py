@@ -88,7 +88,7 @@ class ManagerTests(unittest.TestCase):
         labels = self.root/'labels'; labels.mkdir()
         (labels/'sample_tile_0001.txt').write_text('1 0 0 0.75 0 0.75 0.75 0 0.75\n')
         events=[]
-        first = self.manager(progress=events.append).run('end_to_end',labels_mode='require_annotations')
+        first = self.manager(progress=events.append).run('end_to_end',labels_mode='require_annotations', polygon_profile='pixel_edges')
         self.assertEqual((first['processed'],first['failed']), (1,0))
         table = pd.read_csv(self.root/'features/sample/sample_features.csv')
         self.assertGreater(len(table),0)
@@ -164,7 +164,7 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(self.manager().run()['processed'],2)
         labels=self.root/'labels'; labels.mkdir()
         (labels/'a_bad_label_tile_0001.txt').write_text('0 0.5 0.5 0.2 0.3\n')
-        summary=self.manager().run('extract_features')
+        summary=self.manager().run('extract_features', polygon_profile='pixel_edges')
         self.assertEqual((summary['processed'],summary['failed']),(1,1))
         self.assertTrue((self.root/'features/b_good/b_good_features.csv').exists())
         self.assertFalse((self.root/'features/a_bad_label/a_bad_label_features.csv').exists())

@@ -26,12 +26,17 @@ _TEXT = {
     'Mask editor': ('Редактор масок', 'עורך המסכות'),
     'Search by parameter name or key': ('Поиск по названию или ключу', 'חיפוש לפי שם פרמטר או מפתח'),
     'Value to apply': ('Новое значение', 'ערך להחלה'),
-    'Default for new projects': ('Для новых проектов', 'ברירת מחדל לפרויקטים חדשים'),
-    'Also use these processing settings for new projects': (
-        'Использовать эти параметры обработки и в новых проектах',
-        'השתמשו גם בהגדרות עיבוד אלו בפרויקטים חדשים'),
+    'My default for new projects': ('Мой Default для новых проектов', 'ברירת המחדל שלי לפרויקטים חדשים'),
+    'Save processing settings as my default': (
+        'Сохранить параметры обработки как мой Default', 'שמירת הגדרות העיבוד כברירת המחדל שלי'),
+    'Save processing settings as factory settings on this computer': (
+        'Сохранить параметры обработки как заводские на этом компьютере',
+        'שמירת הגדרות העיבוד כהגדרות יצרן במחשב זה'),
+    'Load settings shipped with SoLoData': (
+        'Загрузить параметры из поставки SoLoData', 'טעינת ההגדרות שסופקו עם SoLoData'),
+    'Load my default': ('Загрузить мой Default', 'טעינת ברירת המחדל שלי'),
     'Reset selected setting': ('Сбросить выбранное поле', 'איפוס ההגדרה שנבחרה'),
-    'Reset this tab': ('Сбросить вкладку', 'איפוס הלשונית'),
+    'Restore factory defaults for this tab': ('Вернуть заводские значения вкладки', 'שחזור הגדרות היצרן בלשונית זו'),
     'Calibration mode': ('Режим калибровки', 'מצב כיול'),
     'Manual / pixels': ('Вручную / пиксели', 'ידני / פיקסלים'),
     'Automatic from TIFF': ('Автоматически из TIFF', 'אוטומטי מ־TIFF'),
@@ -67,7 +72,7 @@ _LABELS = {'auto': 'Automatic from TIFF', 'manual': 'Manual / pixels', 'preserve
 class SettingsDialog(QtWidgets.QDialog):
     """Edit a draft and return one complete validated snapshot."""
 
-    def __init__(self, parent, settings, calibration, profile):
+    def __init__(self, parent, settings, calibration, profile, factory_profile=None):
         super().__init__(parent)
         self.setWindowTitle(tr('Settings…'))
         self.resize(960, 680)
@@ -82,9 +87,11 @@ class SettingsDialog(QtWidgets.QDialog):
         self.tabs = QtWidgets.QTabWidget()
         layout.addWidget(self.tabs, 1)
         processing = {**settings, 'calibration_mode': calibration}
-        factory = {**FACTORY_DEFAULTS, 'calibration_mode': 'auto'}
-        personal = {**profile['processing'], 'calibration_mode': profile['calibration_mode']}
-        self._add_tab('processing', 'Processing', processing, factory, personal)
+        self._shipped_processing = {**FACTORY_DEFAULTS, 'calibration_mode': 'auto'}
+        self._factory_processing = ({**factory_profile['processing'], 'calibration_mode': factory_profile['calibration_mode']}
+                                    if factory_profile is not None else self._shipped_processing)
+        self._personal_processing = {**profile['processing'], 'calibration_mode': profile['calibration_mode']}
+        self._add_tab('processing', 'Processing', processing, self._factory_processing, self._personal_processing)
         for kind, title in (('tile', 'Tile editor'), ('mask', 'Mask editor')):
             self._add_tab(kind, title, profile[kind], editor_factory(kind))
         appearance = self.appearance = QtWidgets.QWidget()
@@ -104,16 +111,32 @@ class SettingsDialog(QtWidgets.QDialog):
         appearance_form.addRow(tr('Drawing cursor'), attach_help(self.drawing_cursor, 'editor_cursor'))
         self.tabs.addTab(appearance, tr('Appearance'))
         search.textChanged.connect(self._filter)
-        self.personal = QtWidgets.QCheckBox(tr('Also use these processing settings for new projects'))
+        self.personal = QtWidgets.QCheckBox(tr('Save processing settings as my default'))
+        self.personal.setToolTip(tr('My default for new projects'))
         layout.addWidget(self.personal)
+        factory_options = QtWidgets.QHBoxLayout()
+        self.save_factory = QtWidgets.QCheckBox(tr('Save processing settings as factory settings on this computer'))
+        self.save_factory.setObjectName('saveFactorySettings')
+        factory_options.addWidget(self.save_factory)
+        factory_options.addStretch()
+        load_shipped = QtWidgets.QPushButton(tr('Load settings shipped with SoLoData'))
+        load_shipped.clicked.connect(lambda: self._load_processing(self._shipped_processing))
+        factory_options.addWidget(load_shipped)
+        layout.addLayout(factory_options)
         info = QtWidgets.QLabel(tr('Editor values apply when you open an editor. Processing applies to future runs.'))
         info.setWordWrap(True)
         layout.addWidget(info)
         actions = QtWidgets.QHBoxLayout()
-        for label, selected in (('Reset selected setting', True), ('Reset this tab', False)):
-            button = QtWidgets.QPushButton(tr(label))
-            button.clicked.connect(lambda checked=False, one=selected: self._reset(one))
-            actions.addWidget(button)
+        reset_one = QtWidgets.QPushButton(tr('Reset selected setting'))
+        reset_one.clicked.connect(lambda: self._reset(True))
+        actions.addWidget(reset_one)
+        self.restore_factory_button = QtWidgets.QPushButton(tr('Restore factory defaults for this tab'))
+        self.restore_factory_button.clicked.connect(lambda: self._reset(False))
+        actions.addWidget(self.restore_factory_button)
+        load_personal = QtWidgets.QPushButton(tr('Load my default'))
+        load_personal.setObjectName('loadPersonalDefaults')
+        load_personal.clicked.connect(lambda: self._load_processing(self._personal_processing))
+        actions.addWidget(load_personal)
         guide = QtWidgets.QPushButton('?')
         guide.setAccessibleName(tr('Settings and recovery'))
         guide.clicked.connect(lambda: self._show_help('settings'))
@@ -133,6 +156,7 @@ class SettingsDialog(QtWidgets.QDialog):
         help_shortcut.activated.connect(self._show_help)
         self._help_center = None
         install_parameter_wheel_guard(self)
+        self.tabs.currentChanged.connect(self._validate)
         self._validate()
 
     def _display(self, value):
@@ -147,7 +171,7 @@ class SettingsDialog(QtWidgets.QDialog):
         configure_table(table)
         headers = ['Parameter', 'Value to apply', 'Factory default']
         if personal is not None:
-            headers.append('Default for new projects')
+            headers.append('My default for new projects')
         table.setHorizontalHeaderLabels([tr(label) for label in headers])
         table.verticalHeader().hide()
         table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
@@ -238,6 +262,13 @@ class SettingsDialog(QtWidgets.QDialog):
         if matches and self.tabs.currentWidget() not in matches:
             self.tabs.setCurrentWidget(matches[0])
 
+    def _load_processing(self, values):
+        self.tabs.setCurrentWidget(self._tabs['processing'])
+        for key, (_, _, _, _, control) in self._rows['processing'].items():
+            with QtCore.QSignalBlocker(control):
+                self._put(control, values[key])
+        self._validate()
+
     def _reset(self, one):
         table = self.tabs.currentWidget()
         if table is self.appearance:
@@ -278,6 +309,9 @@ class SettingsDialog(QtWidgets.QDialog):
             invalid.append((name, rule))
         self.result_values = values if not invalid else None
         self.ok.setEnabled(not invalid)
+        processing = {**values['processing'], 'calibration_mode': mode}
+        self.restore_factory_button.setEnabled(self.tabs.currentWidget() is not self._tabs['processing']
+                                               or processing != self._factory_processing)
         self.issue.setText(tr('Check {name}. {rule}', name=invalid[0][0], rule=invalid[0][1]) if invalid else '')
 
     def _accept(self):

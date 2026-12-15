@@ -15,7 +15,9 @@ class TileManager:
     subfolders. Automatically skips raw tiles if raw saving was toggled off.
     """
 
-    def __init__(self, project_root: Optional[str] = None, output_dir=None, raw_output_dir=None):
+    def __init__(self, project_root: Optional[str] = None, output_dir=None, raw_output_dir=None,
+                 *, before_write=None):
+        self.before_write = before_write
         # Keep the original positional project_root argument working.
         self.project_root = Path(project_root).resolve() if project_root else Path(__file__).resolve().parents[1]
         self.output_dir = self._rooted(output_dir if output_dir is not None else config.OUTPUT_DIR)
@@ -124,6 +126,8 @@ class TileManager:
                 planned.append((source, destination))
                 if root == base:
                     moved_count += 1
+        if self.before_write:
+            self.before_write(planned)
         completed = []
         try:
             for source, destination in planned:
@@ -156,5 +160,7 @@ class TileManager:
         ids,state = inspect_black_tiles(base,progress,cancelled)
         count = self._move(dataset_name,ids,restore=False,state=state) if ids else 0
         if not ids:
+            if self.before_write:
+                self.before_write([])
             save_exclusion_state(base,state)
         return dict(count=count,tile_ids=ids)

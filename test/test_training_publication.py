@@ -193,7 +193,11 @@ class TrainingPublicationTests(unittest.TestCase):
         session.create_object(points=[[3,3],[10,3],[10,10],[3,10]])
         session.set_class(0);session.confirm()
         exported=self.root/'training_export'
-        session.export(exported)
+        # The pixel locator alone does not grant permission to write into a project.
+        with self.assertRaises(ValueError):
+            session.export(exported)
+        self.assertFalse(exported.exists())
+        session.export(exported, project=self.project)
         manifest=json.loads((exported/'manifest.json').read_text(encoding='utf8'))
         self.assertEqual(manifest['context']['dataset_id'],'one')
         self.assertIsNone(manifest['context']['source_id'])

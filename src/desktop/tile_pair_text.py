@@ -41,6 +41,9 @@ _TEXT = {
     'The other mask was edited separately. Check both drafts before replacing it.': (
         'Маску на втором тайле изменили отдельно. Проверьте оба черновика перед заменой.',
         'המסכה השנייה נערכה בנפרד. בדקו את שתי הטיוטות לפני החלפתה.'),
+    'A draft is already on disk. Choose Save changes to complete the project history.': (
+        'Черновик уже на диске. Нажмите «Сохранить изменения», чтобы завершить запись в историю проекта.',
+        'הטיוטה כבר נשמרה בדיסק. בחרו ״שמירת השינויים״ כדי להשלים את הרישום בהיסטוריית הפרויקט.'),
     'Selected mask saved on both tiles.': ('Выбранная маска сохранена на обоих тайлах.',
                                             'המסכה שנבחרה נשמרה בשני האריחים.'),
     'Could not save on both tiles. {reason}': ('Не удалось сохранить на обоих тайлах. {reason}',

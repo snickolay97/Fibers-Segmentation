@@ -12,6 +12,7 @@ import stat
 import tempfile
 from uuid import UUID
 
+from .export_safety import require_export_folder
 from .storage_names import filesystem_path
 
 
@@ -466,7 +467,7 @@ def export_annotation_effort(project, destination: Path) -> dict:
     destination = Path(destination)
     if destination.suffix.casefold() != '.csv':
         destination = destination.with_name(destination.name + '.csv')
-    destination = destination.parent.resolve(strict=True) / destination.name
+    destination = require_export_folder(destination.parent, project=project) / destination.name
     staged = None
     count = 0
     try:
@@ -478,6 +479,7 @@ def export_annotation_effort(project, destination: Path) -> dict:
             for row in _rows(project, sessions, contexts):
                 writer.writerow({key: _csv_cell(value) for key, value in row.items()})
                 count += 1
+        require_export_folder(destination.parent, project=project)
         path = _publish_csv(staged, destination)
         return dict(path=path, rows=count, skipped_versions=skipped)
     finally:

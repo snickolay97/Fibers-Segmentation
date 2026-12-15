@@ -17,14 +17,35 @@ import skimage.filters as ski_filters
 import scipy.ndimage as ndi
 
 from src import config
+from src.label_profiles import (CHANGED, PROFILE_FILENAME, annotation_snapshot, content_signature,
+                                read_annotation, resolve_profile, verify_profile)
+from src.measurement_method import LOCAL_OTSU_METHOD
+from src.measurement_row import measurement_metadata
+from src.desktop.dataset_identity import INVALID_REVISION, dataset_revision, file_sha256, published_revision_matches
+from src.desktop.i18n import register_translations, tr
+from src.desktop.source_options import imported_options
 from src.object_classes import OBJECT_CLASS_CATALOG
-from src.partition_geometry import dataset_path, png_shape, checked_imwrite
+from src.partition_geometry import dataset_path, find_dataset_manifest, png_shape, checked_imwrite
 from src.tile_scale import scale_metadata
-from src.tile_edits import (active_tile_edits, effective_tile_record, tile_artifact_path,
+from src.tile_edits import (EDIT_ARTIFACTS, active_tile_edits, effective_tile_record, tile_artifact_path,
                             tile_edit_signature)
-from src.yolo_polygons import read_yolo_polygons
+from src.yolo_polygons import iter_polygons, rasterize_polygon, read_yolo_polygons, validate_indices
 
 warnings.filterwarnings("ignore")
+
+_INVALID_OWNERSHIP = 'Invalid native ownership mask for {tile}. Restore the complete tile dataset.'
+_INVALID_POLYGON = '{path}, line {line}. {reason}'
+_DUPLICATE = ('{file}, lines {first} and {second} (classes {a} and {b}). '
+              'The measured masks share all {pixels} pixels. Check the contours before publishing.')
+register_translations({
+    _INVALID_OWNERSHIP: 'Неверная маска принадлежности пикселей тайла {tile}. Восстановите полный набор тайлов.',
+    _DUPLICATE: ('{file}, строки {first} и {second} (классы {a} и {b}). '
+                 'После измерения совпали все {pixels} пикселей. Проверьте контуры перед публикацией.'),
+}, hebrew={
+    _INVALID_OWNERSHIP: 'מסכת שיוך הפיקסלים של האריח {tile} אינה תקינה. שחזרו את מערך האריחים המלא.',
+    _DUPLICATE: ('{file}, שורות {first} ו־{second} (מחלקות {a} ו־{b}). '
+                 'לאחר המדידה כל {pixels} הפיקסלים זהים. בדקו את קווי המתאר לפני הפרסום.'),
+})
 
 CLASS_MAP = {item['id']: item['source_label'] for item in OBJECT_CLASS_CATALOG}
 CLASS_MAP[-1] = 'Unknown'
@@ -33,19 +54,54 @@ FEATURE_COLUMNS = ['Large_Image', 'Tile_Name', 'Object_ID', 'Class_ID', 'Class_N
                    'Aspect_Ratio', 'Solidity', 'Euler_Number', 'Endpoints', 'Branch_Points']
 
 
+def _input_hashes(record, prepared, edits):
+    """Resolve the input digests pinned by the preparation and active edit versions."""
+    key = str(record['id'])
+    original = prepared.get(key)
+    edit = edits.get(key)
+    if (not original or original['filename'] != record['filename']
+            or (edit or {}).get('version') != record.get('edit_reference')):
+        raise ValueError(tr(INVALID_REVISION))
+    if not edit:
+        return original['image_sha256'], original['validity_sha256'], None
+    files = edit['sha256']
+    return (files[EDIT_ARTIFACTS['native_filename']], files[EDIT_ARTIFACTS['valid_mask']],
+            original['validity_sha256'])
+
+
+def _read_ownership(path, shape, filename, expected_hash):
+    """Decode the exact bytes used for provenance without grayscale conversion."""
+    data = path.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != expected_hash:
+        raise ValueError(tr(INVALID_REVISION))
+    mask = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_UNCHANGED)
+    if mask is None or mask.shape != shape or np.any((mask != 0) & (mask != 255)):
+        raise ValueError(tr(_INVALID_OWNERSHIP, tile=filename))
+    return mask > 0, digest
+
+
 def _tile_files(dataset_dir):
     """Enumerate active model tiles; excluded models live in a subdirectory."""
     return sorted(p for p in Path(dataset_dir).glob('*.png')
                   if re.fullmatch(r'.+_tile_\d+\.png', p.name))
 
 
-def inspect_labels(dataset_dir, labels_dir):
+def inspect_labels(dataset_dir, labels_dir, polygon_profile=None):
     """Read-only annotation preflight. Empty files differ from missing files."""
-    images = _tile_files(dataset_dir)
-    labels = Path(labels_dir)
+    report, _ = _preflight(_tile_files(dataset_dir), Path(labels_dir), polygon_profile)
+    return report
+
+
+def _preflight(images, labels, polygon_profile):
+    """Use the same active tile list and coordinate convention as extraction."""
+    expected = {p.stem+'.txt' for p in images}
+    matched = [labels / name for name in sorted(expected) if (labels / name).is_file()]
+    profile = resolve_profile(labels, polygon_profile, matched=matched)
+    # Replay the old fill only after validating the continuous geometry for a new run.
+    validation_profile = 'pixel_edges' if profile == 'legacy' else profile
     result = dict(tiles=len(images), annotated=0, empty=0, missing=0, errors=[],
                   orphan_names=[], missing_names=[], empty_names=[], annotated_names=[])
-    expected = {p.stem+'.txt' for p in images}
     for image in images:
         label = labels/(image.stem+'.txt')
         if not label.is_file():
@@ -53,17 +109,39 @@ def inspect_labels(dataset_dir, labels_dir):
             result['missing_names'].append(label.name)
             continue
         try:
-            # Unit dimensions exercise syntax and normalized-coordinate checks
-            # without decoding the tile. Extraction scales the polygon later.
-            polygons = TopologicalFeatureExtractor._parse_yolo(str(label), 1, 1)
-            key = 'annotated' if polygons else 'empty'
+            key = 'empty'
+            output_shape = png_shape(image) if profile == 'pixel_indices' else None
+            for line, _, points in iter_polygons(label, validation_profile):
+                if output_shape is not None:
+                    try:
+                        validate_indices(points, output_shape)
+                    except ValueError as error:
+                        raise ValueError(tr(_INVALID_POLYGON, path=label.name, line=line, reason=error)) from error
+                key = 'annotated'
             result[key] += 1
             result[key+'_names'].append(label.name)
         except (ValueError, OSError) as error:
             result['errors'].append(dict(file=str(label), error=str(error)))
     if labels.is_dir():
         result['orphan_names'] = sorted(p.name for p in labels.glob('*.txt') if p.name not in expected)
-    return result
+    return result, profile
+
+
+def _check_unique_component(seen, folder, entry, pixels):
+    """Compare staged masks at the same absolute location within this tile.
+
+    Component crops have a fixed border. Only reread a PNG on a hash match
+    so a large set of annotations does not keep all native masks in memory.
+    """
+    key = (tuple(entry['origin_xy']), pixels.shape, hashlib.sha256(pixels).digest())
+    for other in seen.get(key, ()):
+        data = (folder / other['mask']).read_bytes()
+        previous = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_UNCHANGED)
+        if np.array_equal(previous, pixels):
+            raise ValueError(tr(_DUPLICATE, file=entry['label_file'], first=other['label_line'],
+                                second=entry['label_line'], a=other['label_class_id'],
+                                b=entry['label_class_id'], pixels=int(np.count_nonzero(pixels))))
+    seen.setdefault(key, []).append(entry)
 
 class TopologicalFeatureExtractor:
     """
@@ -74,7 +152,8 @@ class TopologicalFeatureExtractor:
 
     def __init__(self, image_dir: str, labels_dir: str, output_dir: str,
                  large_image_name: str = "dataset", mask_save_mode: str = 'gray_3filter',
-                 settings=None, progress=None, cancelled=None, labels_mode='auto', allow_legacy=True):
+                 settings=None, progress=None, cancelled=None, labels_mode='auto', allow_legacy=True,
+                 polygon_profile=None, measurement_inputs=None):
         self.image_dir = image_dir
         self.labels_dir = labels_dir
         self.output_dir = output_dir
@@ -87,6 +166,8 @@ class TopologicalFeatureExtractor:
             raise ValueError('Dataset name must be a safe filename')
         self.settings, self.progress, self.cancelled = settings, progress, cancelled
         self.labels_mode, self.allow_legacy = labels_mode, allow_legacy
+        self.polygon_profile = polygon_profile
+        self.measurement_inputs = measurement_inputs
         self.class_map = CLASS_MAP.copy()
 
     def _setting(self, name):
@@ -103,7 +184,7 @@ class TopologicalFeatureExtractor:
 
     @staticmethod
     def _parse_yolo(label_path: str, img_w: int, img_h: int) -> list:
-        """Validate each class/polygon row and scale its vertices to pixel edges."""
+        """Retain the old integer-coordinate API for existing callers only."""
         return [(class_id, (points * (img_w, img_h)).reshape(-1, 1, 2).astype(np.int32))
                 for class_id, points in read_yolo_polygons(label_path)]
 
@@ -130,12 +211,18 @@ class TopologicalFeatureExtractor:
         cv2.drawContours(stencil, [shifted_contour], -1, 255, thickness=-1)
         if valid_mask is not None:
             stencil[~valid_mask[y1:y2, x1:x2]] = 0
+        return self._threshold_crop(raw_crop, stencil, pad)
 
+    def _threshold_crop(self, raw_crop, stencil, pad=2):
+        """Apply the same native-valid Otsu rule to all candidate supports."""
         isolated_gray = cv2.bitwise_and(raw_crop, raw_crop, mask=stencil)
 
-        # The local histogram excludes synthetic zeros outside the polygon.
-        # The factor and minimum below are project-specific cleaning rules.
-        local_otsu, _ = cv2.threshold(isolated_gray[stencil > 0], 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU) if np.any(stencil > 0) else (40, 0)
+        # Sample owned pixels inside the filled contour, including real zeros.
+        samples = isolated_gray[stencil > 0]
+        if not samples.size:
+            empty = np.zeros((raw_crop.shape[0] + 2 * pad, raw_crop.shape[1] + 2 * pad), np.uint8)
+            return empty, empty.copy()
+        local_otsu, _ = cv2.threshold(samples, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
         minimum = self._setting('MIN_CLEAN_THRESHOLD')
         clean_thresh = max(minimum, int(local_otsu * self._setting('TIER2_THRESHOLD_FACTOR'))) if local_otsu > 10 else minimum
         _, clean_binary = cv2.threshold(isolated_gray, clean_thresh, 255, cv2.THRESH_BINARY)
@@ -143,6 +230,49 @@ class TopologicalFeatureExtractor:
         padded_gray = cv2.copyMakeBorder(isolated_gray, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=0)
         padded_binary = cv2.copyMakeBorder(clean_binary, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=0)
         return padded_binary, padded_gray
+
+    def _labeled_crops(self, label_path, profile, img, output_shape, valid, omitted, annotation):
+        """Rasterize each normalized polygon on its declared grid before thresholding."""
+        data = read_annotation(label_path, annotation['txt_sha256'])
+        # Legacy filling is retained, but validate the actual buffer as in preflight.
+        validation_profile = 'pixel_edges' if profile == 'legacy' else profile
+        for line, class_id, points in iter_polygons(label_path, validation_profile, data=data):
+            self._check_cancelled()
+            annotation['polygons'] += 1
+            annotation['state'] = 'annotated'
+            try:
+                x, y, mask = rasterize_polygon(points, profile, img.shape, output_shape, cancelled=self.cancelled)
+            except ValueError as error:
+                raise ValueError(tr(_INVALID_POLYGON, path=label_path.name, line=line, reason=error)) from error
+            h, w = mask.shape
+            source = dict(label_file=label_path.name, label_line=line, label_class_id=class_id)
+            if not mask.any():
+                omitted.append(dict(source, reason='padding' if not mask.size else 'no_center'))
+                continue
+            if valid is not None:
+                mask &= valid[y:y+h, x:x+w]
+                if not mask.any():
+                    omitted.append(dict(source, reason='no_valid_pixels'))
+                    continue
+            binary, gray = self._threshold_crop(img[y:y+h, x:x+w], mask.astype(np.uint8))
+            if not binary.any():
+                omitted.append(dict(source, reason='no_signal'))
+                continue
+            yield class_id, x, y, binary, gray, source
+
+    def _automatic_crops(self, img, valid):
+        """Find coarse envelopes on the active native image, then apply local Otsu."""
+        _, envelope = cv2.threshold(img, self._setting('MIN_CLEAN_THRESHOLD'), 255, cv2.THRESH_BINARY)
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+        envelope = cv2.morphologyEx(envelope, cv2.MORPH_CLOSE, kernel)
+        if valid is not None:
+            # Closing can bridge a narrow gap belonging to another tile.
+            envelope[~valid] = 0
+        for class_id, contour in self._find_contours(envelope, min_area=0):
+            self._check_cancelled()
+            x, y, _, _ = cv2.boundingRect(contour)
+            binary, gray = self._create_local_mask(contour, img, valid_mask=valid)
+            yield class_id, x, y, binary, gray, None
 
     def _decompose_sub_objects(self, binary_mask: np.ndarray, gray_mask: np.ndarray,
                               min_area: Optional[int] = None, pad: int = 2,
@@ -161,12 +291,10 @@ class TopologicalFeatureExtractor:
 
         decomposed = []
         for lbl in valid_labels:
-            comp_mask = (labels == lbl).astype(np.uint8) * 255
-            bx, by, bw, bh = cv2.boundingRect(comp_mask)
-            if bw == 0 or bh == 0:
-                continue
-
-            sub_mask = comp_mask[by:by + bh, bx:bx + bw]
+            self._check_cancelled()
+            # Comparing just the component bounds avoids a full image per object.
+            bx, by, bw, bh = map(int, stats[lbl, :4])
+            sub_mask = (labels[by:by + bh, bx:bx + bw] == lbl).astype(np.uint8) * 255
             sub_gray = cv2.bitwise_and(gray_mask[by:by + bh, bx:bx + bw], gray_mask[by:by + bh, bx:bx + bw], mask=sub_mask)
             component = (
                 cv2.copyMakeBorder(sub_mask, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=0),
@@ -211,7 +339,7 @@ class TopologicalFeatureExtractor:
         }
 
     def _measurement_records(self, image_files):
-        """Check that active models can be traced to native crops and transforms."""
+        """Read native geometry and its preparation from the same manifest bytes."""
         base = Path(self.image_dir).resolve()
         manifests = sorted((base/'overview').glob('*_tiles_coords.json'))
         if len(manifests) > 1:
@@ -219,14 +347,14 @@ class TopologicalFeatureExtractor:
         if not manifests:
             if (base/'native').exists() or not self.allow_legacy:
                 raise ValueError('Native dataset requires a v3 manifest; re-slice or restore metadata')
-            return {}
+            return {}, None, None
         manifest_path = dataset_path(base, manifests[0].relative_to(base).as_posix())
-        with manifest_path.open(encoding='utf-8') as handle:
-            manifest = json.load(handle)
+        content = manifest_path.read_bytes()
+        manifest = json.loads(content)
         if not isinstance(manifest, dict) or manifest.get('schema_version') != 3:
             if (base/'native').exists() or not self.allow_legacy:
                 raise ValueError('Native measurement requires a v3 manifest')
-            return {}
+            return {}, None, None
         # Check metadata for every model, including currently excluded tiles.
         records = {}
         edits = active_tile_edits(base)
@@ -237,28 +365,28 @@ class TopologicalFeatureExtractor:
                 raise ValueError('Invalid or duplicate model filename in manifest')
             native = dataset_path(base, record.get('native_filename'))
             shape = png_shape(native)
-            tr = record.get('transform', {})
-            side = tr.get('padded_native_shape', [])
-            factor = tr.get('source_pixels_per_output_pixel')
-            if tr.get('native_crop_shape') != list(shape) or len(side) != 2 or side[0] != side[1] or side[0] < max(shape):
+            transform = record.get('transform', {})
+            side = transform.get('padded_native_shape', [])
+            factor = transform.get('source_pixels_per_output_pixel')
+            if transform.get('native_crop_shape') != list(shape) or len(side) != 2 or side[0] != side[1] or side[0] < max(shape):
                 raise ValueError('Invalid native transform for '+filename)
             if not isinstance(factor, (int,float)) or not np.isfinite(factor) or factor <= 0:
                 raise ValueError('Invalid scale factor for '+filename)
-            output_shape = tr.get('output_shape')
+            output_shape = transform.get('output_shape')
             if not isinstance(output_shape,list) or len(output_shape) != 2 or any(not isinstance(v,int) or v <= 0 for v in output_shape) or output_shape[0] != output_shape[1]:
                 raise ValueError('Invalid output canvas for '+filename)
-            if tr != scale_metadata(*shape, output_shape[0]):
+            if transform != scale_metadata(*shape, output_shape[0]):
                 raise ValueError('Inconsistent measurement transform for '+filename)
             model_path = path if path.is_file() else dataset_path(base,'excluded_tiles/'+filename)
             if png_shape(model_path) != tuple(output_shape):
                 raise ValueError('Model size differs from transform: '+filename)
-            if record.get('valid_mask') and png_shape(dataset_path(base,record['valid_mask'])) != shape:
-                raise ValueError('Valid mask size differs from native crop: '+filename)
+            if not record.get('valid_mask') or png_shape(dataset_path(base, record['valid_mask'])) != shape:
+                raise ValueError(tr(_INVALID_OWNERSHIP, tile=filename))
             records[filename] = effective_tile_record(base, record, edits)
         for image in image_files:
             if image.name not in records:
                 raise ValueError('Active tile is absent from v3 manifest: '+image.name)
-        return records
+        return records, manifest.get('run_info'), hashlib.sha256(content).hexdigest()
 
     def _publish(self, stage, staged_csv, staged_masks, csv_path):
         """Publish the two outputs together, rolling back either on failure."""
@@ -294,17 +422,39 @@ class TopologicalFeatureExtractor:
             raise ValueError('Dataset directory does not exist: '+str(base))
         image_files = _tile_files(base)
         edit_signature = tile_edit_signature(base)
-        records = self._measurement_records(image_files)
-        preflight = inspect_labels(base, self.labels_dir)
+        records, preparation, manifest_hash = self._measurement_records(image_files)
+        inputs = self.measurement_inputs
+        standalone = bool(records) and inputs is None
+        if standalone:
+            # Standalone v3 callers do not have the desktop's verified input map.
+            inputs = {}
+            revision = dataset_revision(base, measurement_inputs=inputs)
+            if published_revision_matches(base, revision=revision) is False:
+                raise ValueError(tr(INVALID_REVISION))
+        labels = Path(self.labels_dir)
+        signature, txt_hashes = annotation_snapshot(labels)
+        preflight, profile = _preflight(image_files, labels, self.polygon_profile)
+        if (labels / PROFILE_FILENAME).exists():
+            verify_profile(labels, records.values())
+        annotation_tiles = {}
+        method = dict(polygon_profile=profile, annotation_signature=signature, annotation_tiles=annotation_tiles)
+        if records:
+            method['local_otsu_method'] = LOCAL_OTSU_METHOD
+        pixel_size = getattr(self.settings, 'pixel_size_um', None)
+        if standalone and preparation is not None:
+            # Desktop callers already resolved the project and manifest together.
+            # A direct v3 call has only the preparation, never the current TIFF.
+            pinned, calibration = imported_options({'run_info': preparation})
+            pixel_size = pinned['pixel_size_um']
+            method.update(calibration=calibration, channel=pinned['channel'], plane=pinned['plane'])
         if preflight['errors']:
-            raise ValueError('Invalid annotation: '+str(preflight['errors'][0]))
+            raise ValueError(preflight['errors'][0]['error'])
         if self.labels_mode == 'require_annotations' and preflight['missing']:
             raise ValueError('Annotations missing for {} active tiles'.format(preflight['missing']))
         output = Path(self.output_dir).resolve()
         output.mkdir(parents=True, exist_ok=True)
         self.verification_dir = str(output/'verification_masks')
         csv_path = output/(self.large_image_name+'_features.csv')
-        pixel_size = getattr(self.settings, 'pixel_size_um', None)
         if pixel_size is not None and (not np.isfinite(pixel_size) or pixel_size <= 0):
             raise ValueError('Pixel calibration must be positive and finite')
         columns = FEATURE_COLUMNS + (['Area_um2'] if pixel_size is not None else [])
@@ -313,23 +463,35 @@ class TopologicalFeatureExtractor:
             stage = Path(work)
             staged_masks = stage/'verification_masks'
             staged_masks.mkdir()
-            locations = dict(schema_version=1, objects=[])
+            locations = dict(schema_version=1, objects=[], omitted_labels=[], **method)
             for index, img_path in enumerate(image_files):
                 self._check_cancelled()
-                label_path = Path(self.labels_dir)/(img_path.stem+'.txt')
-                if not label_path.is_file() and self.labels_mode == 'annotations_only':
+                label_path = labels / (img_path.stem+'.txt')
+                # Only a file absent from the original snapshot permits automatic detection.
+                expected_hash = txt_hashes.get(label_path.name)
+                annotation = dict(txt_sha256=expected_hash, state='empty', polygons=0, use='yolo')
+                annotation_tiles[label_path.name] = annotation
+                if expected_hash is None:
+                    if label_path.is_file() or self.labels_mode == 'require_annotations':
+                        raise ValueError(tr(CHANGED))
+                    use = 'skipped' if self.labels_mode == 'annotations_only' else 'automatic'
+                    annotation.update(state='missing', use=use)
+                if annotation['use'] == 'skipped':
                     skipped += 1
                     self._emit(completed=index+1, total=len(image_files), tile=img_path.name, skipped=True)
                     continue
                 record = records.get(img_path.name)
-                # Measurements use source-scale pixels and assume the native
-                # crop is zero outside its ownership mask, as written by the slicer.
+                metadata = measurement_metadata(self.large_image_name, img_path.stem, record)
                 measurement_path = tile_artifact_path(base, record, 'native_filename') if record else img_path
                 try:
                     image_bytes = Path(measurement_path).read_bytes()
                 except OSError as error:
                     raise ValueError('Unreadable measurement image: '+str(measurement_path)) from error
                 image_sha256 = hashlib.sha256(image_bytes).hexdigest()
+                if record:
+                    native_hash, valid_hash, prepared_hash = _input_hashes(record, inputs, edit_signature)
+                    if image_sha256 != native_hash:
+                        raise ValueError(tr(INVALID_REVISION))
                 img = cv2.imdecode(np.frombuffer(image_bytes, np.uint8), cv2.IMREAD_GRAYSCALE)
                 del image_bytes
                 if img is None:
@@ -337,37 +499,33 @@ class TopologicalFeatureExtractor:
                 img_h, img_w = img.shape
                 valid = None
                 validity_sha256 = None
-                if record and (record.get('valid_mask') or record.get('edit_reference')):
-                    valid_bytes = tile_artifact_path(base, record, 'valid_mask').read_bytes()
-                    validity_sha256 = hashlib.sha256(valid_bytes).hexdigest()
-                if record and record.get('edit_reference'):
-                    mask = cv2.imdecode(np.frombuffer(valid_bytes, np.uint8), cv2.IMREAD_GRAYSCALE)
-                    if mask is None or mask.shape != img.shape:
-                        raise ValueError('Unreadable edited tile validity mask')
-                    valid = mask > 0
+                if record:
+                    valid, validity_sha256 = _read_ownership(
+                        tile_artifact_path(base, record, 'valid_mask'), img.shape, img_path.name, valid_hash)
+                    if np.count_nonzero(valid) != record.get('valid_pixels'):
+                        raise ValueError(tr(_INVALID_OWNERSHIP, tile=img_path.name))
+                    if record.get('edit_reference'):
+                        prepared, _ = _read_ownership(dataset_path(base, record['valid_mask']), img.shape,
+                                                      img_path.name, prepared_hash)
+                        if np.any(valid & ~prepared):
+                            raise ValueError(tr(_INVALID_OWNERSHIP, tile=img_path.name))
+                    # Keep foreign signal out of automatic candidate generation.
                     img[~valid] = 0
-                if label_path.is_file():
+                if expected_hash is not None:
                     mask_origin = 'yolo_assisted_threshold'
-                    # YOLO vertices are normalized to the square model canvas.
-                    # Scaling by the padded native side undoes model reduction;
-                    # the native image bounds then clip padding during masking.
-                    side = record['transform']['padded_native_shape'][0] if record else None
-                    objects = self._parse_yolo(str(label_path), side or img_w, side or img_h)
+                    output_shape = record['transform']['output_shape'] if record else img.shape
+                    crops = self._labeled_crops(label_path, profile, img, output_shape, valid,
+                                                locations['omitted_labels'], annotation)
                 else:
                     mask_origin = 'automatic_threshold'
-                    # Automatic detection creates coarse envelopes. Local
-                    # thresholding still determines the final measured pixels.
-                    _, envelope = cv2.threshold(img, self._setting('MIN_CLEAN_THRESHOLD'), 255, cv2.THRESH_BINARY)
-                    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3,3))
-                    objects = self._find_contours(cv2.morphologyEx(envelope, cv2.MORPH_CLOSE, kernel), min_area=0)
+                    crops = self._automatic_crops(img, valid)
                 saved_obj_idx = 0
-                for class_id, contour in objects:
-                    self._check_cancelled()
-                    x,y,w,h = cv2.boundingRect(contour)
-                    if x >= img_w or y >= img_h or x+w <= 0 or y+h <= 0:
-                        continue
-                    binary, gray = self._create_local_mask(contour, img, valid_mask=valid)
-                    for sub_binary, sub_gray, offset in self._decompose_sub_objects(binary, gray, with_bounds=True):
+                seen = {}
+                for class_id, x, y, binary, gray, source in crops:
+                    components = self._decompose_sub_objects(binary, gray, with_bounds=True)
+                    if source and not components:
+                        locations['omitted_labels'].append(dict(source, reason='below_minimum_area'))
+                    for component, (sub_binary, sub_gray, offset) in enumerate(components, start=1):
                         self._check_cancelled()
                         geometry = self._extract_geometry(sub_binary)
                         if not geometry:
@@ -384,17 +542,18 @@ class TopologicalFeatureExtractor:
                         location_mask = Path('object_locations')/img_path.stem/f'obj_{saved_obj_idx:03d}.png'
                         (staged_masks/location_mask).parent.mkdir(parents=True, exist_ok=True)
                         checked_imwrite(staged_masks/location_mask, sub_binary)
-                        locations['objects'].append(dict(tile_name=img_path.stem, object_id=saved_obj_idx,
-                            origin_xy=[max(0, x) - 2 + offset[0], max(0, y) - 2 + offset[1]],
+                        entry = dict(tile_name=img_path.stem, object_id=saved_obj_idx,
+                            origin_xy=[int(x) - 2 + offset[0], int(y) - 2 + offset[1]],
                             tile_shape=[img_h, img_w], mask=location_mask.as_posix(),
                             mask_origin=mask_origin, input_image_sha256=image_sha256,
                             input_validity_sha256=validity_sha256,
                             mask_sha256=hashlib.sha256((staged_masks/location_mask).read_bytes()).hexdigest(),
-                            measurement_space='source_pixels' if record else 'tile_pixels'))
-                        row = dict(Large_Image=self.large_image_name, Tile_Name=img_path.stem,
-                                   Object_ID=saved_obj_idx, Class_ID=class_id, Class_Name=class_name,
-                                   Measurement_Space='source_pixels' if record else 'tile_pixels',
-                                   Source_Pixels_Per_Output_Pixel=record['transform']['source_pixels_per_output_pixel'] if record else 1.0,
+                            measurement_space=metadata['Measurement_Space'])
+                        if source:
+                            entry.update(source, label_component=component)
+                            _check_unique_component(seen, staged_masks, entry, sub_binary)
+                        locations['objects'].append(entry)
+                        row = dict(metadata, Object_ID=saved_obj_idx, Class_ID=class_id, Class_Name=class_name,
                                    **geometry, **self._extract_topology(sub_binary))
                         if pixel_size is not None:
                             # An isotropic length calibration contributes once
@@ -408,8 +567,12 @@ class TopologicalFeatureExtractor:
             self._check_cancelled()
             if tile_edit_signature(base) != edit_signature:
                 raise ValueError('Tile edits changed during measurement. Recalculate the features.')
+            if content_signature(labels) != signature:
+                raise ValueError(tr(CHANGED))
+            if standalone and file_sha256(find_dataset_manifest(base)) != manifest_hash:
+                raise ValueError(tr(INVALID_REVISION))
             self._publish(stage, staged_csv, staged_masks, csv_path)
         return dict(status='completed', objects=len(all_features), csv_path=str(csv_path),
                     tiles=len(image_files), skipped_unlabeled=skipped,
-                    measurement_space='source_pixels' if records else 'tile_pixels')
+                    measurement_space='source_pixels' if records else 'tile_pixels', **method)
 

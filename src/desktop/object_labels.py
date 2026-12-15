@@ -9,12 +9,13 @@ import hashlib
 import io
 import json
 import math
-import os
 from pathlib import Path
 import tempfile
 import sqlite3
 
 from .project import atomic_json, timestamp
+from .export_safety import publish_new, require_new_export
+from .project_ownership import require_owned_dataset, require_owned_path
 from .i18n import tr
 from . import label_storage_text
 from .file_revision import file_revision
@@ -160,7 +161,11 @@ def _report(output, indexed, document, current):
                 storage='sqlite' if LabelDatabase(output).present else 'json', current=bool(current))
 
 
-def load_object_labels(dataset, current=True):
+def load_object_labels(dataset, current=None):
+    # A caller may suppress current status, but cannot certify a historical run.
+    if current is not False:
+        from .service import results_are_current
+        current = results_are_current(dataset)
     if not dataset.get('results_dir') or not dataset.get('last_csv'):
         return dict(classes=[dict(item) for item in CANONICAL_MANUAL_CLASSES], labels={},
                     assigned=0, total=0, unassigned=0, class_counts={key:0 for key in CLASS_BY_KEY},
@@ -171,7 +176,7 @@ def load_object_labels(dataset, current=True):
     return _report(output, indexed, document, current)
 
 
-def _save_object_class(dataset, tile_name, object_id, class_key, *, compact=False):
+def _save_object_class(dataset, tile_name, object_id, class_key, *, compact=False, project=None):
     """Persist one assignment atomically, using None to clear the target."""
     if class_key is not None and (not isinstance(class_key,str) or class_key not in CLASS_BY_KEY):
         raise ValueError(tr('Unknown manual object class'))
@@ -186,6 +191,14 @@ def _save_object_class(dataset, tile_name, object_id, class_key, *, compact=Fals
     key = object_key(tile_name, object_id)
     if key not in indexed:
         raise ValueError(tr('The selected object does not exist in this measurement version'))
+    def check_storage():
+        if project is not None:
+            require_owned_dataset(project, dataset)
+            for name in (DATABASE_FILENAME, STORAGE_FILENAME, DATABASE_FILENAME + '-journal',
+                         DATABASE_FILENAME + '-wal', DATABASE_FILENAME + '-shm'):
+                require_owned_path(project, output / name)
+
+    check_storage()
     store = LabelDatabase(output)
     if not store.present:
         legacy = output/LABELS_FILENAME
@@ -198,6 +211,7 @@ def _save_object_class(dataset, tile_name, object_id, class_key, *, compact=Fals
         label = dict(Tile_Name=tile_name, Object_ID=int(object_id),
             Manual_Class_ID=definition['id'], Manual_Class=class_key, Reviewed=True,
             updated_at=timestamp())
+    check_storage()
     delta = store.assign(identity, key, label, csv_path=source, csv_revision=revision)
     if compact:
         report = dict(class_catalog_version=CLASS_CATALOG_VERSION,
@@ -210,24 +224,31 @@ def _save_object_class(dataset, tile_name, object_id, class_key, *, compact=Fals
     return report
 
 
-def save_object_class(dataset, tile_name, object_id, class_key, *, compact=False):
+def save_object_class(dataset, tile_name, object_id, class_key, *, compact=False, project=None):
     """Keep storage failures distinct from the rebuildable catalog's errors."""
+    from .service import results_are_current
+    if not results_are_current(dataset):
+        raise ValueError(tr('Пересчитайте признаки: разметка или состав тайлов изменились.'))
     try:
-        return _save_object_class(dataset, tile_name, object_id, class_key, compact=compact)
+        return _save_object_class(dataset, tile_name, object_id, class_key, compact=compact, project=project)
     except sqlite3.Error as error:
         raise ValueError(tr('Manual label database operation failed: {error}', error=str(error))) from error
 
 
-def export_label_snapshot(dataset, destination):
+def export_label_snapshot(dataset, destination, *, project=None):
     """Explicit JSON interchange for older readers; never replace live authority."""
     output, source, fields, rows, indexed, identity = _measurement(dataset, fresh=True)
     document = _load_document(output, indexed, identity)
-    target = validate_export_destination(dataset, destination)
-    atomic_json(target, document)
+    target = validate_export_destination(dataset, destination, extension='json', project=project)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.snapshot_', dir=target.parent) as temporary:
+        staged = Path(temporary) / 'snapshot.json'
+        atomic_json(staged, document)
+        publish_new(staged, target, project=project, source=source)
     return dict(path=str(target), assigned=len(document['labels']), measurement_reference=identity['measurement_reference'])
 
 
-def validate_export_destination(dataset, destination, allow_current_source=False):
+def validate_export_destination(dataset, destination, *, extension=None, project=None):
     """Return a checked output path; protect immutable measurement artifacts.
 
     This helper only needs results_dir and last_csv, so CSV widgets can use it
@@ -241,8 +262,6 @@ def validate_export_destination(dataset, destination, allow_current_source=False
     if source.parent != output:
         raise ValueError(tr('Measurement CSV is missing or outside its measurement directory'))
     target = Path(destination).resolve()
-    if target == source and allow_current_source:
-        return target
     version_root = output.parent
     protected = target == source or target.name.casefold() in {
         'project.json', 'project.sqlite3', 'local_runtime.json', DATABASE_FILENAME.casefold(),
@@ -256,14 +275,18 @@ def validate_export_destination(dataset, destination, allow_current_source=False
         protected |= 'verification_masks' in {part.casefold() for part in relative.parts}
     if protected:
         raise ValueError(tr('Export must not overwrite measurement data, object masks, or manual labels'))
-    return target
+    return require_new_export(destination, project=project, source=dataset.get('path') or source,
+                              extension=extension)
 
 
-def write_training_csv(dataset, destination, only_labeled=True):
+def write_training_csv(dataset, destination, only_labeled=True, *, project=None):
     """Export reviewed targets and numeric features with their source references."""
+    from .service import results_are_current
+    if not results_are_current(dataset):
+        raise ValueError(tr('Пересчитайте признаки перед экспортом обучающей таблицы.'))
     output, source, fields, rows, indexed, identity = _measurement(dataset, fresh=True)
     document = _load_document(output, indexed, identity)
-    target = validate_export_destination(dataset, destination)
+    target = validate_export_destination(dataset, destination, extension='csv', project=project)
     missing = [name for name in RF_PREDICTORS if name not in fields]
     if missing:
         raise ValueError(tr('Training export requires feature columns: {columns}', columns=', '.join(missing)))
@@ -294,15 +317,14 @@ def write_training_csv(dataset, destination, only_labeled=True):
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
-        # Stage on the output filesystem so a failed export leaves the
-        # previous destination intact and replacement is atomic.
+        # Stage on the output filesystem, then publish under an unused name.
         with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', newline='',
                                          prefix='.training_', suffix='.csv', dir=target.parent, delete=False) as handle:
             temporary = Path(handle.name)
             writer = csv.DictWriter(handle, fieldnames=export_fields+list(MANUAL_COLUMNS))
             writer.writeheader()
             writer.writerows(selected)
-        os.replace(temporary, target)
+        publish_new(temporary, target, project=project, source=source)
     finally:
         if temporary is not None and temporary.exists():
             temporary.unlink()

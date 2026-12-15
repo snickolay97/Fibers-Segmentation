@@ -3,19 +3,19 @@ import csv
 import io
 import json
 import math
-import os
 import tempfile
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from src.object_classes import OBJECT_CLASS_CATALOG
 from . import service
+from .export_safety import publish_new
 from .i18n import tr
 from .object_labels import RF_PREDICTORS, validate_export_destination
 from .workbook_style import append_styled_table
 
 
-def export_workbook(dataset, destination):
+def export_workbook(dataset, destination, *, project=None):
     """Write the full measured table with a fixed allowlist of numeric columns."""
     from openpyxl import Workbook
 
@@ -24,9 +24,10 @@ def export_workbook(dataset, destination):
         raise ValueError(tr('No current measurements to export.'))
     if len(rows) >= 1_048_576:
         raise ValueError(tr('Too many rows for one Excel sheet. Export CSV instead.'))
-    target = validate_export_destination(dataset, destination)
+    target = validate_export_destination(dataset, destination, extension='xlsx', project=project)
     numeric = {*RF_PREDICTORS, 'Area_um2', 'Class_ID', 'Object_ID',
                'Source_Pixels_Per_Output_Pixel'}
+    target.parent.mkdir(parents=True, exist_ok=True)
     workbook = Workbook(write_only=True)
     sheet = workbook.create_sheet('Measurements')
 
@@ -47,19 +48,19 @@ def export_workbook(dataset, destination):
     with tempfile.TemporaryDirectory(prefix='.excel_', dir=target.parent) as directory:
         staged = Path(directory) / 'measurements.xlsx'
         workbook.save(staged)
-        os.replace(staged, target)
+        publish_new(staged, target, project=project, source=dataset['last_csv'])
     return len(rows)
 
 
-def export_training_workbook(dataset, destination):
+def export_training_workbook(dataset, destination, *, project=None):
     """Export the authoritative reviewed CSV snapshot as a styled Training sheet."""
     from openpyxl import Workbook
 
-    target = validate_export_destination(dataset, destination)
+    target = validate_export_destination(dataset, destination, extension='xlsx', project=project)
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.training_excel_', dir=target.parent) as directory:
         staging = Path(directory)
-        report = service.export_training_csv(dataset, staging / 'training.csv', only_labeled=True)
+        report = service.export_training_csv(dataset, staging / 'training.csv', only_labeled=True, project=project)
         with (staging / 'training.csv').open(encoding='utf-8', newline='') as source:
             reader = csv.DictReader(source)
             fields = reader.fieldnames
@@ -88,17 +89,18 @@ def export_training_workbook(dataset, destination):
                                                 'Class_Catalog_Version', 'Euler_Number',
                                                 'Endpoints', 'Branch_Points'})
         workbook.save(staging / 'training.xlsx')
-        os.replace(staging / 'training.xlsx', target)
+        publish_new(staging / 'training.xlsx', target, project=project, source=dataset['last_csv'])
     return dict(report, path=str(target))
 
 
-def export_ml_bundle(dataset, destination):
+def export_ml_bundle(dataset, destination, *, project=None):
     """Package aligned reviewed rows for training, targets and traceability."""
-    target = validate_export_destination(dataset, destination)
+    target = validate_export_destination(dataset, destination, extension='zip', project=project)
+    target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.ml_', dir=target.parent) as directory:
         staging = Path(directory)
         training = staging / 'training.csv'
-        report = service.export_training_csv(dataset, training)
+        report = service.export_training_csv(dataset, training, project=project)
         if not report['rows']:
             raise ValueError(tr('Assign at least one manual type before exporting an ML bundle.'))
         with training.open(encoding='utf-8', newline='') as source:
@@ -130,5 +132,5 @@ def export_ml_bundle(dataset, destination):
                                 source_filename=Path(source).name if source else None,
                                 split_guidance='Group by original source image or experiment across bundles.')
                 archive.writestr('manifest.json', json.dumps(manifest, ensure_ascii=False, indent=2))
-        os.replace(staging / 'dataset.zip', target)
+        publish_new(staging / 'dataset.zip', target, project=project, source=dataset['last_csv'])
     return report['rows']

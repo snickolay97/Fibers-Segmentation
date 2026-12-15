@@ -37,6 +37,13 @@ class FiberReportTests(FiberFixture):
     def save(self, **kwargs):
         return reports.save(self.project, self.data, self.result, reference=self.reference, **kwargs)
 
+    def test_fiber_export_cannot_enter_another_project(self):
+        other = Project.create(self.root / 'other' / 'project.json')
+        ref = self.save()
+        with self.assertRaises(ValueError):
+            reports.export(self.project, self.data, ref, Path(other.workspace))
+        self.assertFalse(list(Path(other.workspace).glob('FiberExport_*')))
+
     def test_round_trip_versions_and_manual_comparison(self):
         raw = digest(self.path)
         features = digest(Path(self.dataset['last_csv']))

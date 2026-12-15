@@ -109,6 +109,48 @@ class SettingsUiTests(unittest.TestCase):
         self.assertEqual(window.collect_settings()['oversized_policy'], 'error')
         self.assertEqual(FACTORY_DEFAULTS['gamma'], 1.2)
 
+    def test_settings_recall_personal_defaults_after_reopening(self):
+        window = self.window()
+
+        def save_default():
+            dialog = self.app.activeModalWidget()
+            dialog._rows['processing']['gamma'][-1].setText('1.7')
+            dialog._rows['processing']['calibration_mode'][-1].setCurrentIndex(1)
+            dialog._rows['processing']['pixel_size_um'][-1].setText('0.42')
+            dialog.personal.click()
+            dialog.ok.click()
+
+        QtCore.QTimer.singleShot(0, save_default)
+        window.open_settings()
+        window._settings_fields['gamma'].setValue(2.3)
+        window.save_project()
+        window.close()
+        self.preferences = QtCore.QSettings(str(self.root/'preferences.ini'), QtCore.QSettings.Format.IniFormat)
+        reopened = self.window(Project.load(self.project.path))
+        self.assertEqual(reopened.collect_settings()['gamma'], 2.3)
+
+        def use_default():
+            dialog = self.app.activeModalWidget()
+            button = dialog.findChild(QtWidgets.QPushButton, 'loadPersonalDefaults')
+            if button is None:
+                dialog.reject()
+                return
+            button.click()
+            dialog.ok.click()
+
+        QtCore.QTimer.singleShot(0, use_default)
+        reopened.open_settings()
+        self.assertEqual(reopened.collect_settings()['gamma'], 1.7)
+        self.assertEqual(reopened.collect_settings()['pixel_size_um'], 0.42)
+        self.assertEqual(reopened._calibration_mode, 'manual')
+        reopened.restore_factory_settings()
+        self.assertEqual(reopened.collect_settings()['gamma'], FACTORY_DEFAULTS['gamma'])
+        self.assertEqual(reopened._calibration_mode, 'auto')
+        self.assertEqual(reopened.calibration_mode_combo.currentData(), 'auto')
+        reopened.restore_saved_settings()
+        self.assertEqual(reopened.collect_settings()['pixel_size_um'], 0.42)
+        self.assertEqual(reopened._calibration_mode, 'manual')
+
     def test_pair_defaults_apply_to_new_editors_and_reset_without_changing_pipeline(self):
         from src.default_settings import TILE_PAIR_DEFAULTS
         from src.desktop.training_editor import TrainingEditor
@@ -155,6 +197,39 @@ class SettingsUiTests(unittest.TestCase):
         self.assertEqual(saved['gamma'], 12.123456789)
         self.assertEqual(saved['target_size'], 16)
         self.assertEqual(saved['buffer_kernel_size'], 151)
+
+    def test_local_factory_settings_persist_and_reset_only_when_different(self):
+        window = self.window()
+
+        def save_factory():
+            dialog = self.app.activeModalWidget()
+            checkbox = dialog.findChild(QtWidgets.QCheckBox, 'saveFactorySettings')
+            if checkbox is None:
+                dialog.reject()
+                return
+            dialog._rows['processing']['gamma'][-1].setText('1.8')
+            dialog._rows['processing']['calibration_mode'][-1].setCurrentIndex(1)
+            dialog._rows['processing']['pixel_size_um'][-1].setText('0.40')
+            checkbox.setChecked(True)
+            dialog.ok.click()
+
+        QtCore.QTimer.singleShot(0, save_factory)
+        window.open_settings()
+        self.assertEqual(window.collect_settings()['gamma'], 1.8)
+        self.assertFalse(window.restore_defaults_action.isEnabled())
+        window._settings_fields['gamma'].setValue(2.3)
+        self.assertTrue(window.restore_defaults_action.isEnabled())
+        window.save_project()
+        window.close()
+
+        self.preferences = QtCore.QSettings(str(self.root/'preferences.ini'), QtCore.QSettings.Format.IniFormat)
+        reopened = self.window(Project.load(self.project.path))
+        reopened.restore_defaults_action.trigger()
+        self.assertEqual(reopened.collect_settings()['gamma'], 1.8)
+        self.assertEqual(reopened.collect_settings()['pixel_size_um'], 0.40)
+        self.assertEqual(reopened.calibration_mode_combo.currentData(), 'manual')
+        self.assertFalse(reopened.restore_defaults_action.isEnabled())
+        self.assertEqual(FACTORY_DEFAULTS['gamma'], 1.2)
 
     def test_straight_search_sliders_roundtrip_and_validate_against_tile_size(self):
         window = self.window(language='he')

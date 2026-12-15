@@ -1,7 +1,6 @@
 """Reusable, responsive image and CSV widgets for the local desktop UI."""
 
 import csv
-import os
 from pathlib import Path
 import tempfile
 
@@ -183,6 +182,22 @@ class _ExpandedImageDialog(QtWidgets.QDialog):
         super().resizeEvent(event)
         if hasattr(self, 'fit_timer'):
             self.fit_timer.start(0)
+
+
+class _ImageDialog(QtWidgets.QDialog):
+    def reject(self):
+        editor = getattr(self, 'tile_editor', None)
+        session = editor.context.session if editor else None
+        if session and session.active:
+            from .editor_sessions import prepare_transition
+            try:
+                if prepare_transition(session.owner(), editor) is None:
+                    return
+            except (ValueError, RuntimeError):
+                if editor.has_pending_changes():
+                    return
+            session.active = False
+        super().reject()
 
 
 class ImageViewer(QtWidgets.QWidget):
@@ -459,7 +474,7 @@ class ImageViewer(QtWidgets.QWidget):
                     QtWidgets.QMessageBox.warning(parent, tr('Original resolution…', language=language),
                         tr('Could not open the original file in the system image viewer.', language=language))
                 return None
-        dialog = QtWidgets.QDialog(parent)
+        dialog = _ImageDialog(parent)
         dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.setWindowTitle(tr('Original resolution' if original else 'Image', language=language)
                               + ' — ' + filename.name)
@@ -506,7 +521,13 @@ class ImageViewer(QtWidgets.QWidget):
                                           start_editor=start_editor)
             if dialog is not None:
                 dialog.viewer.view.setBackgroundBrush(self.view.backgroundBrush())
-                dialog.viewer.tile_saved.connect(self.tile_saved)
+                editor = getattr(dialog, 'tile_editor', None)
+                permit = editor.context.session if editor else None
+                if permit:
+                    dialog.viewer.tile_saved.connect(
+                        lambda *args: self.tile_saved.emit(*args) if permit.active else None)
+                else:
+                    dialog.viewer.tile_saved.connect(self.tile_saved)
             return dialog
         return None
 
@@ -1460,14 +1481,16 @@ class CsvTable(QtWidgets.QWidget):
         if selected is not None:
             self.row_selected.emit(selected)
 
-    def export_filtered(self, filename):
+    def export_filtered(self, filename, *, project=None):
         """Export the displayed subset without altering the scientific source CSV."""
-        destination = Path(filename).resolve()
+        from .export_safety import publish_new, require_new_export
         if self.source_path:
             from .object_labels import validate_export_destination
             destination = validate_export_destination(
                 dict(results_dir=str(Path(self.source_path).resolve().parent), last_csv=self.source_path),
-                destination)
+                filename, extension='csv', project=project)
+        else:
+            destination = require_new_export(filename, extension='csv', project=project)
         temporary = None
         try:
             with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8-sig', newline='',
@@ -1479,7 +1502,7 @@ class CsvTable(QtWidgets.QWidget):
                 writer = csv.DictWriter(handle, fieldnames=self.headers)
                 writer.writeheader()
                 writer.writerows(self.visible_rows)
-            os.replace(temporary, destination)
+            publish_new(temporary, destination, project=project, source=self.source_path)
         finally:
             if temporary is not None and temporary.is_file():
                 temporary.unlink()

@@ -19,7 +19,7 @@ from .label_database import DATABASE_FILENAME, STORAGE_FILENAME, LabelDatabase
 from .object_labels import load_object_labels
 from .project import Project, is_unfinished_preparation
 from .project_relocation import DATASET_PATHS, PREVIEW_PATHS, resolve_project_path
-from .service import results_are_current
+from .service import measurement_status
 from .storage_names import filesystem_path
 
 
@@ -204,10 +204,11 @@ def _validate_project(project, filenames, cancelled):
                     tile_edit_signature(dataset[key])
         if dataset.get('last_csv') or dataset.get('results_current'):
             csv_path = dataset.get('last_csv')
-            current = results_are_current(dataset)
-            if not csv_path or dataset.get('results_current') and not current:
+            # A prior algorithm does not invalidate a restorable historical archive.
+            status = measurement_status(dataset)
+            if not csv_path or dataset.get('results_current') and status == 'stale':
                 raise _failed(csv_path or dataset.get('results_dir'))
-            load_object_labels(dataset, current=current)
+            load_object_labels(dataset, current=status == 'current')
             _validate_object_files(dataset, cancelled)
     verify_segmentation_files(project, cancelled)
 

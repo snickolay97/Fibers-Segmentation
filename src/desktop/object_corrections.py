@@ -1,5 +1,6 @@
 """Publish immutable mask unions, connected corrections and object deletions."""
 import csv
+from collections import defaultdict
 from copy import deepcopy
 import hashlib
 import json
@@ -12,13 +13,69 @@ import cv2
 import numpy as np
 
 from src.block3_feature_extractor import TopologicalFeatureExtractor
+from src.measurement_row import child_rows, native_contexts
 from src.partition_geometry import dataset_path, checked_imwrite
 from src.tile_edits import tile_artifact_path
 from src.default_settings import MASK_EDITOR_DEFAULTS, MASK_EDITOR_DEFAULTS_VERSION
-from .i18n import tr
+from .i18n import register_translations, tr
 from .mask_connection import MaskBatchCorrection, MaskCorrection, MaskCrop
 from .project import atomic_json, timestamp
 from .storage_names import next_measurement_path
+
+
+_DUPLICATE = ('Objects {first} and {second} on tile {tile} cover exactly the same pixels. '
+              'Check both masks before publishing. The previous version is unchanged.')
+register_translations({
+    _DUPLICATE: ('Объекты {first} и {second} на тайле {tile} занимают одни и те же пиксели. '
+                 'Проверьте обе маски перед публикацией. Прежняя версия сохранена.'),
+}, hebrew={
+    _DUPLICATE: ('העצמים {first} ו־{second} באריח {tile} מכסים בדיוק את אותם פיקסלים. '
+                 'בדקו את שתי המסכות לפני הפרסום. הגרסה הקודמת נשמרה.'),
+})
+
+
+def _check_child_masks(rows, locations, records, verification, cancelled):
+    """Match every child row to its native tile. Compare pixels only for equal-area candidates."""
+    from . import service
+
+    def invalid():
+        return ValueError(tr('Exact object masks are unavailable or inconsistent. Recalculate measurements.'))
+
+    def tight_mask(entry):
+        data = dataset_path(verification, entry['mask']).read_bytes()
+        mask = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE)
+        if mask is None or not mask.any():
+            raise invalid()
+        x, y, w, h = cv2.boundingRect(mask)
+        ox, oy = entry['origin_xy']
+        return (ox+x, oy+y, w, h), mask[y:y+h, x:x+w] > 0
+
+    shapes = {Path(r['filename']).stem: r['transform']['native_crop_shape'] for r in records if not r['excluded']}
+    pending = {(row['Tile_Name'], int(row['Object_ID'])): row for row in rows}
+    if len(pending) != len(rows):
+        raise invalid()
+    groups = defaultdict(list)
+    for entry in locations['objects']:
+        tile = entry['tile_name']
+        row = pending.pop((tile, entry['object_id']), None)
+        if (row is None or shapes.get(tile) != entry['tile_shape']
+                or entry['measurement_space'] != row['Measurement_Space']):
+            raise invalid()
+        groups[tile, float(row['Area'])].append(entry)
+    if pending:
+        raise invalid()
+    for (tile, _), group in groups.items():
+        if len(group) < 2:
+            continue
+        seen = {}
+        for entry in group:
+            service._check_cancel(cancelled)
+            bounds, mask = tight_mask(entry)
+            key = bounds, hashlib.sha256(mask).digest()
+            prior = seen.get(key)
+            if prior is not None and np.array_equal(mask, tight_mask(prior)[1]):
+                raise ValueError(tr(_DUPLICATE, first=prior['object_id'], second=entry['object_id'], tile=tile))
+            seen[key] = entry
 
 
 def correction_context(dataset, tile_name, identifiers, rows, *, editable=True, keep_separate=False):
@@ -114,7 +171,7 @@ def contour_context(dataset, tile_name, rows, points, cancelled=None):
     """Rasterize a simple contour at native pixel centres, without thresholding."""
     from . import service
     from .object_merging import exact_objects
-    from .image_polygon import contour_geometry
+    from src.polygon_geometry import edge_mask, validate_polygon
     from .result_tile import resolve_tile_image
     record = next((r for r in service.tile_records(dataset) if Path(r['filename']).stem == tile_name), None)
     if record is None:
@@ -133,20 +190,10 @@ def contour_context(dataset, tile_name, rows, points, cancelled=None):
         if (not isinstance(p, list) or len(p) != 2 or any(type(v) not in (int,float) or not np.isfinite(v) for v in p)
                 or not 0 <= p[0] <= width or not 0 <= p[1] <= height):
             raise ValueError(tr('Invalid object contour.'))
-    if contour_geometry([tuple(p) for p in points], True)[1] is None:
-        raise ValueError(tr('Invalid object contour.'))
-    # Pixel-centre inclusion avoids resolution-dependent rounding of vertices.
-    from skimage.measure import points_in_poly
-    left, top = max(0,int(np.floor(min(p[0] for p in points)))), max(0,int(np.floor(min(p[1] for p in points))))
-    right, bottom = min(width,int(np.ceil(max(p[0] for p in points)))), min(height,int(np.ceil(max(p[1] for p in points))))
-    crop = np.zeros((bottom-top,right-left),bool)
-    step = max(1,131072//max(1,right-left))
-    for start in range(top,bottom,step):
-        service._check_cancel(cancelled)
-        stop = min(bottom,start+step)
-        yy,xx = np.mgrid[start:stop,left:right]
-        crop[start-top:stop-top] = points_in_poly(
-            np.column_stack((xx.ravel()+.5,yy.ravel()+.5)),np.asarray(points)).reshape(xx.shape)
+    vertices = validate_polygon(points)
+    left, top = np.floor(vertices.min(axis=0)).astype(int).tolist()
+    right, bottom = np.ceil(vertices.max(axis=0)).astype(int).tolist()
+    crop = edge_mask(vertices, (bottom-top, right-left), origin=(left, top), cancelled=cancelled)
     from .mask_connection import component_count
     if not crop.any() or component_count(crop) != 1 or np.any(crop & (valid[top:bottom,left:right] == 0)):
         raise ValueError(tr('The contour must form one object inside valid tile pixels.'))
@@ -215,6 +262,8 @@ def change_objects(project, dataset_id, tile_name, object_ids, expected_signatur
     keys = {object_key(tile_name,i) for i in object_ids}
     if not keys <= indexed.keys(): raise ValueError(tr('Select one or more masks from one tile.'))
     old_run = json.loads((output/'measurement_run.json').read_text(encoding='utf8'))
+    records = service.tile_records(dataset)
+    contexts = native_contexts(dataset['name'], records, {tile_name, *(row['Tile_Name'] for row in rows)})
     deleting = action == 'delete_objects'
     replacements = []
     changed_ids = object_ids
@@ -238,8 +287,7 @@ def change_objects(project, dataset_id, tile_name, object_ids, expected_signatur
         objects, selected = context['objects'], []
         new_id = max((int(o['row']['Object_ID']) for o in objects), default=0)+1
         row = {field: '' for field in fields}
-        row.update(Tile_Name=tile_name,Object_ID=str(new_id),Class_ID='-1',Class_Name='Unknown',
-                   Measurement_Space='source_pixels',Source_Pixels_Per_Output_Pixel=1.0)
+        row.update(contexts[tile_name], Object_ID=str(new_id), Class_ID='-1', Class_Name='Unknown')
         replacements.append(_replacement(row,crop,crop,gray,left,top,fields,old_run))
         added_pixels = int(crop.sum())
     elif deleting:
@@ -283,7 +331,7 @@ def change_objects(project, dataset_id, tile_name, object_ids, expected_signatur
             removed_pixels = np.count_nonzero(model.original & ~model.mask)
             manual = (context['manual'] | added) & model.mask
             new_id = max(int(o['row']['Object_ID']) for o in objects)+1
-            merged = dict(selected[0]['row'],Object_ID=str(new_id))
+            merged = dict(selected[0]['row'], **contexts[tile_name], Object_ID=str(new_id))
             if len({o['row']['Class_ID'] for o in selected}) != 1:
                 merged.update(Class_ID='-1',Class_Name='Unknown')
             replacements.append(_replacement(merged, model.mask[region], manual[region], model.gray[region],
@@ -296,6 +344,7 @@ def change_objects(project, dataset_id, tile_name, object_ids, expected_signatur
     else:
         new_rows = [r for r in rows if object_key(r['Tile_Name'],r['Object_ID']) not in keys]
         new_rows.extend(replacement['row'] for replacement in replacements)
+    new_rows = child_rows(new_rows, contexts)
     target = next_measurement_path(project, dataset)
     target.parent.mkdir(parents=True,exist_ok=True)
     parent = {k:deepcopy(dataset.get(k)) for k in ('results_dir','last_csv','measurement_signature','objects','measured_at')}
@@ -314,7 +363,8 @@ def change_objects(project, dataset_id, tile_name, object_ids, expected_signatur
     if action == 'add_object':
         operation.update(points=deepcopy(operations), strokes=deepcopy(mask_operations),
                          editor_defaults_version=MASK_EDITOR_DEFAULTS_VERSION,
-                         coordinate_space='native_pixel_edges', rasterization='pixel_centres')
+                         polygon_profile='pixel_edges', coordinate_space='native_pixel_edges',
+                         rasterization='half_open_pixel_centres_v1')
     with tempfile.TemporaryDirectory(prefix='.merge_',dir=target.parent) as temporary:
         staged = Path(temporary)/'measurement'; staged.mkdir()
         def copy_checked(src,dst):
@@ -346,6 +396,7 @@ def change_objects(project, dataset_id, tile_name, object_ids, expected_signatur
             mode = old_run.get('settings',{}).get('mask_save_mode','gray_3filter')
             checked_imwrite(review_dir/f"obj_{ident:03d}_{row['Class_Name']}.png",
                             replacement['gray'] if mode == 'gray_3filter' else replacement['mask'])
+        _check_child_masks(new_rows, manifest, records, verification, cancelled)
         atomic_json(verification/'object_locations.json',manifest)
         with (staged/source.name).open('w',encoding='utf8',newline='') as handle:
             writer=csv.DictWriter(handle,fieldnames=fields); writer.writeheader(); writer.writerows(new_rows)
@@ -356,6 +407,7 @@ def change_objects(project, dataset_id, tile_name, object_ids, expected_signatur
             run['mask_corrections'] = run.get('mask_corrections',[])+[operation]
         summary = dict(status='completed',objects=len(new_rows),csv_path=str(target/source.name),tile_name=tile_name,
                        mask_operation=action,deleted_count=len(selected) if deleting else 0)
+        summary.update({k: run[k] for k in ('polygon_profile', 'annotation_signature') if k in run})
         if keep_separate:
             summary['changed_object_ids'] = changed_ids
         elif not deleting:
@@ -373,6 +425,9 @@ def change_objects(project, dataset_id, tile_name, object_ids, expected_signatur
         metadata = {int(r['row']['Object_ID']):dict(mask_origin=source_kind, input_image_sha256=context['input_hash'],
                     input_validity_sha256=context['validity_hash'], input_variant='active', shape_reviewed=False,
                     ambiguous_crossing=None) for r in replacements}
+        if action == 'add_object':
+            metadata[new_id].update(polygon_profile=operation['polygon_profile'],
+                                    rasterization=operation['rasterization'])
         record_lineage(project, dataset, staged, run, tile_name, objects, labels['labels'], identity,
                        relations, metadata, source.name)
         if replacements:

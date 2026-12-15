@@ -20,10 +20,23 @@ from src.object_classes import OBJECT_CLASS_CATALOG, CLASS_CATALOG_VERSION
 from src.default_settings import ANNOTATION_DEFAULTS
 from .i18n import tr, register_translations
 from .project import atomic_json, timestamp
+from .project_ownership import has_project_marker, require_owned_path
+from .export_safety import publish_new, require_new_export
 from .segmentation_feedback import ContentStore, FeedbackHistory, image_key, mask_key
-from .storage_names import filesystem_path, readable_name, version_path
+from .storage_names import filesystem_path, readable_name
+from .training_versions import (
+    historical_warning, next_draft, pending_revision, require_recorded_heads, require_revision,
+    require_single_history, revision as draft_revision,
+)
 
 MICROSCOPY_WORKFLOW = 'microscopy_2d'
+
+
+def _standalone_draft(path):
+    """Only an independent copy, outside any live project, can be imported by saving."""
+    return (path.parent.parent.parent.name.casefold() != 'annotations'
+            and path.resolve() == path
+            and not any(has_project_marker(parent) for parent in (path, *path.parents)))
 
 
 def annotation_workflow_folder(context) -> str:
@@ -196,7 +209,12 @@ class AnnotationSession:
         self._undo = []
         self._redo = []
         self.saved_path = None
+        self._standalone_source = None
+        self.recovery_warning = ''
+        self._draft_revision = None
+        self._continued_from = None
         self._pending_history = None
+        self._pending_peer = None
         self.relocation_history = []
 
     @property
@@ -362,30 +380,33 @@ class AnnotationSession:
 
     def create_object(self, mask=None, points=None, provenance=None):
         """Create an unreviewed object from exact pixels or a simple contour."""
+        contour = None
         if mask is None:
             mask = np.zeros(self.image.shape, bool)
             if points is not None:
-                from .image_polygon import contour_geometry
-                from skimage.measure import points_in_poly
+                from src.polygon_geometry import edge_mask, validate_polygon
                 p = np.asarray(points, dtype=float)
                 h, w = mask.shape
                 if (p.ndim != 2 or p.shape[1:] != (2,) or not 3 <= len(p) <= 2000
                         or not np.isfinite(p).all() or (p < 0).any()
-                        or (p[:, 0] > w).any() or (p[:, 1] > h).any()
-                        or contour_geometry([tuple(v) for v in p], True)[1] is None):
+                        or (p[:, 0] > w).any() or (p[:, 1] > h).any()):
                     raise ValueError(tr('Invalid object contour.'))
+                p = validate_polygon(p)
                 x0, y0 = np.floor(p.min(axis=0)).astype(int)
                 x1, y1 = np.ceil(p.max(axis=0)).astype(int)
-                for y in range(y0, y1, 128):
-                    yy, xx = np.mgrid[y:min(y + 128, y1), x0:x1]
-                    mask[y:min(y + 128, y1), x0:x1] = points_in_poly(
-                        np.column_stack((xx.ravel() + .5, yy.ravel() + .5)), p).reshape(xx.shape)
+                mask[y0:y1, x0:x1] = edge_mask(p, (y1-y0, x1-x0), origin=(x0, y0))
+                if not mask.any():
+                    raise ValueError(tr('The training object is empty or outside valid pixels.'))
+                contour = dict(polygon_profile='pixel_edges', coordinate_space='region_pixel_edges',
+                               rasterization='half_open_pixel_centres_v1', points=p.tolist())
         mask = _bool_array(mask)
         if mask.shape != self.image.shape:
             raise ValueError(tr('Training masks must use the native region grid.'))
         if np.any(mask & ~self.valid):
             raise ValueError(tr('The training object is empty or outside valid pixels.'))
         metadata = _json_provenance({'origin':'manual'} if provenance is None else provenance)
+        if contour is not None:
+            metadata['contour'] = contour
         self._remember()
         ident = self._insert_object(mask, metadata)
         self._revision(self.objects[ident], 'object_created', origin=metadata.get('origin', 'unknown'))
@@ -819,12 +840,90 @@ class AnnotationSession:
                     class_catalog_version=CLASS_CATALOG_VERSION, time=timestamp(),
                     objects=[dict({k:deepcopy(v) for k,v in obj.items() if k not in ('mask','mask_sha256')},
                                   mask_sha256=_mask_hash(obj['mask'])) for obj in self.objects.values()])
+        if self._continued_from:
+            document['continued_from'] = self._continued_from
         if self.relocation_history:
             document['relocation_history'] = deepcopy(self.relocation_history)
         return document
 
+    def require_current_draft(self):
+        """A previous version may be inspected without becoming publishable."""
+        self._require_local_draft()
+        if self.saved_path:
+            self._require_history(Path(self.saved_path).parent)
+
+    def _require_history(self, folder):
+        fingerprints = {self.image_fingerprint}
+        for item in self.relocation_history:
+            fingerprints.add(item['previous_image_fingerprint'])
+        require_single_history(folder, self.context, fingerprints,
+                               expected_id=self.id if self.saved_path else None)
+
+    def _require_local_draft(self):
+        if self.recovery_warning:
+            raise ValueError(self.recovery_warning)
+        if self._draft_revision is not None:
+            require_revision(Path(self.saved_path).parent, self._draft_revision, self.context)
+
+    def continue_from_review(self, project):
+        """Record an explicitly confirmed recovery as a new immutable version."""
+        warning = self.recovery_warning
+        if not warning:
+            raise ValueError(tr('Invalid training annotation format.'))
+        self.recovery_warning = ''
+        self._continued_from = Path(self.saved_path).name
+        try:
+            return self.save(project)
+        except Exception:
+            # Once published this is the confirmed new version, not the older preview.
+            # Keep its original continued_from and let Save complete the pending event.
+            if not self.history_pending:
+                self.recovery_warning = warning
+            raise
+
+    def _require_draft_owner(self, project, *, importing=False):
+        project.require_current()
+        if self.saved_path:
+            # Preserve the extended Windows spelling used by long draft paths.
+            workspace = Path(project.workspace)
+            root = filesystem_path(workspace / 'annotations')
+            path = filesystem_path(self.saved_path)
+            if not path.is_relative_to(root):
+                if importing and self._standalone_source == path and _standalone_draft(path):
+                    return None
+                raise ValueError(tr('Open a saved annotation inside the selected project.'))
+            require_owned_path(project, workspace / 'annotations' / path.relative_to(root))
+            return require_recorded_heads(project, path.parent, self.context)
+
+    @property
+    def history_pending(self):
+        return self._pending_history is not None or self._pending_peer is not None
+
+    def save_peer(self, project, peer):
+        """Keep a published second draft alive until its history entry is durable."""
+        try:
+            peer.save(project)
+        except Exception:
+            if peer.history_pending:
+                self._pending_peer = (peer, self._manifest_state())
+            raise
+
     def save(self, project):
         """Publish an immutable draft version inside the selected project."""
+        recorded = self._require_draft_owner(project, importing=True)
+        self.require_current_draft()
+        if self._pending_peer is not None:
+            # The first draft already exists. Retry the missing history before any new version.
+            from .training_pair import read_tile_peer
+            peer, saved_state = self._pending_peer
+            # Ctrl+S and close can also resume a pair, without visiting the transfer button.
+            current = read_tile_peer(project, self)
+            if current.id != peer.id or current.image_fingerprint != peer.image_fingerprint:
+                raise ValueError(tr('The image changed. Reopen the region.'))
+            peer.save(project)
+            self._pending_peer = None
+            if self._manifest_state() == saved_state:
+                return Path(self.saved_path)
         if self._pending_history is not None:
             details = self._pending_history
             if any(e.get('action') == 'save_training_annotation' and e.get('path') == details['path']
@@ -834,15 +933,26 @@ class AnnotationSession:
                 project.add_history('save_training_annotation', **details)
             self._pending_history = None
             if self._manifest_state() == self._published_state:
+                self._continued_from = None
                 return Path(details['path'])
         name = readable_name(self.context.get('tile_name') or self.context.get('source_name') or self.context.get('source_id') or 'Region')
         folder = Path(project.workspace)/'annotations'/name/annotation_workflow_folder(self.context)
-        target = version_path(filesystem_path(folder), 'Annotation')
+        require_owned_path(project, folder)
+        if recorded is None:
+            self._require_history(folder)
+            recorded = require_recorded_heads(project, folder, self.context)
+        blobs = require_owned_path(project, Path(project.workspace)/'segmentation_feedback'/'blobs')
+        target = next_draft(filesystem_path(folder), recorded)
+        published = folder / target.name
+        details = dict(annotation_id=self.id, path=str(published), source_id=self.context.get('source_id'),
+                       objects=len(self.objects))
+        if self._continued_from:
+            details['continued_from'] = self._continued_from
         target.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='.annotation_', dir=target.parent) as temporary:
             staged = Path(temporary)/'draft'
             staged.mkdir()
-            store = ContentStore(Path(project.workspace)/'segmentation_feedback'/'blobs')
+            store = ContentStore(blobs)
             native_key = store.link_image(self.image, staged/'image.tif')
             head = self.feedback.stage(store, staged, session_id=self.id, native_key=native_key,
                                        valid_key=self.feedback.mask(self.valid))
@@ -850,31 +960,32 @@ class AnnotationSession:
             masks.update({'proposal_'+item['id']:item['mask'] for item in self.pending_proposals})
             np.savez_compressed(staged/'masks.npz', ignore=self.ignore, valid=self.valid, **masks)
             manifest = self._manifest()
+            state = self._manifest_state(manifest)
             manifest.update(feedback_sha256=head, native_image_sha256=native_key)
             atomic_json(staged/'annotation.json', manifest)
-            while True:
-                try:
-                    os.rename(staged, target)
-                    break
-                except OSError:
-                    if not target.exists():
-                        raise
-                    target = version_path(target.parent, 'Annotation')
-        self.feedback.published(store, head)
-        target = folder/target.name
-        self.saved_path = str(target)
-        details = dict(annotation_id=self.id, path=str(target), source_id=self.context.get('source_id'),
-                       objects=len(self.objects))
-        try:
-            project.add_history('save_training_annotation', **details)
-        except Exception:
+            expected = pending_revision(folder, target, staged)
+            self._require_local_draft()
+            self._require_history(folder)
+            project.require_current()
+            require_owned_path(project, published)
+            os.rename(staged, target)
+            # Any subsequent failure must leave the exact publication available for a verified retry.
             self._pending_history = details
-            self._published_state = self._manifest_state()
-            raise
-        return target
+            self._published_state = state
+            self.saved_path = details['path']
+            self._standalone_source = None
+            self._draft_revision = expected
+            self.feedback.published(store, head)
+        if draft_revision(folder) != expected:
+            raise ValueError(tr('The saved drafts changed. Reopen the region before continuing.'))
+        project.add_history('save_training_annotation', **details)
+        self._pending_history = None
+        self._published_state = None
+        self._continued_from = None
+        return published
 
-    def _manifest_state(self):
-        doc = self._manifest()
+    def _manifest_state(self, manifest=None):
+        doc = self._manifest() if manifest is None else manifest.copy()
         doc.pop('time')
         return doc, len(self.feedback.events), tuple(self.feedback.false_positives)
 
@@ -970,6 +1081,10 @@ class AnnotationSession:
                 raise ValueError(tr('Invalid training annotation format.'))
             session.selected_id = doc.get('selected_id') if doc.get('selected_id') in session.objects else next(iter(session.objects), None)
             session.saved_path = str(display_path)
+            if workspace is None and image is None and valid is None and context is None and _standalone_draft(path):
+                session._standalone_source = path
+            session._draft_revision = draft_revision(display_path.parent)
+            session.recovery_warning = historical_warning(display_path, doc)
             return session
 
     def _load_review_fields(self, obj, *, new_feedback):
@@ -1067,12 +1182,26 @@ class AnnotationSession:
             result.append(item)
         return result
 
-    def export(self, destination):
+    def export(self, destination, *, project=None):
         """Export uint32 instances, stable class mapping, exact image and unknown mask."""
-        target = Path(destination).resolve()
-        if target.exists():
-            raise ValueError(tr('The export destination already exists. Choose a new folder.'))
+        self.require_current_draft()
+        if project is not None:
+            self._require_draft_owner(project)
+        target = require_new_export(destination, project=project, source=self.saved_path)
         target.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='.training_export_', dir=target.parent) as temporary:
+            staged = Path(temporary)/'export'
+            count = self._stage_export(staged)
+            self.require_current_draft()
+            if project is not None:
+                self._require_draft_owner(project)
+            publish_new(staged, target, project=project, source=self.saved_path)
+        return dict(path=str(target), objects=count, complete=self.complete)
+
+    def _stage_export(self, staged):
+        """Write a region inside its caller's private transaction directory."""
+        # The caller already checked sibling histories for this region or the full dataset.
+        self._require_local_draft()
         instances = np.zeros(self.image.shape, np.uint32)
         selected = [obj for obj in self.objects.values() if obj['reviewed']]
         rows = []
@@ -1086,28 +1215,25 @@ class AnnotationSession:
         unknown = (~self.valid) | self.ignore
         if not self.complete:
             unknown |= instances == 0
-        with tempfile.TemporaryDirectory(prefix='.training_export_', dir=target.parent) as temporary:
-            staged = Path(temporary)/'export'
-            staged.mkdir()
-            tifffile.imwrite(staged/'image.tif', self.image, metadata={'axes': 'YX'})
-            tifffile.imwrite(staged/'instances.tif', instances, metadata={'axes': 'YX'})
-            tifffile.imwrite(staged/'ignore.tif', self.ignore.astype(np.uint8), metadata={'axes': 'YX'})
-            tifffile.imwrite(staged/'valid.tif', self.valid.astype(np.uint8), metadata={'axes': 'YX'})
-            tifffile.imwrite(staged/'unknown.tif', unknown.astype(np.uint8), metadata={'axes': 'YX'})
-            with (staged/'objects.csv').open('w', newline='', encoding='utf8') as handle:
-                writer = csv.DictWriter(handle, fieldnames=['instance_id','object_id','class_id','object_number','object_name'])
-                writer.writeheader()
-                writer.writerows(rows)
-            manifest = self._manifest()
-            manifest.update(format='solodata-instance-tiff-v1', instance_dtype='uint32',
-                            background_instance_id=0, background_requires_complete_region=True,
-                            shape_complete=self.complete and self.shape_complete,
-                            instances=rows, class_catalog=list(OBJECT_CLASS_CATALOG),
-                            proposals=[],
-                            objects=[dict(item, reviewed=True) for item in manifest['objects'] if item['reviewed']])
-            atomic_json(staged/'manifest.json', manifest)
-            os.replace(staged, target)
-        return dict(path=str(target), objects=len(rows), complete=self.complete)
+        staged.mkdir(parents=True)
+        tifffile.imwrite(staged/'image.tif', self.image, metadata={'axes': 'YX'})
+        tifffile.imwrite(staged/'instances.tif', instances, metadata={'axes': 'YX'})
+        tifffile.imwrite(staged/'ignore.tif', self.ignore.astype(np.uint8), metadata={'axes': 'YX'})
+        tifffile.imwrite(staged/'valid.tif', self.valid.astype(np.uint8), metadata={'axes': 'YX'})
+        tifffile.imwrite(staged/'unknown.tif', unknown.astype(np.uint8), metadata={'axes': 'YX'})
+        with (staged/'objects.csv').open('w', newline='', encoding='utf8') as handle:
+            writer = csv.DictWriter(handle, fieldnames=['instance_id','object_id','class_id','object_number','object_name'])
+            writer.writeheader()
+            writer.writerows(rows)
+        manifest = self._manifest()
+        manifest.update(format='solodata-instance-tiff-v1', instance_dtype='uint32',
+                        background_instance_id=0, background_requires_complete_region=True,
+                        shape_complete=self.complete and self.shape_complete,
+                        instances=rows, class_catalog=list(OBJECT_CLASS_CATALOG),
+                        proposals=[],
+                        objects=[dict(item, reviewed=True) for item in manifest['objects'] if item['reviewed']])
+        atomic_json(staged/'manifest.json', manifest)
+        return len(rows)
 
     @classmethod
     def import_export(cls, path):

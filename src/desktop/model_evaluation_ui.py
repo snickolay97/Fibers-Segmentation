@@ -3,12 +3,12 @@
 from collections import Counter
 import json
 from pathlib import Path
-import os
 import shutil
 import tempfile
 
 from src.object_classes import OBJECT_CLASS_CATALOG
 from src.default_settings import MODEL_DEFAULTS
+from .export_safety import publish_new, require_new_export
 from .help import attach_help, help_label
 from .i18n import get_language, tr
 from .input_safety import install_parameter_wheel_guard
@@ -912,19 +912,20 @@ class ModelEvaluationPage(QtWidgets.QWidget):
         if target.suffix.casefold() != '.joblib':
             QtWidgets.QMessageBox.warning(self, tr('Save selected model…'), tr('Use the .joblib extension.'))
             return
-        target = target.resolve()
         report_root = (Path(self.window.project.workspace) / 'model_evaluations').resolve()
-        if report_root in target.parents:
+        if report_root in target.resolve().parents:
             QtWidgets.QMessageBox.warning(self, tr('Save selected model…'),
                                           tr('Choose a destination outside saved evaluation folders.'))
             return
         try:
+            project = self.window.project
+            target = require_new_export(target, project=project, extension='joblib')
             with tempfile.TemporaryDirectory(prefix='.model_', dir=target.parent) as temp:
                 staged = Path(temp) / target.name
                 shutil.copyfile(source, staged)
-                os.replace(staged, target)
+                publish_new(staged, target, project=project)
             self.status.setText(tr('Model saved.'))
-        except OSError as exc:
+        except (ValueError, OSError) as exc:
             QtWidgets.QMessageBox.warning(self, tr('Save selected model…'), str(exc))
 
     def _update_error_filter(self, *_):

@@ -156,10 +156,16 @@ class ResultWorkbookExportTests(unittest.TestCase):
 
     def test_failed_publish_preserves_previous_export_and_cleans_staging(self):
         self.target.write_bytes(b'previous export')
-        with patch('src.desktop.result_exports.os.replace', side_effect=OSError('test publish failure')):
+        with self.assertRaises(ValueError):
+            self.export()
+        previous = self.target
+        self.target = self.root / 'new.xlsx'
+        with patch('src.desktop.result_exports.publish_new', side_effect=OSError('test publish failure')) as publish:
             with self.assertRaises(OSError):
                 self.export()
-        self.assertEqual(self.target.read_bytes(), b'previous export')
+            publish.assert_called_once()
+        self.assertFalse(self.target.exists())
+        self.assertEqual(previous.read_bytes(), b'previous export')
         self.assertFalse(list(self.root.glob('.excel_*')))
 
 
@@ -170,12 +176,12 @@ class TrainingExportDialogTests(unittest.TestCase):
         from src.desktop.main_window import MainWindow
         from src.desktop.qt import QtWidgets
         dataset = {'name': 'sample'}
-        owner = SimpleNamespace(_require_dataset=lambda: dataset, _log=Mock(), _error=Mock())
+        owner = SimpleNamespace(project=object(), _require_dataset=lambda: dataset, _log=Mock(), _error=Mock())
         with patch.object(QtWidgets.QFileDialog, 'getSaveFileName', return_value=('training', 'Excel (*.xlsx)')):
             with patch('src.desktop.result_exports.export_training_workbook',
                        return_value={'rows': 1, 'path': 'training.xlsx'}) as exporter:
                 MainWindow.export_training_results(owner)
-        exporter.assert_called_once_with(dataset, 'training.xlsx')
+        exporter.assert_called_once_with(dataset, 'training.xlsx', project=owner.project)
         owner._error.assert_not_called()
 
 

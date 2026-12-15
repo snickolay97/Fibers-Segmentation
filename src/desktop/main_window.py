@@ -15,6 +15,7 @@ from .branding import app_icon
 from .input_safety import install_parameter_wheel_guard
 from .parameter_inputs import ParameterSpinBox, ParameterDoubleSpinBox
 from .source_options import calibration_mode
+from .calibration_text import UINT16_NOTICE
 from .i18n import tr, get_language, set_language, register_translations
 from .help import attach_help, help_label
 from .channel_composite_dialog import ChannelCompositeDialog
@@ -33,14 +34,16 @@ from .parameter_reference import parameter_entry
 from .model_evaluation_ui import ModelEvaluationPage
 from .object_prediction_ui import PredictionReviewDialog, PredictionSetupDialog
 from .segmentation_review import SegmentationReview
+from .contour_import import ContourImportDialog, annotation_status
 from .analysis_page import AnalysisPage
 from .mask_measurement_tab import MeasurementTab
 from .object_workspace import (ObjectWorkspace, MASKS, CLASSES, FEATURES, GALLERY,
                                OBJECTS, RESULTS, MODELS, row_key)
 from . import black_tile_text
 from .tile_edit import TileEditContext
+from .editor_sessions import EditorSession, confirm_tile, prepare_transition, retire_editors
 from .image_ruler import measurement_ruler_scale, tile_ruler_scale
-from .editor_preferences import read_profile, write_profile
+from .editor_preferences import read_factory_profile, read_profile, write_factory_profile, write_profile
 from .settings_dialog import SettingsDialog
 from .database_dialog import DatabaseDialog
 from .project_archive import restore_project_archive, save_project_archive
@@ -51,6 +54,7 @@ from src.tile_edits import tile_artifact_path
 
 _PREVIEW_TEXT = {
     'Edit selected tile…': ('Редактировать выбранный тайл…', 'עריכת האריח הנבחר…'),
+    'Preview tile': ('Просмотр тайла', 'תצוגה מקדימה של האריח'),
     'Saved pixels': ('Пиксели файла', 'פיקסלים מהקובץ'),
     'Automatic': ('Авто', 'אוטומטי'),
     'Measurement settings': ('Настройки измерений', 'הגדרות מדידה'),
@@ -73,9 +77,9 @@ _PREVIEW_TEXT = {
         'Для этого тайла нет сохранённой маски принадлежности.', 'אין מסכת שיוך שמורה לאריח זה.'),
     'Select a TIFF to view its source channel.': (
         'Выберите TIFF, чтобы увидеть исходный канал.', 'בחרו TIFF כדי להציג את ערוץ המקור.'),
-    'Calculate the preview to see filtering and the protective mask.': (
-        'Рассчитайте предпросмотр, чтобы увидеть фильтрацию и защитную маску.',
-        'חשבו את התצוגה המקדימה כדי לראות את הסינון ואת מסכת ההגנה.'),
+    'Click Preview selected TIFF to see filtering and the protective mask.': (
+        'Нажмите «Предпросмотр выбранного TIFF», чтобы увидеть фильтрацию и защитную маску.',
+        'לחצו על ״תצוגה מקדימה של ה־TIFF הנבחר״ כדי לראות את הסינון ואת מסכת ההגנה.'),
     'Saved preview. Recalculate after changing the channel, plane or filters.': (
         'Сохранённый предпросмотр. После смены канала, плоскости или фильтров пересчитайте его.',
         'תצוגה מקדימה שמורה. חשבו אותה מחדש לאחר שינוי הערוץ, המישור או המסננים.'),
@@ -200,7 +204,7 @@ _STAGES = {
     'add_sources': 'Adding TIFFs', 'sources': 'Adding TIFFs',
     "prepare": tr("Подготовка"), "extract": tr("Измерения"), "overview": tr("Обзорная карта"),
     "preview": tr("Предпросмотр"), "connect": tr("Подключение набора"), "pick_tile": tr("Выбор тайла"),
-    "import_labels": tr("Импорт разметки"), "loading": tr("Чтение TIFF"),
+    "import_labels": tr("Импорт разметки"), "discard_pending_labels": "Discard import", "loading": tr("Чтение TIFF"),
     "preprocessing": tr("Фильтрация"), "slicing": tr("Нарезка"),
     "preprocess": tr("Фильтрация"), "load": tr("Чтение TIFF"), "features": tr("Измерения"),
     "validation": tr("Проверка набора"), "proposals": tr("Поиск границ"), "components": tr("Защитные компоненты"),
@@ -258,11 +262,21 @@ class MainWindow(QtWidgets.QMainWindow):
         self._apply_language_direction()
         self._font_family = configure_font()
         # The entry point constructs the durable project before opening the UI.
-        from .project import Project
+        from .project import Project, ProjectRevisionError
         from . import service
         self.Project, self.service, self.project = Project, service, project
         self._project_lock = self._lock_project(project)
+        self._training_dialog = None
+        self._transitioning = False
+        self._reload_required = False
         try:
+            # A caller may reopen a project by handing back the detached object.
+            # Only a fresh read under this lock can supply new write authority.
+            try:
+                project.require_current()
+            except ProjectRevisionError:
+                self.project = project = Project.load(project.path)
+            self._editor_session = EditorSession(self)
             self._recovery_report = recover_project_settings(project)
         except Exception:
             self._project_lock.unlock()
@@ -306,9 +320,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self._black_scan_attempts = set()
         self._settings_loading = False
         self._editor_profile = read_profile(self.preferences)
+        self._factory_profile = read_factory_profile(self.preferences)
         self._help_center = None
         self._settings_notice_dismissed = False
-        self._saved_settings_snapshot = dict(project.settings)
+        self._saved_settings_snapshot = (dict(project.settings), calibration_mode(project))
         self._draft_settings = PipelineSettings.from_dict(project.settings).to_dict()
         self._calibration_mode = calibration_mode(project)
         self._manual_calibration = project.settings.get('pixel_size_um')
@@ -353,7 +368,7 @@ class MainWindow(QtWidgets.QMainWindow):
             'new_project': 'new', 'open_project': 'open', 'save_project': 'save', 'open_settings': 'levels',
             'add_sources': 'new', 'connect_dataset': 'open', 'preview_source': 'zoom_in',
             'open_channel_composite': 'compare', 'open_preparation_resolution': 'enlarge',
-            'edit_selected_tile': 'edit',
+            'edit_selected_tile': 'edit', 'preview_selected_tile': 'zoom_in',
             'open_source_viewer': 'enlarge', 'prepare_sources': 'run', 'extract_features': 'run',
             'open_pixel_segmentation': 'edit', 'open_result_tile': 'enlarge',
             'edit_result_mask': 'edit',
@@ -380,6 +395,15 @@ class MainWindow(QtWidgets.QMainWindow):
         """Change presentation only; scientific settings and identifiers stay stable."""
         if language not in ("en", "ru", "he") or language == self.language or self.process is not None:
             return
+        editors = prepare_transition(self)
+        if editors is None:
+            return
+        try:
+            if not self._reload_required:
+                self._persist_settings(skip_invalid=True)
+        except Exception as error:
+            self._error(error)
+            return
         source_checks = {self.source_table.item(row, 0).data(QtCore.Qt.ItemDataRole.UserRole):
                          self.source_table.item(row, 0).checkState() for row in range(self.source_table.rowCount())}
         state = dict(page=self.sidebar.currentRow(), tile_search=self.tile_search.text(),
@@ -404,7 +428,8 @@ class MainWindow(QtWidgets.QMainWindow):
                      tile=self._selected_tile.get("id") if self._selected_tile else None,
                      draft=self.collect_settings(), source_row=self.source_table.currentRow(), log=self.log.toPlainText(),
                      log_visible=self.show_log.isChecked(), elapsed=self.elapsed_label.text())
-        self._persist_settings(skip_invalid=True)
+        retire_editors(self, editors)
+        self._editor_session = EditorSession(self)
         self._save_panel_layouts(dispose=True)
         self.language = language
         status = self.findChild(QtWidgets.QStatusBar)
@@ -484,6 +509,9 @@ class MainWindow(QtWidgets.QMainWindow):
         language = self.language_combo.currentData()
         if language and language != self.language:
             self.set_language(language)
+            if self.language != language:
+                with QtCore.QSignalBlocker(self.language_combo):
+                    self.language_combo.setCurrentIndex(self.language_combo.findData(self.language))
 
     def _form_row(self, form, title, field, key):
         label = QtWidgets.QWidget()
@@ -504,37 +532,59 @@ class MainWindow(QtWidgets.QMainWindow):
             raise ProjectLockError(tr("Этот проект уже открыт в другом окне SoLoData. Закройте его или выберите другой проект."))
         return lock
 
-    def _switch_project(self, project):
+    def _switch_project(self, project, *, editors=None):
         """Acquire and validate the next project before releasing the current one."""
         from .project import LAST_PROJECT_KEY
-        if Path(project.path).resolve() == Path(self.project.path).resolve():
-            self.preferences.setValue(LAST_PROJECT_KEY, self.project.path)
-            return
-        candidate_lock = self._lock_project(project)
+        if self.process is not None or self._transitioning:
+            return False
+        same = Path(project.path).resolve() == Path(self.project.path).resolve()
+        candidate_lock = self._project_lock if same else self._lock_project(project)
         try:
-            self._persist_settings(skip_invalid=True)
+            if editors is None:
+                editors = prepare_transition(self)
+            if editors is None:
+                if not same:
+                    candidate_lock.unlock()
+                return False
+            if not same and not self._reload_required:
+                self._persist_settings(skip_invalid=True)
+            # A same-path retry must use the bytes on disk under the retained lock.
+            project = self.Project.load(project.path)
             recovery_report = recover_project_settings(project)
+            project.recover_interrupted()
+            storage_report = self._migrate_storage(project)
+            project.require_current()
         except Exception:
-            candidate_lock.unlock()
+            if not same:
+                candidate_lock.unlock()
             raise
-        self._project_lock.unlock()
+        retire_editors(self, editors)
+        self.project.block_writes()
+        if not same:
+            self._project_lock.unlock()
         self.project, self._project_lock = project, candidate_lock
+        self._editor_session = EditorSession(self)
+        self._reload_required = False
+        self.pages.setEnabled(True)
+        self.archive_action.setEnabled(True)
+        self.statusBar().clearMessage()
         self._black_scan_attempts.clear()
         self._recovery_report = recovery_report
         self._recovery_logged = False
-        self._saved_settings_snapshot = dict(project.settings)
+        self._saved_settings_snapshot = (dict(project.settings), calibration_mode(project))
         self._draft_settings = PipelineSettings.from_dict(project.settings).to_dict()
         self._calibration_mode = calibration_mode(project)
         self.calibration_mode_combo.blockSignals(True)
         self.calibration_mode_combo.setCurrentIndex(self.calibration_mode_combo.findData(self._calibration_mode))
         self.calibration_mode_combo.blockSignals(False)
         self._settings_notice_dismissed = False
-        self.project.recover_interrupted()
-        self._storage_report = self._migrate_storage(project)
+        self._storage_report = storage_report
         self._reset_preparation_previews()
         self.refresh_project()
         self._show_recovery_notice()
         self.preferences.setValue(LAST_PROJECT_KEY, self.project.path)
+        self._set_busy(False)
+        return True
 
     @staticmethod
     def _note(text):
@@ -783,7 +833,8 @@ class MainWindow(QtWidgets.QMainWindow):
         return workspace
 
     def _update_analysis_target(self, *_):
-        self.open_analysis_object.setEnabled(not self._busy and bool(row_key(self.analytics.table.selected_row())))
+        self.open_analysis_object.setEnabled(not self._busy and bool(self.results_table.source_path)
+                                             and bool(row_key(self.analytics.table.selected_row())))
 
     def _workspace_key(self, row):
         # Preserve the persisted gallery docks under their original key.
@@ -878,14 +929,14 @@ class MainWindow(QtWidgets.QMainWindow):
             menu.addSeparator()
         menu.addAction(tr("Explain this parameter"), lambda: self.show_help(key))
         action = menu.addAction(tr("Use factory default"), lambda: self._restore_parameter(key))
-        action.setEnabled(not self._busy)
+        action.setEnabled(not self._busy and self.collect_settings()[key] != self._factory_profile['processing'][key])
         menu.exec(widget.mapToGlobal(position))
 
     def _restore_parameter(self, key):
         if self._busy:
             return
         values = self.collect_settings()
-        values[key] = FACTORY_DEFAULTS[key]
+        values[key] = self._factory_profile['processing'][key]
         self._load_settings(values)
 
     def _settings_changed(self, *_):
@@ -907,6 +958,9 @@ class MainWindow(QtWidgets.QMainWindow):
             return []
         from src.app_settings import inspect_settings
         values = self.collect_settings()
+        self.restore_defaults_action.setEnabled(not self._busy and (
+            values != self._factory_profile['processing']
+            or self._calibration_mode != self._factory_profile['calibration_mode']))
         end_range = search_window_end_range(values['target_size'])
         shift_limits = straight_shift_limits(values['target_size'], values['search_window_end'])
         end_field = self._settings_fields['search_window_end']
@@ -920,7 +974,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 field.setProperty("invalidSetting", key in invalid)
                 field.style().unpolish(field)
                 field.style().polish(field)
-        self.save_button.setEnabled(not issues and not self._busy)
+        self.save_button.setEnabled(not issues and not self._busy and not self._reload_required)
         self.project_save_action.setEnabled(self.save_button.isEnabled())
         if issues:
             self._active_setting_issue = issues[0]['field']
@@ -988,54 +1042,61 @@ class MainWindow(QtWidgets.QMainWindow):
         if (skip_invalid and values == PipelineSettings.from_dict(self.project.settings).to_dict()
                 and self._calibration_mode == calibration_mode(self.project)):
             return True
-        self.project.settings = values
-        self.project._extra_fields['calibration_mode'] = self._calibration_mode
-        self.project.save()
-        self._saved_settings_snapshot = dict(values)
+        self._save_processing_settings(values, self._calibration_mode)
         return True
+
+    def _save_processing_settings(self, values, mode):
+        """Commit the calibration mode with its value, or retain the previous pair."""
+        previous = self.project.settings, self.project._extra_fields.copy()
+        self.project.settings = values
+        self.project._extra_fields['calibration_mode'] = mode
+        try:
+            self.project.save()
+        except Exception:
+            self.project.settings, self.project._extra_fields = previous
+            raise
+        self._saved_settings_snapshot = (dict(values), mode)
 
     def restore_factory_settings(self):
         if not self._busy:
-            self._load_settings(dict(FACTORY_DEFAULTS))
+            self._load_processing_settings(self._factory_profile['processing'],
+                                           self._factory_profile['calibration_mode'])
             self.statusBar().showMessage(tr('Factory defaults restored. They apply to future processing.'), 8000)
 
     def restore_saved_settings(self):
         if not self._busy:
-            self._calibration_mode = calibration_mode(self.project)
-            self.calibration_mode_combo.blockSignals(True)
-            self.calibration_mode_combo.setCurrentIndex(self.calibration_mode_combo.findData(self._calibration_mode))
-            self.calibration_mode_combo.blockSignals(False)
-            self._load_settings(PipelineSettings.from_dict(self._saved_settings_snapshot).to_dict())
+            values, mode = self._saved_settings_snapshot
+            self._load_processing_settings(PipelineSettings.from_dict(values).to_dict(), mode)
             self.statusBar().showMessage(tr('Saved settings restored.'), 8000)
+
+    def _load_processing_settings(self, values, mode):
+        self._calibration_mode = mode
+        with QtCore.QSignalBlocker(self.calibration_mode_combo):
+            self.calibration_mode_combo.setCurrentIndex(self.calibration_mode_combo.findData(mode))
+        self._load_settings(values)
 
     def open_settings(self):
         if self._busy:
             return
         profile = read_profile(self.preferences)
-        dialog = SettingsDialog(self, self.collect_settings(), self._calibration_mode, profile)
+        dialog = SettingsDialog(self, self.collect_settings(), self._calibration_mode, profile, self._factory_profile)
         accepted = dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted
         draft, remember = dialog.result_values, dialog.personal.isChecked()
+        save_factory = dialog.save_factory.isChecked()
         ui_scale, cursor = dialog.ui_scale.currentData(), dialog.drawing_cursor.currentData()
         dialog.deleteLater()
         if not accepted:
             return
         mode = draft['calibration_mode']
-        prior_settings = self.project.settings
-        prior_extra = self.project._extra_fields.copy()
-        self.project.settings = draft['processing']
-        self.project._extra_fields['calibration_mode'] = mode
         try:
-            self.project.save()
+            self._save_processing_settings(draft['processing'], mode)
         except (OSError, ValueError) as error:
-            self.project.settings = prior_settings
-            self.project._extra_fields = prior_extra
             self._error(error)
             return
-        self._saved_settings_snapshot = dict(draft['processing'])
-        self._calibration_mode = mode
-        with QtCore.QSignalBlocker(self.calibration_mode_combo):
-            self.calibration_mode_combo.setCurrentIndex(self.calibration_mode_combo.findData(mode))
-        self._load_settings(draft['processing'])
+        if save_factory:
+            write_factory_profile(self.preferences, draft['processing'], mode)
+            self._factory_profile = read_factory_profile(self.preferences)
+        self._load_processing_settings(draft['processing'], mode)
         profile.update(tile=draft['tile'], mask=draft['mask'])
         if remember:
             profile.update(processing=draft['processing'], calibration_mode=mode)
@@ -1079,6 +1140,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.source_table.verticalHeader().setVisible(False)
         self.source_table.horizontalHeader().setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.Stretch)
         self.source_table.itemSelectionChanged.connect(self._source_selected)
+        self.source_table.itemChanged.connect(self._update_uint16_notice)
         attach_help(self.source_table, "source_selection")
         self.source_table.horizontalHeaderItem(0).setToolTip(self.source_table.toolTip())
         actions.addWidget(help_label("source_selection"))
@@ -1258,6 +1320,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.preview_tabs.addTab(self.filtered_preview, tr("Фильтрация"))
         self.preview_tabs.addTab(self.protective_preview, tr("Защитная маска"))
         self.preparation_views = (self.input_preview, self.filtered_preview, self.protective_preview)
+        for field in ('channel', 'plane'):
+            self._settings_fields[field].valueChanged.connect(self._preview_plane_changed)
         for index, (view, key) in enumerate(zip(self.preparation_views, ('prep_source', 'prep_filtering', 'prep_mask'))):
             view.set_view_help(key)
             view.resolution_action = lambda i=index: self.open_preparation_resolution(i)
@@ -1303,6 +1367,10 @@ class MainWindow(QtWidgets.QMainWindow):
         workspace.finish_layout(default_widths={'settings': 355, 'images': 750})
         layout.addWidget(workspace, 1)
         layout.addWidget(self._note(tr('Preview processes the whole selected TIFF before reducing it for display. It can take time; unchanged completed previews are reused.')))
+        self.uint16_notice = self._note(tr(UINT16_NOTICE))
+        self.uint16_notice.setObjectName('uint16Notice')
+        self.uint16_notice.hide()
+        layout.addWidget(self.uint16_notice)
         actions = QtWidgets.QHBoxLayout()
         self.preview_source_combo = QtWidgets.QComboBox()
         attach_help(self.preview_source_combo, 'source_selection')
@@ -1339,12 +1407,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tile_list = QtWidgets.QListWidget()
         self.tile_list.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
         self.tile_list.currentItemChanged.connect(self._tile_selected)
+        self.tile_list.itemActivated.connect(self.preview_selected_tile)
         for control, key in ((self.tile_search, "tile_search"), (self.tile_filter, "tile_filter")):
             line = QtWidgets.QHBoxLayout()
             line.addWidget(control, 1)
             line.addWidget(help_label(key))
             list_layout.addLayout(line)
         list_layout.addWidget(self.tile_list, 1)
+        self.tile_preview_button = self._button(tr('Preview tile'), self.preview_selected_tile, job_sensitive=False)
+        self.tile_preview_button.setEnabled(False)
+        list_layout.addWidget(attach_help(self.tile_preview_button, 'tile_native'))
         list_panel.setMinimumWidth(175)
         self.tile_tabs = QtWidgets.QTabWidget()
         self.tile_tabs.tabBar().setObjectName('tileViewTabs')
@@ -1492,13 +1564,29 @@ class MainWindow(QtWidgets.QMainWindow):
         self.segmentation_review.add_requested.connect(self.add_segmented_object)
         self.segmentation_review.undo_requested.connect(self.undo_segment_merge)
         self.detect_objects_button = self._button(tr('Find and measure objects'), self.extract_features, True)
+        self.import_txt_button = self._button(tr('Import YOLO…'), self.import_contours)
+        self.measure_txt_button = self._button(tr('Measure from TXT'), self.measure_contours)
+        self.discard_txt_button = self._button(tr('Discard import'), self.discard_contours)
         self.scope_label = self._note(tr('Choose a prepared dataset to measure objects.'))
         self.measurement_bar = QtWidgets.QStackedLayout()
         toolbar = QtWidgets.QWidget()
-        intro = QtWidgets.QHBoxLayout(toolbar)
-        intro.setContentsMargins(0, 0, 0, 0)
+        stack = QtWidgets.QVBoxLayout(toolbar)
+        stack.setContentsMargins(0, 0, 0, 0)
+        intro = QtWidgets.QHBoxLayout()
+        stack.addLayout(intro)
         intro.addWidget(self.scope_label, 1)
+        intro.addWidget(attach_help(self.import_txt_button, 'measure_objects'))
         intro.addWidget(attach_help(self.detect_objects_button, 'measure_objects'))
+        self.txt_bar = QtWidgets.QWidget()
+        txt = QtWidgets.QHBoxLayout(self.txt_bar)
+        txt.setContentsMargins(0, 0, 0, 0)
+        self.txt_status = self._note('')
+        self.txt_status.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        txt.addWidget(self.txt_status, 1)
+        txt.addWidget(attach_help(self.discard_txt_button, 'measure_objects'))
+        txt.addWidget(attach_help(self.measure_txt_button, 'measure_objects'))
+        stack.addWidget(self.txt_bar)
+        self.txt_bar.hide()
         self.measurement_bar.addWidget(toolbar)
         layout.addLayout(self.measurement_bar)
         measurement = QtWidgets.QGroupBox(tr('Measurement settings'))
@@ -1562,7 +1650,20 @@ class MainWindow(QtWidgets.QMainWindow):
         self._run_training_editor(dialog)
 
     def _run_training_editor(self, dialog):
-        accepted = dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted
+        def allow_close():
+            if prepare_transition(self, only=dialog) is None:
+                return False
+            if dialog.has_pending_changes():
+                dialog.discard_pending_changes()
+            return True
+
+        self._training_dialog = dialog
+        dialog._session_close_guard = allow_close
+        try:
+            accepted = dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted
+        finally:
+            dialog._session_close_guard = None
+            self._training_dialog = None
         request = dialog.request
         dialog.deleteLater()
         if accepted and request:
@@ -1702,6 +1803,7 @@ class MainWindow(QtWidgets.QMainWindow):
             QFrame#workspaceFooter {{ border-top: 1px solid {border}; }}
             QLabel#brand {{ font-size: 20px; font-weight: 700; }}
             QLabel#projectName, QLabel#imageViewReadout, QLabel#muted {{ color: {muted}; }}
+            QLabel#uint16Notice {{ color: {accent}; font-weight: 600; }}
             QLabel#pageTitle {{ font-size: 25px; font-weight: 700; }}
             QLabel#jobStatus {{ font-weight: 600; }}
             QLabel#helpBadge {{ color: {accent}; background: {surface}; border: 1px solid {border}; border-radius: 10px; font-weight: 700; }}
@@ -1909,6 +2011,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.dataset_combo.setEnabled(bool(self.project.datasets) and self.process is None)
         self._load_settings()
         self._refreshing = False
+        self._update_uint16_notice()
         self._restore_preparation_previews()
         self._dataset_changed()
         self.model_evaluation.refresh(self.project)
@@ -1954,6 +2057,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._manual_calibration = values.get('pixel_size_um')
         self._update_source_context()
         self._refresh_settings_validation()
+        self._preview_plane_changed()
 
     def _update_filter_controls(self, *_):
         busy = self._busy
@@ -2056,10 +2160,14 @@ class MainWindow(QtWidgets.QMainWindow):
             folder = Path(parent) / name
             if folder.exists():
                 raise FileExistsError(tr('A folder with this name already exists. Choose another project name.'))
+            editors = prepare_transition(self)
+            if editors is None:
+                return
             profile = read_profile(self.preferences)
-            self._switch_project(self.Project.create(folder / 'project.json', name, settings=profile['processing'],
-                                                     calibration_mode=profile['calibration_mode']))
-            self._log(tr("Создан проект ") + self.project.name)
+            project = self.Project.create(folder / 'project.json', name, settings=profile['processing'],
+                                          calibration_mode=profile['calibration_mode'])
+            if self._switch_project(project, editors=editors):
+                self._log(tr("Создан проект ") + self.project.name)
         except Exception as exc:
             self._error(exc)
 
@@ -2072,6 +2180,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self, title, str(projects_directory), tr('SoLoData projects and archives (*.json *.zip)'))
         if path:
             try:
+                editors = None
                 if Path(path).suffix.casefold() == '.zip':
                     archive = Path(path)
                     parent = QtWidgets.QFileDialog.getExistingDirectory(
@@ -2084,13 +2193,16 @@ class MainWindow(QtWidgets.QMainWindow):
                     destination = Path(parent) / name
                     if destination.exists():
                         destination = version_path(parent, name)
+                    editors = prepare_transition(self)
+                    if editors is None:
+                        return
                     path = self._run_archive_operation(title, lambda **callbacks:
                                                        restore_project_archive(archive, destination, **callbacks))
                     if path is None:
                         return
                     self._log(tr('Project archive opened from {path}', path=path.parent))
-                self._switch_project(self.Project.load(path))
-                self._log(tr("Открыт проект ") + self.project.name)
+                if self._switch_project(self.Project.load(path, recover_labels=False), editors=editors):
+                    self._log(tr("Открыт проект ") + self.project.name)
             except Exception as exc:
                 self._error(exc)
 
@@ -2122,6 +2234,7 @@ class MainWindow(QtWidgets.QMainWindow):
         changed = source_id != self._preview_source_id
         self._preview_source_id = source_id
         if changed:
+            self._update_uint16_notice()
             self._reset_preparation_previews()
             if not self._refreshing:
                 self._restore_preparation_previews()
@@ -2131,13 +2244,32 @@ class MainWindow(QtWidgets.QMainWindow):
             self.preparation_resolution.setEnabled(source_id is not None and self.process is None)
             self.preparation_quality.setEnabled(source_id is not None and self.process is None)
 
+    def _update_uint16_notice(self):
+        """The selected preview and checked batch can contain different TIFFs."""
+        if self._refreshing:
+            return
+        relevant = set(self.selected_source_ids())
+        relevant.add(self._preview_source_id)
+        self.uint16_notice.setVisible(any(s['id'] in relevant and s.get('dtype') == 'uint16'
+                                          for s in self.project.sources))
+
     def _reset_preparation_previews(self):
         self._has_preparation_cache = False
         self._quick_preview_key = None
         self.input_preview.clear(tr('Select a TIFF to view its source channel.'))
-        message = tr('Calculate the preview to see filtering and the protective mask.')
+        message = tr('Click Preview selected TIFF to see filtering and the protective mask.')
         self.filtered_preview.clear(message)
         self.protective_preview.clear(message)
+
+    def _preview_plane_changed(self, *_):
+        if not self._settings_loading and not self._refreshing:
+            self._restore_preparation_previews()
+
+    def _preview_plane_matches(self, cached):
+        current = self.collect_settings()
+        settings = cached.get('settings')
+        return (isinstance(settings, dict)
+                and all(settings.get(key) == current[key] for key in ('channel', 'plane')))
 
     def _restore_preparation_previews(self):
         source = next((s for s in self.project.sources if s['id'] == self._preview_source_id), None)
@@ -2146,6 +2278,7 @@ class MainWindow(QtWidgets.QMainWindow):
             root = (Path(self.project.workspace) / 'previews').resolve()
             paths = [Path(cached[key]).resolve() for key in ('input_path', 'filtered_path', 'mask_path')]
             complete = (cached.get('source_id', self._preview_source_id) == self._preview_source_id
+                        and self._preview_plane_matches(cached)
                         and all(root in path.parents and path.is_file() for path in paths))
         except (OSError, KeyError, TypeError, ValueError, RuntimeError):
             complete = False
@@ -2154,7 +2287,7 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             if self._has_preparation_cache:
                 self._reset_preparation_previews()
-            self.preparation_preview_note.setText(tr('Calculate the preview to see filtering and the protective mask.'
+            self.preparation_preview_note.setText(tr('Click Preview selected TIFF to see filtering and the protective mask.'
                                                      if source else 'Select a TIFF to view its source channel.'))
             self._request_quick_preview()
 
@@ -2268,8 +2401,10 @@ class MainWindow(QtWidgets.QMainWindow):
         source = self.project.sources[row]
         self._native_preview_request = None
         size = self.preparation_quality.currentData()
-        self.start_job('preview', source_id=source['id'], settings=self.collect_settings(), display_limit=size,
-                       native_resolution=size > TIFF_VIEW_DEFAULTS['preview_side'])
+        if self.start_job('preview', source_id=source['id'], settings=self.collect_settings(), display_limit=size,
+                          native_resolution=size > TIFF_VIEW_DEFAULTS['preview_side']):
+            if self.preview_tabs.currentIndex() == 0:
+                self.preview_tabs.setCurrentIndex(1)
 
     def _preparation_quality_changed(self, *_):
         size = self.preparation_quality.currentData()
@@ -2344,6 +2479,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _open_processed_resolution(self, source, index):
         cached = source.get('last_preview') or {}
+        if not self._preview_plane_matches(cached):
+            return False
         key = 'native_filtered_path' if index == 1 else 'native_mask_path'
         filename = Path(cached.get(key) or '').resolve()
         root = (Path(self.project.workspace) / 'previews').resolve()
@@ -2502,6 +2639,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _tile_selected(self, item, previous=None, *, preserve_view=False):
         """Open the model, native and ownership views for a tile."""
+        self.tile_preview_button.setEnabled(item is not None)
         if item is None:
             return
         dataset = self.selected_dataset()
@@ -2551,11 +2689,18 @@ class MainWindow(QtWidgets.QMainWindow):
         if not preserve_view:
             self.segmentation_review.select_tile(record['id'])
 
+    def preview_selected_tile(self):
+        if self.tile_list.currentItem() is not None:
+            panel = self._workspaces['tiles'].panels['images']
+            self.tile_tabs.setCurrentWidget(self.native_view)
+            panel.show()
+            panel.raise_()
+
     def _tile_edit_context(self, dataset, record, space):
         if record.get('valid_mask'):
             return TileEditContext(self.project.workspace, dataset.get('id', ''), dataset['path'], record, space,
                                    expected_revision=record.get('edit_reference'),
-                                   editor_defaults=self._editor_profile['tile'])
+                                   editor_defaults=self._editor_profile['tile'], session=self._editor_session)
         return None
 
     def edit_selected_tile(self):
@@ -2564,18 +2709,21 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _tile_edit_saved(self, dataset_id, tile_id, directory):
         try:
-            dataset = self.project.get_dataset(dataset_id)
-        except ValueError:
-            return
-        if self.process is None:
-            dataset['results_current'] = False
-            self.project.add_history('tile_edit_saved', dataset_id=dataset_id, tile_id=tile_id, path=str(directory))
-            self.model_evaluation.refresh(self.project)
+            dataset = confirm_tile(self, dataset_id, tile_id, directory)
+        except (ValueError, OSError, RuntimeError) as error:
+            self._log(tr('Tile editor: {error}', error=error))
+            return False
+        if dataset is None:
+            return False
+        if dataset is False:
+            return True
+        self.model_evaluation.refresh(self.project)
         if self.selected_dataset() and self.selected_dataset()['id'] == dataset_id:
             # A result-window editor remains usable after its old object list clears.
             self._result_tile_dialog = None
             self._refresh_edited_tile(dataset, tile_id)
         self._log(tr('Tile saved for measurement. Recalculate the features.'))
+        return True
 
     def _refresh_edited_tile(self, dataset, tile_id):
         """Update the edited revision in place and retire its old measurements."""
@@ -2608,7 +2756,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.refresh_tiles()
         self.refresh_results(quiet=True)
         self._black_scan_attempts.discard(dataset['id'])
-        if self.sidebar.currentRow() == 2:
+        if self.sidebar.currentRow() == 2 and not self._transitioning:
             QtCore.QTimer.singleShot(0, self._check_black_tiles_automatically)
 
     def use_saved_tile_edit(self):
@@ -2745,10 +2893,51 @@ class MainWindow(QtWidgets.QMainWindow):
         self.sidebar.setCurrentRow(OBJECTS)
         self.object_modes.setCurrentIndex(mode)
 
-    def extract_features(self):
+    def import_contours(self):
+        dataset = self._require_dataset()
+        if not dataset or self._busy:
+            return
+        source = QtWidgets.QFileDialog.getExistingDirectory(
+            self, tr('Select a folder of YOLO polygon TXT files'), str(self.project.workspace))
+        if not source:
+            return
+        dialog = ContourImportDialog(dataset, source, self)
+        try:
+            if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted and dialog.profile:
+                self.start_job('import_labels', dataset_id=dataset['id'], labels_source=source,
+                               polygon_profile=dialog.profile, expected_signature=dialog.signature)
+        finally:
+            dialog.deleteLater()
+
+    def discard_contours(self):
+        dataset = self._require_dataset(allow_unavailable=True)
+        if not dataset or not dataset.get('pending_labels'):
+            return
+        buttons = QtWidgets.QMessageBox.StandardButton
+        if QtWidgets.QMessageBox.question(self, tr('Discard import'),
+                tr('Discard this draft? Current measurements and all saved files will stay in the project.'),
+                buttons.Yes | buttons.No, buttons.No) == buttons.Yes:
+            self.start_job('discard_pending_labels', dataset_id=dataset['id'])
+
+    def measure_contours(self):
+        self.extract_features(labels_mode='annotations_only')
+
+    def extract_features(self, *, labels_mode='auto'):
         dataset = self._require_dataset()
         if dataset:
-            if dataset.get('results_dir'):
+            contours = annotation_status(dataset)
+            if contours:
+                prompt = tr('Measure only active tiles with TXT files? Tiles without TXT files will be skipped.'
+                            if labels_mode == 'annotations_only' else
+                            'Use TXT contours and detect objects automatically on tiles without TXT files?')
+                if dataset.get('pending_labels'):
+                    prompt += '\n' + tr('A new version will use this draft. Earlier mask edits and manual classes stay in the previous version.')
+                elif dataset.get('results_dir'):
+                    prompt += '\n' + tr('Earlier mask edits and manual classes stay in the previous version.')
+                buttons = QtWidgets.QMessageBox.StandardButton
+                if QtWidgets.QMessageBox.question(self, contours, prompt, buttons.Yes | buttons.No, buttons.No) != buttons.Yes:
+                    return
+            elif dataset.get('results_dir'):
                 buttons = QtWidgets.QMessageBox.StandardButton
                 answer = QtWidgets.QMessageBox.question(self, tr('Find and measure again'),
                     tr('Recalculate all {count} active tiles? A new measurement version will be created. '
@@ -2757,7 +2946,7 @@ class MainWindow(QtWidgets.QMainWindow):
                     buttons.Yes | buttons.No, buttons.No)
                 if answer != buttons.Yes:
                     return
-            self.start_job('extract', dataset_id=dataset['id'], labels_mode='auto', settings=self.collect_settings())
+            self.start_job('extract', dataset_id=dataset['id'], labels_mode=labels_mode, settings=self.collect_settings())
 
     def refresh_results(self, checked=False, quiet=False, *, preferred_tile=None, select_first=True):
         """Expose measurements and manual labels only while their inputs still match."""
@@ -2786,12 +2975,19 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.results_summary.setText(tr("Признаки ещё не рассчитаны") if dataset else tr("Выберите набор для просмотра результатов"))
             self._sync_segmentation_and_analysis(preferred_tile)
             return
-        if not self.service.results_are_current(dataset):
+        status = self.service.measurement_status(dataset)
+        if status == 'stale':
             self.results_table.clear()
             self.results_summary.setText(tr("Результаты требуют пересчёта: разметка или состав тайлов изменились"))
             self._sync_segmentation_and_analysis(preferred_tile)
             return
         try:
+            if status == 'historical':
+                self.results_table.clear()
+                notice = tr(self.service.HISTORICAL_TABLE)
+                self.results_summary.setText(notice)
+                self._sync_segmentation_and_analysis(preferred_tile, history_notice=notice)
+                return
             self.results_table.load_csv(csv_path)
             self.object_gallery.set_rows(self.results_table.rows, dataset)
             self.refresh_manual_labels(current=True)
@@ -2811,7 +3007,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if not quiet:
                 self._error(exc)
 
-    def _sync_segmentation_and_analysis(self, preferred_tile=None):
+    def _sync_segmentation_and_analysis(self, preferred_tile=None, *, history_notice=None):
         dataset = self.selected_dataset()
         current = bool(self.results_table.source_path)
         rows = self.results_table.rows if current else []
@@ -2824,6 +3020,10 @@ class MainWindow(QtWidgets.QMainWindow):
             elif dataset.get('results_dir'):
                 caption += ' · ' + self.results_summary.text()
         self.scope_label.setText(caption)
+        contours = annotation_status(dataset or {})
+        self.txt_status.setText(contours)
+        self.txt_bar.setVisible(bool(contours))
+        self.discard_txt_button.setVisible(bool(dataset and dataset.get('pending_labels')))
         self.detect_objects_button.setText(tr('Find and measure again' if dataset and dataset.get('results_dir')
                                                else 'Find and measure objects'))
         self.detect_objects_button.setProperty('primary', not current)
@@ -2831,7 +3031,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.segmentation_review.set_context(dataset, self._tile_records, rows, current, preferred_tile=preferred_tile)
         self.model_evaluation.workspace.sync_tiles()
         self.analytics.set_data(dataset, self.results_table.headers if current else [], rows, self._manual_report,
-                                project_datasets=self.project.datasets)
+                                project_datasets=self.project.datasets, history_notice=history_notice)
         self.measurements.sync()
 
     def merge_segmented_objects(self, tile_name, identifiers, signature):
@@ -2868,13 +3068,16 @@ class MainWindow(QtWidgets.QMainWindow):
         dataset = self._require_dataset()
         if not dataset or not self.analytics.table.source_path:
             return
+        if not self.results_table.source_path:
+            self._error(self.analytics.summary.text())
+            return
         path,_ = QtWidgets.QFileDialog.getSaveFileName(self,tr('Экспорт результатов'),
                     f"{dataset.get('name','fibers')}_visible.csv",'CSV (*.csv)')
         if path:
             try:
                 if not self.service.results_are_current(dataset):
                     raise ValueError(tr('No current measurements to export.'))
-                self.analytics.table.export_filtered(path)
+                self.analytics.table.export_filtered(path, project=self.project)
             except Exception as error:
                 self._error(error)
 
@@ -3194,7 +3397,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 from .object_labels import export_label_snapshot
                 if Path(destination).resolve() == Path(self.project.path).resolve():
                     raise ValueError(tr('Export must not overwrite measurement data, object masks, or manual labels'))
-                export_label_snapshot(dataset, destination)
+                export_label_snapshot(dataset, destination, project=self.project)
                 self._log(tr('Manual label snapshot saved: {path}', path=destination))
             except Exception as error:
                 self._error(error)
@@ -3252,7 +3455,7 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             if Path(path).suffix.lower() != f'.{extension}':
                 raise ValueError(tr('Use the .{extension} file extension.', extension=extension))
-            count = exporter(dataset, path)
+            count = exporter(dataset, path, project=self.project)
             self._log(tr("Exported {rows} objects to {path}", rows=count, path=path))
         except Exception as exc:
             self._error(exc)
@@ -3270,9 +3473,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 path += ".xlsx" if "xlsx" in selected_filter else ".csv"
             if Path(path).suffix.lower() == ".xlsx":
                 from .result_exports import export_training_workbook
-                result = export_training_workbook(dataset, path)
+                result = export_training_workbook(dataset, path, project=self.project)
             elif Path(path).suffix.lower() == ".csv":
-                result = self.service.export_training_csv(dataset, path, only_labeled=True)
+                result = self.service.export_training_csv(dataset, path, only_labeled=True, project=self.project)
             else:
                 raise ValueError(tr("Choose a .xlsx or .csv training table."))
             self._log(tr("Exported {rows} objects to {path}", rows=result["rows"], path=result["path"]))
@@ -3300,7 +3503,7 @@ class MainWindow(QtWidgets.QMainWindow):
         path, _ = QtWidgets.QFileDialog.getSaveFileName(self, tr("Экспорт результатов"), f"{dataset.get('name', 'fibers')}_features.csv", "CSV (*.csv)")
         if path:
             try:
-                self.service.export_csv(dataset, path)
+                self.service.export_csv(dataset, path, project=self.project)
                 self._log(tr("CSV сохранён: ") + path)
             except Exception as exc:
                 self._error(exc)
@@ -3317,7 +3520,7 @@ class MainWindow(QtWidgets.QMainWindow):
         path, _ = QtWidgets.QFileDialog.getSaveFileName(self, tr("Экспорт видимых строк"), "fibers_selection.csv", "CSV (*.csv)")
         if path:
             try:
-                count = self.results_table.export_filtered(path)
+                count = self.results_table.export_filtered(path, project=self.project)
                 self._log(tr('Экспортировано объектов: {v0} · {v1}', v0=count, v1=path))
             except Exception as exc:
                 self._error(exc)
@@ -3346,11 +3549,16 @@ class MainWindow(QtWidgets.QMainWindow):
         dialog.open()
 
     def build_request(self, action, **kwargs):
-        return {"project_path": str(self.project.path), "action": action, "language": self.language, **kwargs}
+        return {"project_path": str(self.project.path), "action": action, "language": self.language,
+                **kwargs, "expected_revision": self.project.require_current()}
 
     def start_job(self, action, **kwargs):
         """Save a worker request and suspend conflicting edits while it runs."""
-        if self._archiving:
+        if self._archiving or self._transitioning or self._reload_required or not self._project_lock.isLocked():
+            return False
+        from .tile_editor import TileEditor
+        if any(editor._task is not None for editor in self.findChildren(TileEditor)):
+            self.statusBar().showMessage(tr('Wait for the tile operation to finish before continuing.'), 10000)
             return False
         if self.process is not None:
             self._error(tr("Дождитесь завершения текущей задачи или остановите её."))
@@ -3358,16 +3566,19 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             # Corrections use the saved measurement's settings, independently
             # of an unfinished draft for a future extraction.
-            independent = action in ('add_sources','merge_objects','undo_object_merge','correct_objects','delete_objects','add_object','exclude_black','publish_training_annotations')
+            independent = action in ('add_sources','merge_objects','undo_object_merge','correct_objects','delete_objects','add_object',
+                                     'exclude_black','publish_training_annotations','import_labels','discard_pending_labels')
             display_only = action == 'preview' and kwargs.get('display_only')
-            self._job_settings_draft = self.collect_settings() if independent or display_only else None
-            if not display_only and action not in ('model_evaluation', 'object_prediction', 'train_pixel_segmentation',
-                                                   'apply_pixel_segmentation', 'measure_masks', 'export_mask_measurements'):
-                options = self.project.settings if independent else kwargs.get("settings", self.collect_settings())
-                self.project.settings = PipelineSettings.from_dict(options).to_dict()
-                self.project._extra_fields['calibration_mode'] = self._calibration_mode
+            self._job_settings_draft = None
+            if independent or display_only:
+                self._job_settings_draft = self.collect_settings(), self._calibration_mode, self._manual_calibration
+            if independent:
+                # Keep the saved processing settings intact, including inferred legacy modes.
                 self.project.save()
-                self._saved_settings_snapshot = dict(self.project.settings)
+            elif not display_only and action not in ('model_evaluation', 'object_prediction', 'train_pixel_segmentation',
+                                                     'apply_pixel_segmentation', 'measure_masks', 'export_mask_measurements'):
+                options = kwargs.get("settings", self.collect_settings())
+                self._save_processing_settings(PipelineSettings.from_dict(options).to_dict(), self._calibration_mode)
             folder = Path(self.project.workspace) / "jobs"
             folder.mkdir(parents=True, exist_ok=True)
             self.request_path = version_file(folder, 'Job_' + action)
@@ -3401,6 +3612,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.process.finished.connect(self._process_finished)
             self._set_busy(True)
             self.progress.setRange(0, 0)
+            self.job_status.setToolTip('')
             self.job_status.setText(stage_name(action, action) + tr(" · запуск…"))
             self._log(tr("Запуск: ") + stage_name(action, action))
             self.process.start()
@@ -3442,7 +3654,6 @@ class MainWindow(QtWidgets.QMainWindow):
         for field in self._settings_fields.values():
             field.setEnabled(not busy)
         self._update_filter_controls()
-        self.restore_defaults_action.setEnabled(not busy)
         self.restore_saved_action.setEnabled(not busy)
         self.database_action.setEnabled(not busy)
         self.settings_feedback_restore.setEnabled(not busy)
@@ -3640,7 +3851,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _process_finished(self, exit_code, exit_status):
         """Drain late events and load the worker's persisted project state."""
-        if self.process is None:
+        if self.process is None or (isinstance(self.sender(), QtCore.QProcess) and self.sender() is not self.process):
             return
         self._read_stdout()
         self._read_stderr()
@@ -3663,6 +3874,9 @@ class MainWindow(QtWidgets.QMainWindow):
             detail = self._job_error or (tr("Обработчик не подтвердил результат") if result is None else tr('Код завершения: {v0}', v0=exit_code))
             self.job_status.setText(tr("Ошибка · подробности в журнале"))
             self._log(tr("Задача не завершена: ") + detail)
+            if self._job_action in ('import_labels', 'discard_pending_labels', 'extract'):
+                self.job_status.setToolTip(detail)
+                self.statusBar().showMessage(detail, 20000)
         self.progress.setRange(0, 100)
         self.progress.setValue(100 if succeeded else 0)
         self._elapsed_update.stop()
@@ -3670,18 +3884,25 @@ class MainWindow(QtWidgets.QMainWindow):
             self._update_elapsed()
         old_process, self.process = self.process, None
         old_process.deleteLater()
-        self._set_busy(False)
+        if result and result.get('catalog_error'):
+            self._log(tr('The project was saved, but the search index could not be updated.'))
         if self._job_action in ('measure_masks', 'export_mask_measurements'):
             try:
                 if succeeded:
                     self.measurements.finished(result['summary'])
+                    if 'report_id' in result['summary']:
+                        self.project.accept_saved(self._read_worker_project(result))
                 else:
                     self.measurements.sync()
+                self._set_busy(False)
             except (OSError, ValueError, KeyError, TypeError) as error:
-                self._log(tr("Не удалось перечитать проект: ") + str(error))
+                self._reload_failed(error)
             if self._close_requested:
                 self.close()
             return
+        if self._job_action in ('model_evaluation', 'object_prediction',
+                                'train_pixel_segmentation', 'apply_pixel_segmentation'):
+            self._set_busy(False)
         if self._job_action == 'model_evaluation':
             if succeeded:
                 self.model_evaluation.show_result(result['summary'])
@@ -3714,7 +3935,11 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         try:
             previous_dataset = self.selected_dataset()
-            self.project = self.Project.load(self.project.path)
+            saved = self._read_worker_project(result)
+            # Even identical bytes do not transfer authority to retained references.
+            self.project.block_writes()
+            self.project = saved
+            self._set_busy(False)
             summary = (result or {}).get('summary', {})
             mask_change = self._job_action in ('merge_objects', 'undo_object_merge', 'correct_objects', 'delete_objects', 'add_object', 'publish_training_annotations')
             edited_tile = succeeded and self._job_action == 'tile_edit' and self._manifest is not None
@@ -3734,7 +3959,9 @@ class MainWindow(QtWidgets.QMainWindow):
             else:
                 self.refresh_project()
                 if self._job_settings_draft is not None:
-                    self._load_settings(self._job_settings_draft)
+                    values, mode, manual = self._job_settings_draft
+                    self._load_processing_settings(values, mode)
+                    self._manual_calibration = manual
                     self._job_settings_draft = None
             if succeeded and self._job_action == "preview":
                 self._show_preparation_previews(result)
@@ -3760,9 +3987,33 @@ class MainWindow(QtWidgets.QMainWindow):
             elif succeeded and self._job_action == "pick_tile":
                 self._select_tile_id(result.get("summary", {}).get("tile_id"))
         except Exception as exc:
-            self._log(tr("Не удалось перечитать проект: ") + str(exc))
+            self._reload_failed(exc)
         if self._close_requested:
             self.close()
+
+    def _read_worker_project(self, result):
+        from .project import ProjectRevisionError
+        if not self._project_lock.isLocked():
+            raise ProjectRevisionError()
+        saved = self.Project.load(self.project.path)
+        if result and result.get('revision') and result['revision'] != saved.revision:
+            raise ProjectRevisionError()
+        saved.require_current()
+        return saved
+
+    def _reload_failed(self, error):
+        self.project.block_writes()
+        self._reload_required = True
+        self._set_busy(False)
+        self.save_button.setEnabled(False)
+        self.project_save_action.setEnabled(False)
+        self.archive_action.setEnabled(False)
+        self.pages.setEnabled(False)
+        self.language_combo.setEnabled(False)
+        warning = tr('The project could not be reloaded. Reopen it before making changes.')
+        self._log(warning + ' ' + str(error))
+        self.job_status.setText(warning)
+        self.statusBar().showMessage(warning)
 
     def cancel_job(self):
         if self.process is None or self.request_path is None:
@@ -3777,6 +4028,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self._error(exc)
 
     def closeEvent(self, event):
+        # A deferred close is a single attempt, even when the editor vetoes it.
+        self._close_requested = False
         if self._archiving:
             event.ignore()
             return
@@ -3792,13 +4045,22 @@ class MainWindow(QtWidgets.QMainWindow):
             if answer == QtWidgets.QMessageBox.StandardButton.Yes:
                 self._close_requested = True
                 self.cancel_job()
+                if not self._cancel_requested:
+                    self._close_requested = False
+            event.ignore()
+            return
+        editors = prepare_transition(self)
+        if editors is None:
             event.ignore()
             return
         try:
-            if not self._persist_settings(skip_invalid=True):
+            if not self._reload_required and not self._persist_settings(skip_invalid=True):
                 self._log(tr('Invalid settings were not saved. The previous saved values were kept.'))
-        except Exception:
-            pass
+        except Exception as error:
+            self._error(error)
+            event.ignore()
+            return
+        retire_editors(self, editors, closing=True)
         self.preferences.setValue("main/geometry", self.saveGeometry())
         self._save_panel_layouts(dispose=True)
         if self._help_center is not None:
@@ -3808,5 +4070,6 @@ class MainWindow(QtWidgets.QMainWindow):
             dialog.close()
         # Let outstanding thumbnail readers finish before Qt objects disappear.
         image_pool().waitForDone(3000)
+        self.project.block_writes()
         self._project_lock.unlock()
         event.accept()

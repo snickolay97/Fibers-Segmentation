@@ -201,6 +201,20 @@ class TrainingTilePixelsTests(unittest.TestCase):
         expected[~valid] = 0
         np.testing.assert_array_equal(image, expected)
 
+    def test_incomplete_raw_export_falls_back_to_associated_tiff(self):
+        self.prepare(raw=True)
+        expected, expected_valid, raw_context = self.read()
+        Path(raw_context['image_path']).unlink()
+
+        image, valid, context = self.read()
+        self.assertEqual(context['original_storage'], 'source_tiff')
+        np.testing.assert_array_equal(image, expected)
+        np.testing.assert_array_equal(valid, expected_valid)
+
+        Path(self.source['path']).unlink()
+        with self.assertRaisesRegex(ValueError, 'Original pixels are unavailable'):
+            self.read()
+
     def test_legacy_dataset_uses_channel_and_plane_from_preparation_manifest(self):
         self.prepare()
         del self.dataset['settings']
@@ -454,8 +468,16 @@ class TrainingTilePixelsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'valid pixels'):
             prepare_tile_transfer(self.project, source)
         (latest/'masks.npz').write_bytes(b'broken synthetic draft')
-        with self.assertRaisesRegex(ValueError, 'Invalid training'):
+        def draft_files():
+            return {item.relative_to(latest.parent): item.read_bytes()
+                    for item in latest.parent.rglob('*') if item.is_file()}
+
+        before = draft_files()
+        with self.assertRaises(ValueError) as blocked:
             prepare_tile_transfer(self.project, source)
+        self.assertEqual(str(blocked.exception), f'Could not verify {latest.name}. Retry reading the drafts.')
+        self.assertEqual(draft_files(), before)
+        self.assertIsNone(source.saved_path)
         context = TileEditContext(str(self.root), 'dataset', self.dataset['path'], self.record, 'native')
         edit = TileEdit(tile_artifact_path(self.dataset['path'], self.record, 'native_filename'), context)
         edit.cut_side((10, 0), (10, 47), 1)
@@ -508,6 +530,106 @@ class TrainingTilePixelsTests(unittest.TestCase):
         self.assertFalse(read_tile_peer(self.project, editor.session).objects)
         editor.pair.save_button.click()
         self.assertEqual(set(read_tile_peer(self.project, editor.session).objects), {ident})
+
+    def _interrupted_pair(self):
+        self.prepare()
+        editor = self.editor()
+        editor.open_region(*self.read(False))
+        ident = editor.create_contour([(2, 2), (8, 2), (8, 7), (2, 7)])
+        editor.session.set_class(2)
+        editor.confirm_object()
+        replace = os.replace
+        writes = []
+
+        def interrupt(source, dest):
+            if Path(dest) == Path(self.project.path):
+                writes.append(dest)
+                if len(writes) == 2:
+                    raise PermissionError('peer history interrupted')
+            return replace(source, dest)
+
+        with patch.object(os, 'replace', interrupt):
+            editor.pair.save_button.click()
+        self.assertIn('peer history interrupted', editor.status.text())
+        self.assertEqual(self._saved_events(), ['Annotation_001'])
+        self.assertEqual(len(self._saved_drafts()), 2)
+        return editor, ident
+
+    def _saved_events(self):
+        manifest = json.loads(Path(self.project.path).read_bytes())
+        return [Path(item['path']).name for item in manifest['history']
+                if item['action'] == 'save_training_annotation']
+
+    def _saved_drafts(self):
+        return {p.parent.name: (p.read_bytes(), (p.parent / 'masks.npz').read_bytes())
+                for p in (self.root / 'annotations').glob('*/Training/Annotation_*/annotation.json')}
+
+    def test_pair_retry_completes_only_missing_history(self):
+        from src.desktop.training_pair import read_tile_peer
+        editor, ident = self._interrupted_pair()
+        before = self._saved_drafts()
+        editor.pair.save_button.click()
+        self.assertEqual(self._saved_events(), ['Annotation_001', 'Annotation_002'])
+        self.assertEqual(self._saved_drafts(), before)
+        self.assertIn('saved on both', editor.status.text())
+        self.assertFalse(editor.has_pending_changes())
+        peer = read_tile_peer(Project.load(self.project.path), editor.session)
+        np.testing.assert_array_equal(peer.objects[ident]['mask'], editor.session.objects[ident]['mask'])
+
+    def test_pair_retry_failure_prevents_discard_and_close(self):
+        from src.desktop.editor_sessions import prepare_transition
+        editor, _ = self._interrupted_pair()
+        self.assertTrue(editor.has_pending_changes())
+        before = self._saved_drafts()
+        parent = Mock(_transitioning=False, project=self.project)
+        with patch('src.desktop.editor_sessions.ask', return_value=QtWidgets.QMessageBox.StandardButton.Discard):
+            self.assertIsNone(prepare_transition(parent, only=editor))
+        with patch.object(self.project, 'add_history', side_effect=OSError('still interrupted')):
+            editor.pair.save_button.click()
+            self.assertIn('still interrupted', editor.status.text())
+            self.assertFalse(editor._leave_region())
+            self.assertFalse(editor.close())
+        self.assertEqual(self._saved_drafts(), before)
+        self.assertEqual(self._saved_events(), ['Annotation_001'])
+        self.assertTrue(editor.save_for_transition())
+        self.assertEqual(self._saved_events(), ['Annotation_001', 'Annotation_002'])
+        self.assertEqual(self._saved_drafts(), before)
+
+    def test_pair_retry_after_edit_keeps_both_histories(self):
+        from src.desktop.training_pair import read_tile_peer
+        editor, ident = self._interrupted_pair()
+        before = self._saved_drafts()
+        editor.session.set_class(4)
+        editor.confirm_object()
+        editor.pair.save_button.click()
+        self.assertEqual(self._saved_events(), [f'Annotation_{i:03}' for i in range(1, 5)])
+        self.assertTrue(before.items() <= self._saved_drafts().items())
+        peer = read_tile_peer(Project.load(self.project.path), editor.session)
+        self.assertEqual(peer.objects[ident]['class_id'], 4)
+
+    def test_pending_pair_revalidates_tile_when_saving_from_editor(self):
+        editor, _ = self._interrupted_pair()
+        history = self._saved_events()
+        drafts = self._saved_drafts()
+        image = Path(editor.session.context['image_path'])
+        self.assertTrue(image.resolve().is_relative_to(self.root.resolve()))
+        stamp = image.stat().st_mtime_ns
+        os.utime(image, ns=(stamp, stamp + 10**9))
+        self.assertIsNone(editor.save_annotations())
+        self.assertTrue(editor.has_pending_changes())
+        self.assertEqual(self._saved_events(), history)
+        self.assertEqual(self._saved_drafts(), drafts)
+
+    def test_partial_pair_cannot_write_from_retired_session(self):
+        editor, _ = self._interrupted_pair()
+        original = Path(self.project.path).read_bytes()
+        before = self._saved_drafts()
+        self.project.block_writes()
+        editor.pair.save_button.click()
+        self.assertNotIn('saved on both', editor.status.text())
+        self.assertTrue(editor.has_pending_changes())
+        self.assertEqual(Path(self.project.path).read_bytes(), original)
+        self.assertEqual(self._saved_drafts(), before)
 
     def test_reviewed_original_masks_publish_exactly_and_preserve_intensities(self):
         self.prepare()

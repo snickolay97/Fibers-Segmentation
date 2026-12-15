@@ -9,6 +9,7 @@ from PyQt6.QtTest import QTest
 from src.desktop.project import Project
 from src.desktop.qt import QtCore, QtGui, QtWidgets
 from src.desktop.training_editor import TrainingEditor
+from src.desktop.training_gestures import annotation_overlay
 
 
 class TrainingGestureTests(unittest.TestCase):
@@ -48,6 +49,117 @@ class TrainingGestureTests(unittest.TestCase):
         self.editor.viewer.scene.render(painter, QtCore.QRectF(0, 0, 1, 1), QtCore.QRectF(x, y, 1, 1))
         painter.end()
         return image.pixelColor(0, 0).getRgb()[:3]
+
+    def test_right_click_on_one_sam_point_preserves_other_points_and_box(self):
+        editor = self.editor
+        editor.auto_preview.setChecked(False)
+        editor.points = [(20, 27, 1), (32, 32, 0), (50, 40, 1)]
+        editor.box = [10, 10, 58, 58]
+        editor._set_tool('box')
+        editor.prompt_changed()
+        QTest.mouseClick(self.viewport, QtCore.Qt.MouseButton.RightButton, pos=self.pos(32, 32))
+        self.assertEqual(editor.points, [(20, 27, 1), (50, 40, 1)])
+        self.assertEqual(editor.box, [10, 10, 58, 58])
+        self.assertIn('Right-click', editor._tool_actions['box'].toolTip())
+        editor.clear_prompts()
+        self.assertEqual(editor.points, [])
+        self.assertIsNone(editor.box)
+
+    def test_delete_then_keyboard_undo_restores_reviewed_object_with_pending_proposal(self):
+        editor = self.editor
+        ident = editor.create_contour([(10, 11), (18, 11), (18, 19), (10, 19)])
+        editor.classes.setCurrentIndex(editor.classes.findData(1))
+        editor.confirm_button.click()
+        previous = editor.session.objects[ident]['mask'].copy()
+        proposal = np.zeros(self.native.shape, bool)
+        proposal[30:37, 32:40] = True
+        editor.session.set_proposals([proposal], {'profile': 'test'})
+        editor._restore_proposals()
+        self.assertIsNotNone(editor._proposal)
+        editor.activateWindow()
+        editor.delete_button.click()
+        self.assertNotIn(ident, editor.session.objects)
+        self.view.setFocus()
+        QTest.keyClick(self.view, QtCore.Qt.Key.Key_Z, QtCore.Qt.KeyboardModifier.ControlModifier)
+        self.assertIn(ident, editor.session.objects)
+        obj = editor.session.objects[ident]
+        np.testing.assert_array_equal(obj['mask'], previous)
+        self.assertEqual(obj['class_id'], 1)
+        self.assertTrue(obj['reviewed'])
+        np.testing.assert_array_equal(editor.session.pending_proposals[0]['mask'], proposal)
+
+    def test_class_color_remains_distinguishable_for_selected_objects(self):
+        editor = self.editor
+        ident = editor.create_contour([(10, 11), (18, 11), (18, 19), (10, 19)])
+        unclassified = tuple(annotation_overlay(editor.session, None)[14, 14, :3])
+        colors = set()
+        for class_id in (0, 1, 2, 3, 4, 5):
+            editor.classes.setCurrentIndex(editor.classes.findData(class_id))
+            colors.add(tuple(annotation_overlay(editor.session, None)[14, 14, :3]))
+        self.assertEqual(len(colors), 6)
+        self.assertNotIn(unclassified, colors)
+
+    def test_sam_mask_display_does_not_change_the_proposal(self):
+        editor = self.editor
+        self.assertFalse(editor.sam_mask_visibility.isEnabled())
+        self.assertFalse(editor.sam_mask_opacity.isEnabled())
+        underlying = editor.create_contour([(14, 14), (28, 14), (28, 23), (14, 23)])
+        editor.points, editor.box = [(5, 5, 1)], [8, 8, 40, 40]
+        editor._draw()
+        original_pixel = self.rgb(36, 30)
+        underlying_pixel = self.rgb(22, 19)
+
+        proposal = np.zeros(self.native.shape, bool)
+        proposal[16:36, 20:42] = True
+        editor.session.set_proposals([proposal], {'profile': 'vit_b'})
+        editor._restore_proposals()
+        feedback_count = len(editor.session.feedback.events)
+        self.assertTrue(editor.sam_mask_visibility.isEnabled())
+        self.assertEqual(editor.sam_mask_opacity.value(), 70)
+        editor.sam_mask_opacity.setValue(100)
+        self.assertEqual(self.rgb(36, 30), (0, 205, 255))
+        editor.sam_mask_opacity.setValue(30)
+        faint = self.rgb(36, 30)
+        self.assertGreater(faint[2], original_pixel[2])
+        self.assertLess(faint[2], 255)
+
+        editor.sam_mask_visibility.click()
+        self.assertEqual(editor.sam_mask_visibility.accessibleName(), 'Show SAM mask')
+        self.assertFalse(editor.sam_mask_opacity.isEnabled())
+        self.assertEqual(self.rgb(36, 30), original_pixel)
+        self.assertEqual(self.rgb(22, 19), underlying_pixel)
+        self.assertEqual(editor.points, [(5, 5, 1)])
+        self.assertEqual(editor.box, [8, 8, 40, 40])
+        self.assertEqual(len(editor.session.feedback.events), feedback_count)
+        np.testing.assert_array_equal(editor.session.image, self.native)
+        np.testing.assert_array_equal(editor.session.pending_proposals[0]['mask'], proposal)
+
+        editor.sam_mask_visibility.click()
+        self.assertEqual(editor.sam_mask_visibility.accessibleName(), 'Hide SAM mask')
+        self.assertEqual(self.rgb(36, 30), faint)
+        self.assertEqual(editor.sam_mask_opacity.value(), 30)
+        editor.sam_mask_visibility.click()
+        editor.accept_button.click()
+        self.assertIn(underlying, editor.session.objects)
+        np.testing.assert_array_equal(editor.session.objects[editor.session.selected_id]['mask'], proposal)
+
+    def test_sam_brush_preview_matches_the_selected_opacity(self):
+        editor = self.editor
+        proposal = np.zeros(self.native.shape, bool)
+        proposal[25:36, 24:34] = True
+        editor.session.set_proposals([proposal], {'profile': 'vit_b'})
+        editor._restore_proposals()
+        editor.sam_mask_opacity.setValue(35)
+        editor._set_tool('paint')
+        point = self.pos(43, 32)
+
+        expected = self.rgb(30, 30)
+        self.assertNotEqual(self.rgb(43, 32), expected)
+        QTest.mousePress(self.viewport, self.left, pos=point)
+        self.assertEqual(self.rgb(43, 32), expected)
+        QTest.mouseRelease(self.viewport, self.left, pos=point)
+        self.assertEqual(self.rgb(43, 32), expected)
+        self.assertTrue(editor.session.pending_proposals[0]['mask'][32, 43])
 
     def test_effort_counts_removed_prompt_and_ineffective_stroke_after_reopen(self):
         from src.desktop.training_annotations import AnnotationSession

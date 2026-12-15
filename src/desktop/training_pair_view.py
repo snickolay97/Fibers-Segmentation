@@ -271,8 +271,10 @@ class TilePairView(QtWidgets.QWidget):
             return
         try:
             if changed:
-                peer.save(e.project)
+                e.session.save_peer(e.project, peer)
         except Exception as error:
+            if e.session.history_pending:
+                e._dirty = True
             e._error(tr('Editing draft saved. Check the other tile and retry. {reason}', reason=str(error)))
             return
         if self.compare.isChecked():

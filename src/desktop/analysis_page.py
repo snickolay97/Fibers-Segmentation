@@ -16,7 +16,9 @@ class AnalysisPage(QtWidgets.QWidget):
         self._dataset, self._labels, self._project_datasets = {}, {}, ()
         self._chart_window = None
         layout = QtWidgets.QVBoxLayout(self); layout.setContentsMargins(0,8,0,0)
-        self.summary = QtWidgets.QLabel(); layout.addWidget(self.summary)
+        self.summary = QtWidgets.QLabel()
+        self.summary.setWordWrap(True)
+        layout.addWidget(self.summary)
         self.tabs = QtWidgets.QTabWidget(); layout.addWidget(self.tabs,1)
         self.chart_container = QtWidgets.QWidget()
         self.chart_layout = QtWidgets.QVBoxLayout(self.chart_container); self.chart_layout.setContentsMargins(0,0,0,0)
@@ -31,11 +33,20 @@ class AnalysisPage(QtWidgets.QWidget):
         self.tabs.currentChanged.connect(self.ensure_plot)
         self.actions = QtWidgets.QHBoxLayout(); layout.addLayout(self.actions)
 
-    def set_data(self, dataset, fields, rows, labels, *, project_datasets=()):
+    def set_data(self, dataset, fields, rows, labels, *, project_datasets=(), history_notice=None):
         self._fields, self._rows, self._dirty = list(fields), list(rows), True
         self._dataset, self._labels = dict(dataset or {}), labels
         self._project_datasets = tuple(project_datasets)
         self.open_charts.setEnabled(bool(self._rows))
+        if history_notice:
+            # Display raw historical rows only here. Keep the active object,
+            # class, chart and export models empty.
+            self.table.load_csv(dataset['last_csv'])
+            self.summary.setText(history_notice)
+            self.tabs.setCurrentWidget(self.table)
+            if self.isVisible():
+                self.ensure_plot()
+            return
         if dataset and dataset.get('last_csv') and fields:
             self.table.load_csv(dataset['last_csv']); self.table.set_manual_labels(labels)
         else:

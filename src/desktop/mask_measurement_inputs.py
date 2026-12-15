@@ -124,7 +124,7 @@ class _Files:
         return mask != 0, digest
 
 
-def _version(files, dataset, *, require_digests=False):
+def _version(files, dataset, *, require_digests=False, per_tile=False):
     files.owned(dataset['path'])
     folder = files.owned(dataset['results_dir'])
     if dataset.get('labels_dir'):
@@ -132,7 +132,7 @@ def _version(files, dataset, *, require_digests=False):
     run = json.loads(files.read(dataset_path(folder, 'measurement_run.json'))[0])
     if (require_digests and not (run.get('csv_sha256') and run.get('object_locations_sha256'))
             or run['dataset_id'] != dataset['id'] or service.fingerprint(run) != dataset['measurement_signature']
-            or not service.results_are_current(dataset)):
+            or service._measurement_status(dataset, per_tile=per_tile) != 'current'):
         raise ValueError(_STALE)
     csv = files.owned(dataset['last_csv'])
     if csv.parent != folder or run.get('csv_sha256') not in (None, files.record(csv, file_revision(csv))):
@@ -512,7 +512,8 @@ def iter_measurements(project, dataset, rows, keys=None, *, include_intensity=Tr
                 source_id=dataset.get('source_id'), series=0)
     error = ''
     try:
-        manifest, records, indexed, verification, calibration, _ = _version(files, dataset)
+        manifest, records, indexed, verification, calibration, _ = _version(files, dataset, per_tile=True)
+        originals = {item['id']: item for item in manifest['tiles']}
         prep = manifest.get('run_info', {}).get('settings') or dataset.get('settings') or {}
         source = manifest.get('run_info', {}).get('source_image') or {}
         info.update(calibration=calibration, source_shape=manifest['image_shape'],
@@ -527,6 +528,11 @@ def iter_measurements(project, dataset, rows, keys=None, *, include_intensity=Tr
         if not reason:
             try:
                 record = records[tile]
+                # A damaged sibling must not invalidate an independently verified mask.
+                if 'content_revision' in dataset:
+                    from .dataset_identity import tile_matches
+                    if not tile_matches(dataset, originals[record['id']]):
+                        raise ValueError(_TILE)
                 valid, details = _tile(files, dataset, record, info['source_shape'])
                 common.update(details)
             except _INPUT_ERRORS:

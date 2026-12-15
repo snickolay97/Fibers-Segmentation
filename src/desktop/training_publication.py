@@ -11,17 +11,18 @@ import cv2
 import numpy as np
 
 from src.block3_feature_extractor import FEATURE_COLUMNS
+from src.measurement_row import child_rows, native_contexts
 from src.object_classes import OBJECT_CLASS_CATALOG, CLASS_CATALOG_VERSION
 from src.partition_geometry import checked_imwrite, png_shape
 from src.tile_edits import tile_artifact_path, tile_edit_signature
 from .i18n import tr, register_translations
 from .label_database import LabelDatabase
 from .mask_connection import component_count
-from .object_corrections import _replacement
+from .object_corrections import _check_child_masks, _replacement
 from .object_labels import _measurement, _load_document, object_key
 from .object_merging import exact_objects
 from .project import atomic_json, timestamp
-from .source_options import source_options
+from .source_options import measurement_matches_preparation, source_options
 from .storage_names import next_measurement_path
 
 register_translations({
@@ -69,20 +70,30 @@ def publish_annotations(project, dataset_id, tile_name, session, expected_signat
                                 progress, cancelled, check_only=False)
 
 
+def _verify_dataset(dataset):
+    if dataset.get('content_revision') is not None:
+        from .dataset_identity import dataset_matches
+        if not dataset_matches(dataset):
+            raise ValueError(tr('The training region no longer matches active native pixels. Save the draft and reopen the active version.'))
+
+
 def _process_publication(project, dataset_id, tile_name, session, expected_signature, progress, cancelled, *, check_only):
+    session.require_current_draft()
     from . import service
     from .segmentation_measurements import (
         annotation_origin, archive_measurement_input, archive_sam_proposal, commit_measurement, file_sha256,
         publication_batches, publication_inputs, publication_relations, record_lineage)
     dataset = project.get_dataset(dataset_id)
     service._check_cancel(cancelled)
+    _verify_dataset(dataset)
     managed = Path(project.workspace).resolve()
     base = Path(dataset['path']).resolve()
     if managed not in base.parents:
         raise ValueError(tr('Publish training masks from an active native tile. Source TIFF annotations can be exported for training.'))
     if session.context.get('dataset_id') != dataset_id or session.context.get('tile_name') != tile_name:
         raise ValueError(tr('Publish training masks from an active native tile. Source TIFF annotations can be exported for training.'))
-    record = next((r for r in service.tile_records(dataset) if Path(r['filename']).stem == tile_name), None)
+    records = service.tile_records(dataset)
+    record = next((r for r in records if Path(r['filename']).stem == tile_name), None)
     if record is None or record['excluded']:
         raise ValueError(tr('Publish training masks from an active native tile. Source TIFF annotations can be exported for training.'))
     native_path = tile_artifact_path(base, record, 'native_filename')
@@ -136,6 +147,8 @@ def _process_publication(project, dataset_id, tile_name, session, expected_signa
         output, source, fields, rows, indexed, identity = _measurement(dataset)
         labels = _load_document(output, indexed, identity)['labels']
         old_run = json.loads((output/'measurement_run.json').read_text(encoding='utf8'))
+        if not measurement_matches_preparation(dataset, old_run):
+            raise ValueError(tr('Existing measurements are stale. Recalculate or restore the matching active tile version before publication.'))
         previous = {k:deepcopy(dataset.get(k)) for k in ('results_dir','last_csv','measurement_signature','objects','measured_at')}
         old_objects = exact_objects(dataset, tile_name, rows)
         old_links = old_run.get('training_annotation_links', {})
@@ -150,8 +163,13 @@ def _process_publication(project, dataset_id, tile_name, session, expected_signa
                        annotation_signature=service.content_signature(dataset.get('labels_dir')),
                        labels_mode='exact_training_masks', tile_edit_signature=tile_edit_signature(base),
                        active_tile_ids=[r['id'] for r in service.tile_records(dataset) if not r['excluded']])
+        if dataset.get('content_revision') is not None:
+            old_run['content_revision'] = dataset['content_revision']
     expected_state = (service.fingerprint(service.dataset_manifest(dataset)), tile_edit_signature(base),
                       dataset.get('measurement_signature'), service.content_signature(dataset.get('labels_dir')))
+    contexts = native_contexts(dataset['name'], records, {tile_name, *(row['Tile_Name'] for row in rows)})
+    if list(shape) != record['transform']['native_crop_shape']:
+        raise ValueError(tr('Mask and tile dimensions do not match.'))
     old_by_id = {int(obj['row']['Object_ID']):obj for obj in old_objects}
     source_ids = {obj['id']: publication_inputs(project, session, obj, dataset, old_by_id, old_links)
                   for obj in selected}
@@ -184,9 +202,10 @@ def _process_publication(project, dataset_id, tile_name, session, expected_signa
                 raise ValueError(tr('Mask {name} touches or overlaps another object. Leave at least one pixel between objects, including diagonally.',
                                     name=session.object_display_name(ident)))
             region[local_masks[ident]] = 1
+    retained = [row for row in rows if not (row['Tile_Name'] == tile_name and int(row['Object_ID']) in replaced_ids)]
+    new_rows = child_rows(retained, contexts)
     if check_only:
         return [(session.object_display_name(obj['id']), sorted(source_ids[obj['id']])) for obj in selected]
-    new_rows = [row for row in rows if not (row['Tile_Name'] == tile_name and int(row['Object_ID']) in replaced_ids)]
     max_id = max((int(obj['row']['Object_ID']) for obj in old_objects), default=0)
     replacements, mapping = [], {}
     new_labels = {key:deepcopy(value) for key,value in labels.items()
@@ -210,8 +229,7 @@ def _process_publication(project, dataset_id, tile_name, session, expected_signa
         left, top, right, bottom = int(xx.min()), int(yy.min()), int(xx.max())+1, int(yy.max())+1
         crop = mask[top:bottom, left:right]
         row = {field:'' for field in fields}
-        row.update(Large_Image=dataset['name'], Tile_Name=tile_name, Object_ID=ident, Class_ID=-1, Class_Name='Unknown',
-                   Measurement_Space='source_pixels', Source_Pixels_Per_Output_Pixel=1.0)
+        row.update(contexts[tile_name], Object_ID=ident, Class_ID=-1, Class_Name='Unknown')
         gray = image[top:bottom, left:right]
         # The review image uses the established high-byte representation. Exact
         # masks drive geometry; native intensities never enter thresholding here.
@@ -251,6 +269,7 @@ def _process_publication(project, dataset_id, tile_name, session, expected_signa
                 tile_shape=list(image.shape), mask=relative.as_posix(), manual_added_mask=manual.as_posix(), measurement_space='source_pixels'))
             review = verification/tile_name; review.mkdir(exist_ok=True)
             checked_imwrite(review/f'obj_{ident:03d}_Unknown.png', replacement['gray'])
+        _check_child_masks(new_rows, locations, records, verification, cancelled)
         atomic_json(verification/'object_locations.json', locations)
         with (staged/csv_name).open('w', encoding='utf8', newline='') as handle:
             writer = csv.DictWriter(handle, fieldnames=fields); writer.writeheader(); writer.writerows(new_rows)
@@ -265,6 +284,7 @@ def _process_publication(project, dataset_id, tile_name, session, expected_signa
                        objects=[{k:deepcopy(v) for k,v in obj.items() if k != 'mask'} for obj in selected]))
         summary = dict(status='completed', objects=len(new_rows), tile_name=tile_name, annotation_ids=mapping,
                        csv_path=str(target/csv_name), mask_operation='publish_training_annotations')
+        summary.update({k: run[k] for k in ('polygon_profile', 'annotation_signature') if k in run})
         run['summary'] = summary
         metadata = {mapping[obj['id']]:dict(mask_origin=annotation_origin(session, obj),
                     input_variant='original' if original else 'active', input_image_sha256=None if original else native_hash,
@@ -305,8 +325,10 @@ def _process_publication(project, dataset_id, tile_name, session, expected_signa
                 raise ValueError(tr('The training region no longer matches active native pixels. Save the draft and reopen the active version.'))
         if file_sha256(native_path) != native_hash or file_sha256(validity_path) != validity_hash:
             raise ValueError(tr('The training region no longer matches active native pixels. Save the draft and reopen the active version.'))
+        _verify_dataset(dataset)
         updates = dict(results_dir=str(target), last_csv=str(target/csv_name), measurement_signature=signature,
                        objects=len(new_rows), measured_at=run['time'], results_current=True, status='completed')
+        session.require_current_draft()
         commit_measurement(project, dataset, updates, 'publish_training_annotations',
                            dict(annotation_id=session.id, tile_name=tile_name, objects=mapping), staged=staged, target=target)
     return summary

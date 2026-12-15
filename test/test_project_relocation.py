@@ -43,7 +43,7 @@ class ProjectRelocationTests(unittest.TestCase):
             writer.writeheader()
             writer.writerow(dict(Tile_Name='sample_tile_0001', Object_ID=1, Area=100, Aspect_Ratio=2,
                                  Solidity=1, Euler_Number=1, Endpoints=2, Branch_Points=0))
-        run = dict(dataset_id='dataset', manifest_signature=service.fingerprint(manifest),
+        run = dict(dataset_id='dataset', local_otsu_method='native-valid-v2', manifest_signature=service.fingerprint(manifest),
                    annotation_signature=service.content_signature(None), active_tile_ids=[1])
         atomic_json(output / 'measurement_run.json', run)
         self.dataset = dict(id='dataset', name='sample', source_id='source', path=str(dataset_path),

@@ -110,7 +110,7 @@ class SourceContextUiTests(unittest.TestCase):
             time.sleep(.01)
         self.assertEqual(self.window.input_preview.original_size, (60, 48))
         self.assertEqual(self.window.input_preview.ruler.scale, (1, 1, .433578))
-        self.assertIn('Calculate the preview', self.window.preparation_preview_note.text())
+        self.assertIn('Preview selected TIFF', self.window.preparation_preview_note.text())
         self.assertFalse(self.window.filtered_preview.filename)
 
         saved = service.preview(self.project, source_id=self.project.sources[0]['id'])

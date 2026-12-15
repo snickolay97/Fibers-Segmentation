@@ -13,6 +13,7 @@ import tifffile
 
 from src.default_settings import FIBER_DEFAULTS as D, FIBER_DEFAULTS_VERSION
 from src.tile_edits import file_sha256
+from .export_safety import publish_new, require_export_folder
 from . import service
 from .fiber_measurements import comparison, require_current
 from .project import timestamp
@@ -187,6 +188,7 @@ def load(project, data, ref, cancelled=None):
 
 def export(project, data, ref, parent, cancelled=None):
     folder, doc = _verified(project, data, ref, cancelled)
+    parent = require_export_folder(parent, project=project)
     target = version_path(parent, 'FiberExport')
     with tempfile.TemporaryDirectory(dir=parent) as tmp:
         staged = Path(tmp)/'payload'
@@ -197,5 +199,5 @@ def export(project, data, ref, parent, cancelled=None):
             if file_sha256(staged/name) != digest:
                 raise ValueError('invalid_version')
         service._check_cancel(cancelled)
-        staged.rename(target)
+        publish_new(staged, target, project=project)
     return target

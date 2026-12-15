@@ -148,6 +148,32 @@ class TrainingHelpTests(unittest.TestCase):
         self.assertIn(f'factory {ANNOTATION_DEFAULTS["amg_points_per_batch"]}', sam_text)
         self.assertIn(f'min({ANNOTATION_DEFAULTS["max_proposals"]}, floor(128 MiB', sam_text)
 
+    def test_saving_sam_masks_guide_links_to_each_command(self):
+        from src.desktop.training_controls import action_button
+
+        workflow = 'save_sam_masks_for_training'
+        commands = {'Add to draft': 'sam_accept_as_object', 'Confirm mask': 'sam_confirm_shape'}
+        for language in ('en', 'ru', 'he'):
+            set_language(language)
+            self.help.retranslate(language)
+            for source in ('training_annotations', 'local_sam', 'segmentation_feedback_training'):
+                self.help.open_topic(source)
+                self.assertIn(f'href="topic:{workflow}"', self.help.browser.toHtml())
+            self.help.browser.anchorClicked.emit(QtCore.QUrl(f'topic:{workflow}'))
+            self.assertEqual(self.help._current_topic, workflow)
+            for command, topic in commands.items():
+                with self.subTest(language=language, command=command):
+                    button = action_button(self.help, command, lambda: None)
+                    self.assertEqual(button.accessibleName(), tr(command, language=language))
+                    self.assertEqual(button.property('helpKey'), topic)
+                    button.deleteLater()
+                    self.assertIn(f'href="topic:{topic}"', self.help.browser.toHtml())
+                    self.help.browser.anchorClicked.emit(QtCore.QUrl(f'topic:{topic}'))
+                    self.assertEqual(self.help._current_topic, topic)
+                    self.assertEqual(tr(TOPICS[topic]['title'], language=language), tr(command, language=language))
+                    self.assertIn(f'href="topic:{workflow}"', self.help.browser.toHtml())
+                    self.help.browser.anchorClicked.emit(QtCore.QUrl(f'topic:{workflow}'))
+
     def test_editor_features_can_be_found_by_name_in_all_languages(self):
         for language, rename, back, preview in (
             ('en', 'Rename', 'Previous region', 'Preview after each prompt'),

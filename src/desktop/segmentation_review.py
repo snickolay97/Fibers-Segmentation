@@ -264,6 +264,12 @@ class SegmentationReview(QtWidgets.QWidget):
                                              lambda: self.undo_requested.emit(self.dataset['measurement_signature']),
                                              'merge_objects',
                                              hint='Restore the previous measurement version with its masks and manual classes.')
+        undo_key = QtGui.QKeySequence(QtGui.QKeySequence.StandardKey.Undo)
+        self.undo_button.setToolTip(f'{self.undo_button.toolTip()}\n{undo_key.toString()}')
+        self.undo_shortcut = QtGui.QShortcut(undo_key, self)
+        self.undo_shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self.undo_shortcut.setAutoRepeat(False)
+        self.undo_shortcut.activated.connect(self.undo_button.click)
         # Keep the contour workflow visible even with a short action viewport.
         panel.addWidget(self.draw_button)
         panel.addWidget(self.add_button)
@@ -637,6 +643,7 @@ class SegmentationReview(QtWidgets.QWidget):
         self.select_all_shortcut.setEnabled(self.select_all_button.isEnabled())
         self.delete_button.setEnabled(editable and count > 0)
         self.undo_button.setEnabled(editable and self._can_undo)
+        self.undo_shortcut.setEnabled(self.undo_button.isEnabled())
 
     def _draw_missing(self):
         if not self.draw_button.isEnabled():

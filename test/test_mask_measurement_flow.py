@@ -45,6 +45,15 @@ class MeasurementFlowTests(unittest.TestCase):
                             expected_signature=self.ds['measurement_signature'],
                             fields=['area_px2', 'feret_max_px', 'intensity_mean'])
 
+    def test_mask_export_cannot_create_a_bundle_in_another_project(self):
+        other = Project.create(self.root / 'other' / 'project.json')
+        report = service.execute_action(self.project, self.request)
+        export = dict(action='export_mask_measurements', dataset_id='one', report_id=report['report_id'],
+                      object_keys=self.keys, filters={}, destination=str(other.workspace))
+        with self.assertRaises(ValueError):
+            service.execute_action(self.project, export)
+        self.assertFalse(list(Path(other.workspace).glob('MaskMeasurements_*')))
+
     def test_selected_across_tiles_reload_filter_and_export(self):
         from openpyxl import load_workbook
         paths = [Path(self.ds['last_csv']), Path(self.ds['results_dir']) / 'measurement_run.json']

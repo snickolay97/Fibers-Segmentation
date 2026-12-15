@@ -14,6 +14,7 @@ from src.partition_geometry import find_dataset_manifest
 from src.tile_edits import ACTIVE_EDITS_FILE, tile_artifact_path
 from src.tile_wall import KEEP_AREA, NOISE_AREA, assess_tile, rasterized_outline, touches_outline
 from . import service
+from .dataset_identity import file_sha256
 from .file_revision import file_revision
 from .help import attach_help, help_label
 from .i18n import tr
@@ -37,6 +38,8 @@ def review_context(project, dataset):
     signature = service.source_signature(path)
     expected = dataset.get('source_signature') or {}
     identity = {key: signature[key] for key in ('size', 'mtime_ns')}
+    if expected.get('sha256'):
+        identity['sha256'] = file_sha256(path, cached=True)
     if any(expected.get(key) != value for key, value in identity.items()):
         raise ValueError(tr('The source TIFF changed since preparation. Prepare this source again.'))
     settings = dataset.get('settings') or project.settings
@@ -162,7 +165,8 @@ def scan_outline(path, base, dataset, identity, points, guard, project_root, sou
                  mode=KEEP_AREA, preview_step=None):
     revision = review_revision(path, base, dataset)
     signature = service.source_signature(path)
-    if any(signature[key] != identity[key] for key in ('size', 'mtime_ns')):
+    if (any(signature[key] != identity[key] for key in ('size', 'mtime_ns'))
+            or ('sha256' in identity and file_sha256(path, cached=True) != identity['sha256'])):
         raise ValueError(tr('The source TIFF changed since preparation. Prepare this source again.'))
     manifest = service.dataset_manifest(dataset)
     records = service.tile_records(dataset, manifest=manifest)
@@ -255,6 +259,7 @@ class WallReviewDialog(QtWidgets.QDialog):
         self._detail_overlay = None
         self.result_ids = []
         self.step = self.revision = self._task = None
+        self._detail_task = None
         self._review_key = None
         self._closed = False
         self.setWindowTitle(tr('Review by working area'))
@@ -322,6 +327,14 @@ class WallReviewDialog(QtWidgets.QDialog):
         actions.addWidget(self.apply)
         actions.addWidget(self._button('Close', self.reject))
         layout.addLayout(actions)
+        self._navigation_shortcuts = []
+        for widget in (self.scan, self.tiles, self.overview, self.detail):
+            for key, direction in (('Left', -1), ('Up', -1), ('Right', 1), ('Down', 1)):
+                shortcut = QtGui.QShortcut(QtGui.QKeySequence(key), widget)
+                shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
+                shortcut.activated.connect(lambda direction=direction: self._navigate(direction))
+                shortcut.setEnabled(False)
+                self._navigation_shortcuts.append(shortcut)
         size = QtCore.QSize(1160, 740)
         screen = parent.screen() if parent is not None else self.screen()
         if screen is not None:
@@ -429,6 +442,8 @@ class WallReviewDialog(QtWidgets.QDialog):
     def _clear_review(self):
         self.revision = self._review_key = None
         self._inspected.clear()
+        for shortcut in self._navigation_shortcuts:
+            shortcut.setEnabled(False)
         self.tiles.clear()
         for layer in (self._tile_overlays, self._tile_numbers):
             for item in layer.values():
@@ -485,7 +500,8 @@ class WallReviewDialog(QtWidgets.QDialog):
 
     def _persist_outline(self, points):
         signature = service.source_signature(self.path)
-        if any(signature[key] != self.identity[key] for key in ('size', 'mtime_ns')):
+        if (any(signature[key] != self.identity[key] for key in ('size', 'mtime_ns'))
+                or ('sha256' in self.identity and file_sha256(self.path, cached=True) != self.identity['sha256'])):
             raise ValueError(tr('The source TIFF changed since preparation. Prepare this source again.'))
         saved = dict(source=self.identity, regions={**self._saved_outlines(), self.mode: points})
         previous = self.source.get('wall_outlines')
@@ -560,6 +576,11 @@ class WallReviewDialog(QtWidgets.QDialog):
             self.tiles.addItem(item)
         self.revision = revision
         self._review_key = selection
+        for shortcut in self._navigation_shortcuts:
+            shortcut.setEnabled(bool(rows))
+        if rows:
+            self.scan.setEnabled(True)
+            self.scan.setFocus()
         candidates = sum(row.eligible and row.action == 'candidate' for row in rows)
         manual = sum(row.eligible and row.action != 'candidate' for row in rows)
         if working_area and candidates + manual:
@@ -569,6 +590,13 @@ class WallReviewDialog(QtWidgets.QDialog):
                                    candidates=candidates, manual=manual))
         else:
             self.status.setText(tr('No eligible exclusions for this outline.'))
+
+    def _navigate(self, direction):
+        row = self.tiles.currentRow()
+        target = 0 if row < 0 else row + direction
+        if 0 <= target < self.tiles.count():
+            self.tiles.setCurrentRow(target)
+            self.tiles.scrollToItem(self.tiles.currentItem())
 
     def _inspect(self, item, _previous):
         if item is None or self._task is not None:
@@ -580,7 +608,29 @@ class WallReviewDialog(QtWidgets.QDialog):
         self.overview.set_polygons([dict(class_id=1, points=display_box)])
         self._detail_overlay = None
         self.detail.clear(tr('Loading original pixels…'))
-        self._busy(lambda: self._read_detail(row), lambda result: self._show_detail(item, row, result))
+        if self._detail_task is None:
+            task = _ReadTask(lambda: self._read_detail(row))
+            self._detail_task = task
+            queued = QtCore.Qt.ConnectionType.QueuedConnection
+            task.signals.ready.connect(lambda result: self._detail_finished(item, row, result), queued)
+            task.signals.failed.connect(lambda error: self._detail_finished(item, row, None, error), queued)
+            image_pool().start(task)
+
+    def _detail_finished(self, item, row, result, error=None):
+        self._detail_task = None
+        if self._closed:
+            return
+        current = self.tiles.currentItem()
+        if current is not item:
+            self._inspect(current, item)
+            return
+        if error is not None:
+            self.detail.clear(error)
+            return
+        try:
+            self._show_detail(item, row, result)
+        except (OSError, ValueError, RuntimeError, TypeError) as failure:
+            self.detail.clear(str(failure))
 
     def _read_detail(self, row):
         pixels = read_tiff_region(self.path, self.channel, self.plane, row.box)
@@ -594,8 +644,6 @@ class WallReviewDialog(QtWidgets.QDialog):
         return pixels, _preview_ownership(owned, (0, 0, width, height), step)
 
     def _show_detail(self, item, row, result):
-        if item is not self.tiles.currentItem():
-            return
         pixels, preview = result
         if row.automatic:
             caption = 'Original crop · uncheck to keep this tile'

@@ -12,8 +12,10 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
+import stat
 import uuid
 
+from .i18n import tr
 from .storage_names import new_version
 
 
@@ -33,6 +35,40 @@ def _json(value):
     return json.dumps(value, ensure_ascii=False)
 
 
+def _changed():
+    return CatalogError(tr('The project catalog changed or cannot be verified. Reopen the project before retrying.'))
+
+
+def _catalog_files(path):
+    """SQLite can write auxiliary files even when only the main path was selected."""
+    members = []
+    for suffix in ('', '-journal', '-wal', '-shm'):
+        item = Path(str(path) + suffix)
+        try:
+            info = item.lstat()
+        except FileNotFoundError:
+            continue
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise _changed()
+        members.append(item)
+    if members and path not in members:
+        raise _changed()
+    return members
+
+
+def _fingerprint(path):
+    """Rebuild is infrequent. Compare complete generations without buffering an index."""
+    result = {}
+    for item in _catalog_files(path):
+        digest = hashlib.sha256()
+        with item.open('rb') as source:
+            for block in iter(lambda: source.read(1024 * 1024), b''):
+                digest.update(block)
+        result[item.name] = digest.digest()
+    return result
+
+
 class ProjectCatalog:
     """Query saved project sources, datasets and history without loading images."""
 
@@ -44,8 +80,7 @@ class ProjectCatalog:
 
     def _connect(self, *, readonly=False, path=None):
         target = Path(path or self.path)
-        if target.is_symlink():
-            raise CatalogError('The catalog must not be a symbolic link')
+        _catalog_files(target)
         uri = target.as_uri() + ('?mode=ro' if readonly else '?mode=rwc')
         connection = sqlite3.connect(uri, uri=True, timeout=2.0)
         try:
@@ -66,9 +101,9 @@ class ProjectCatalog:
     def _validate(connection, *, allow_empty=False):
         version = connection.execute('PRAGMA user_version').fetchone()[0]
         app_id = connection.execute('PRAGMA application_id').fetchone()[0]
-        tables = connection.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
-        if allow_empty and version == 0 and app_id == 0 and not tables:
-            return False
+        if allow_empty and version == 0 and app_id == 0:
+            if not connection.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchone():
+                return False
         if version != SCHEMA_VERSION or app_id != APPLICATION_ID:
             raise CatalogError('Unsupported or unrelated project catalog; file preserved')
         return True
@@ -98,24 +133,39 @@ class ProjectCatalog:
         connection.execute(f'PRAGMA application_id={APPLICATION_ID}')
         connection.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
 
-    def synchronize(self):
-        """Index the saved bytes in one transaction; never publish in-memory drafts."""
-        raw = self.project_path.read_bytes()
-        document = json.loads(raw)
-        if not isinstance(document, dict) or document.get('schema_version') != 1:
+    @staticmethod
+    def _document(raw):
+        """Validate both the current manifest and the prior incremental baseline."""
+        try:
+            document = json.loads(raw)
+        except (ValueError, TypeError, RecursionError) as error:
+            raise _changed() from error
+        if (not isinstance(document, dict) or type(document.get('schema_version')) is not int
+                or document['schema_version'] != 1):
             raise CatalogError('Unsupported project JSON')
         for key in ('sources', 'datasets', 'history'):
             items = document.get(key, [])
             if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
                 raise CatalogError('Invalid project metadata list: ' + key)
+        return document
+
+    def synchronize(self):
+        """Index the saved bytes in one transaction; never publish in-memory drafts."""
+        raw = self.project_path.read_bytes()
+        document = self._document(raw)
         with closing(self._connect()) as connection, connection:
             connection.execute('BEGIN IMMEDIATE')
             if not self._validate(connection, allow_empty=True):
                 self._create(connection)
             previous = connection.execute('SELECT json_sha256, json_bytes FROM snapshot').fetchone()
-            if previous and previous[0] == _digest(raw):
-                return False
-            previous_document = json.loads(previous[1]) if previous else {}
+            previous_document = {}
+            if previous:
+                digest, payload = previous
+                if not isinstance(payload, bytes) or _digest(payload) != digest:
+                    raise _changed()
+                if payload == raw:
+                    return False
+                previous_document = self._document(payload)
             encoders = {
                 'sources': lambda i, item: (i, item.get('id'), item.get('name'), item.get('path'), _json(item)),
                 'datasets': lambda i, item: (i, item.get('id'), item.get('source_id'), item.get('name'),
@@ -142,8 +192,9 @@ class ProjectCatalog:
 
     def _fresh(self, connection):
         self._validate(connection)
-        row = connection.execute('SELECT json_sha256 FROM snapshot').fetchone()
-        if row is None or row[0] != _digest(self.project_path.read_bytes()):
+        row = connection.execute('SELECT json_sha256, json_bytes FROM snapshot').fetchone()
+        raw = self.project_path.read_bytes()
+        if row is None or row[1] != raw or row[0] != _digest(raw):
             raise CatalogError('Project catalog is out of date; synchronize or rebuild it')
 
     def status(self, *, check_integrity=True):
@@ -247,14 +298,16 @@ class ProjectCatalog:
         The caller must hold the same project lock as the desktop. Unknown
         application IDs/schema versions are preserved for a newer application.
         """
-        if self.path.is_symlink():
-            raise CatalogError('The catalog must not be a symbolic link')
-        if self.path.exists():
+        original = _fingerprint(self.path)
+        if original:
             try:
                 with closing(self._connect(readonly=True)) as old:
                     self._validate(old)
-            except sqlite3.DatabaseError:
-                pass  # Explicit repair of a corrupt derived index is permitted.
+            except sqlite3.DatabaseError as error:
+                # Busy, unreadable and unrecognized databases must survive.
+                # Only a positively identified non-database may be replaced.
+                if getattr(error, 'sqlite_errorname', '') != 'SQLITE_NOTADB':
+                    raise
         temporary = self.path.with_name('.catalog-' + uuid.uuid4().hex + '.sqlite3')
         staged = ProjectCatalog(self.project_path)
         staged.path = temporary
@@ -263,18 +316,27 @@ class ProjectCatalog:
             staged.synchronize()
             if staged.status()['state'] != 'current':
                 raise CatalogError('Project changed during rebuild; retry')
-            if self.path.exists():
-                backup = new_version(self.project_path.parent / 'backups', 'Database_catalog')
-                for suffix in ('', '-journal', '-wal', '-shm'):
-                    original = Path(str(self.path) + suffix)
-                    if original.exists():
-                        if original.is_symlink():
-                            raise CatalogError('Catalog recovery files must not be symbolic links')
-                        shutil.copy2(original, backup / original.name)
-                # Companions belong to the archived generation, not its replacement.
+            if original:
+                parent = self.project_path.parent / 'backups'
+                if parent.resolve() != parent:
+                    raise _changed()
+                backup = new_version(parent, 'Database_catalog')
+                for member in _catalog_files(self.path):
+                    shutil.copy2(member, backup / member.name)
+                if _fingerprint(backup / self.path.name) != original:
+                    raise _changed()
+            if staged.status()['state'] != 'current' or _fingerprint(self.path) != original:
+                raise _changed()
+            if original:
+                # Only remove companions that were actually backed up.
                 for suffix in ('-journal', '-wal', '-shm'):
-                    Path(str(self.path) + suffix).unlink(missing_ok=True)
-            os.replace(temporary, self.path)
+                    if self.path.name + suffix in original:
+                        Path(str(self.path) + suffix).unlink()
+                os.replace(temporary, self.path)
+            elif os.name == 'nt':
+                os.rename(temporary, self.path)
+            else:
+                os.link(temporary, self.path)
         finally:
             temporary.unlink(missing_ok=True)
         return dict(path=str(self.path), preserved_catalog=str(backup) if backup else None)

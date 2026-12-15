@@ -57,7 +57,7 @@ class PixelSegmentationTests(unittest.TestCase):
                       transform=dict(native_crop_shape=shape))
         manifest = dict(schema_version=3, source_name='one', image_shape=shape, tiles=[record])
         atomic_json(self.tiles / 'overview' / 'one_tiles_coords.json', manifest)
-        run = dict(manifest_signature=service.fingerprint(manifest), active_tile_ids=[1],
+        run = dict(local_otsu_method='native-valid-v2', manifest_signature=service.fingerprint(manifest), active_tile_ids=[1],
                    annotation_signature=service.content_signature(None))
         atomic_json(self.results / 'measurement_run.json', run)
         dataset = dict(id='one', name='one', path=str(self.tiles), results_current=True,

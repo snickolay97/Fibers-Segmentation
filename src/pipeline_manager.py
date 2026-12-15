@@ -7,6 +7,9 @@ from datetime import datetime, timezone
 from src import config
 from src.app_settings import PipelineSettings, PipelineCancelled
 from src.default_settings import FACTORY_DEFAULTS, STRAIGHT_SHIFT_FIELDS
+from src.desktop.dataset_identity import (INVALID_REVISION, file_sha256, published_revision_matches,
+                                          write_preparation_revision)
+from src.desktop.i18n import tr
 from src.image_io import inspect_tiff, load_tiff_channel
 from src.block1_preprocessor import GlobalPreprocessor
 from src.block2_slicer import SmartSlicer
@@ -20,7 +23,7 @@ class BiomedicalPipelineManager:
     def __init__(self, input_dir=config.INPUT_DIR, output_dir=config.OUTPUT_DIR,
                  raw_output_dir=config.RAW_OUTPUT_DIR, labels_dir=config.LABELS_DIR,
                  features_dir=config.FEATURES_DIR, settings=None, progress=None,
-                 cancelled=None, input_files=None):
+                 cancelled=None, input_files=None, calibration=None):
         self.input_dir = str(Path(input_dir).resolve())
         self.output_dir = str(Path(output_dir).resolve())
         self.raw_output_dir = str(Path(raw_output_dir).resolve())
@@ -30,6 +33,7 @@ class BiomedicalPipelineManager:
                          else PipelineSettings.from_dict(settings)).validate()
         self.progress, self.cancelled = progress, cancelled
         self.input_files = list(input_files) if input_files is not None else None
+        self.calibration = dict(calibration) if calibration is not None else None
         self.preprocessor = GlobalPreprocessor(self.settings, progress=self._event,
                                                cancelled=self.cancelled)
         self.slicer = SmartSlicer(settings=self.settings, progress=self._event,
@@ -68,10 +72,12 @@ class BiomedicalPipelineManager:
                                if record['status'] in ('processed', 'skipped')]
                     self._execute_extract_features(records=records, summary=summary,
                                                    labels_mode=kwargs.get('labels_mode', 'auto'),
+                                                   polygon_profile=kwargs.get('polygon_profile'),
                                                    allow_legacy=False)
             elif mode == 'extract_features':
                 summary = self._execute_extract_features(
                     labels_mode=kwargs.get('labels_mode', 'auto'),
+                    polygon_profile=kwargs.get('polygon_profile'),
                     allow_legacy=kwargs.get('allow_legacy', False),
                     dataset_names=kwargs.get('dataset_names') or
                     ([kwargs['dataset_name']] if kwargs.get('dataset_name') else None))
@@ -105,32 +111,46 @@ class BiomedicalPipelineManager:
 
     @staticmethod
     def _source_signature(path):
-        """Record source identity, size and timestamp for reuse and publish checks."""
+        """Retain diagnostic attributes and verify the actual TIFF before publication."""
         source = Path(path).resolve()
         stat = source.stat()
-        return dict(path=str(source), size_bytes=stat.st_size, mtime_ns=stat.st_mtime_ns)
+        return dict(path=str(source), size_bytes=stat.st_size, mtime_ns=stat.st_mtime_ns,
+                    sha256=file_sha256(source))
 
     def _run_info(self, path):
-        return dict(settings=self.settings.to_dict(), source=self._source_signature(path),
-                    source_image=inspect_tiff(path),
+        info = dict(settings=self.settings.to_dict(), source=self._source_signature(path),
+                    source_image=inspect_tiff(path), preparation_revision=1,
                     created_at=datetime.now(timezone.utc).isoformat())
+        if self.calibration is not None:
+            info['calibration'] = dict(self.calibration)
+        elif self.settings.pixel_size_um is not None:
+            # The standalone API accepts an explicit manual scale without a mode.
+            info['calibration'] = dict(mode='manual', source='manual', pixel_size_um=self.settings.pixel_size_um)
+        else:
+            # Resolve automatic calibration per TIFF, without changing batch settings.
+            metadata = info['source_image']['calibration']
+            info['calibration'] = dict(metadata, mode='auto')
+            if metadata.get('status') == 'valid':
+                info['settings']['pixel_size_um'] = metadata['pixel_size_um']
+        return info
 
     def _validate_existing(self, folder, path):
         manifest = validate_dataset(folder, require_v3=True, check_pixels=False)
         previous = manifest.get('run_info')
-        if previous:
-            previous_settings = previous.get('settings')
-            if isinstance(previous_settings, dict):
-                # Older manifests omit controls that used the current Auto geometry.
-                tiling_fields = ('search_window_end', *STRAIGHT_SHIFT_FIELDS)
-                previous_settings = {key: FACTORY_DEFAULTS[key] for key in tiling_fields} | previous_settings
-            if previous_settings != self.settings.to_dict():
-                raise ValueError('Existing dataset uses different settings. Choose a new output folder.')
-            if previous.get('source') != self._source_signature(path):
-                raise ValueError('Existing dataset comes from a different or modified source. Choose a new output folder.')
-        else:
-            self._event(dict(stage='validate', status='warning',
-                             message='Existing tiles validated; original settings/source signature are unavailable'))
+        if not isinstance(previous, dict):
+            raise ValueError(tr(INVALID_REVISION))
+        previous_settings = previous.get('settings')
+        if isinstance(previous_settings, dict):
+            # Older manifests omit controls that used the current Auto geometry.
+            tiling_fields = ('search_window_end', *STRAIGHT_SHIFT_FIELDS)
+            previous_settings = {key: FACTORY_DEFAULTS[key] for key in tiling_fields} | previous_settings
+        current = self._run_info(path)
+        if previous_settings != current['settings'] or previous.get('calibration') != current['calibration']:
+            raise ValueError('Existing dataset uses different settings. Choose a new output folder.')
+        if previous.get('source') != current['source']:
+            raise ValueError('Existing dataset comes from a different or modified source. Choose a new output folder.')
+        if not published_revision_matches(folder):
+            raise ValueError(tr(INVALID_REVISION))
         return manifest
 
     @staticmethod
@@ -204,6 +224,8 @@ class BiomedicalPipelineManager:
                                                          raw_stage, run_info=run_info)
                             validate_dataset(stage, manifest, require_v3=True)
                             validate_dataset(raw_stage, require_v3=True)
+                            write_preparation_revision(stage)
+                            write_preparation_revision(raw_stage)
                             self._checkpoint()
                             if self._source_signature(source) != run_info['source']:
                                 raise ValueError('Source TIFF changed during processing; results were not published')
@@ -221,6 +243,7 @@ class BiomedicalPipelineManager:
                         manifest = self.slicer.slice(filtered, native_raw, protective, name, stage,
                                                      run_info=run_info)
                         validate_dataset(stage, manifest, require_v3=True)
+                        write_preparation_revision(stage)
                         self._checkpoint()
                         if self._source_signature(source) != run_info['source']:
                             raise ValueError('Source TIFF changed during processing; results were not published')
@@ -241,7 +264,7 @@ class BiomedicalPipelineManager:
         return summary
 
     def _execute_extract_features(self, records=None, summary=None, labels_mode='auto',
-                                  allow_legacy=False, dataset_names=None):
+                                  allow_legacy=False, dataset_names=None, polygon_profile=None):
         """Measure prepared datasets, or reuse successful records from this run."""
         summary = self._summary() if summary is None else summary
         combined = records is not None
@@ -267,11 +290,14 @@ class BiomedicalPipelineManager:
                 self._checkpoint()
                 if not allow_legacy:
                     validate_dataset(folder, require_v3=True)
+                if published_revision_matches(folder) is False:
+                    raise ValueError(tr(INVALID_REVISION))
                 extractor = TopologicalFeatureExtractor(
                     image_dir=str(folder), labels_dir=self.labels_dir,
                     output_dir=str(Path(self.features_dir)/name), large_image_name=name,
                     settings=self.settings, progress=self._event, cancelled=self.cancelled,
-                    labels_mode=labels_mode, allow_legacy=allow_legacy)
+                    labels_mode=labels_mode, allow_legacy=allow_legacy,
+                    polygon_profile=polygon_profile)
                 result = extractor.execute()
                 record['features'] = result
                 if combined:

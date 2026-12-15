@@ -88,6 +88,8 @@ class DatabaseBrowsingTests(unittest.TestCase):
     def test_navigation_refuses_stale_catalog_for_datasets_and_in_memory_history(self):
         for kind in ('datasets', 'history'):
             with self.subTest(kind=kind):
+                # The preceding subtest deliberately changed project.json outside this session.
+                self.project = Project.load(self.project.path)
                 self.project.save()
                 dialog = self.dialog()
                 dialog.kind.setCurrentIndex(dialog.kind.findData(kind))

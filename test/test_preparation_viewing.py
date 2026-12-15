@@ -37,6 +37,84 @@ class PreparationViewingTests(unittest.TestCase):
             QTest.qWait(20)
         self.fail('The viewer did not finish updating')
 
+    def test_preview_layers_follow_the_selected_tiff_channel_and_plane(self):
+        from src.desktop import service
+        from src.desktop.main_window import MainWindow
+        from src.desktop.project import Project
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            project = Project.create(root / 'project.json')
+            for name in ('bilateral', 'tophat', 'closing', 'dilation'):
+                project.settings[f'enable_{name}'] = False
+            project.settings['gamma'] = 2.0
+            project.save()
+            path_a, path_b = root / 'first.tif', root / 'second.tif'
+            stack = np.zeros((2, 2, 32, 48), np.uint8)
+            stack[0, 0, 4:12, 4:12] = 64
+            stack[1, 1, 20:28, 30:38] = 100
+            tifffile.imwrite(path_a, stack, metadata={'axes': 'ZCYX'}, photometric='minisblack')
+            tifffile.imwrite(path_b, np.flip(stack, axis=-1), metadata={'axes': 'ZCYX'}, photometric='minisblack')
+            first, second = service.add_sources(project, [path_a, path_b])
+            preferences = QtCore.QSettings(str(root / 'preferences.ini'), QtCore.QSettings.Format.IniFormat)
+            window = MainWindow(project, language='en', preferences=preferences)
+            try:
+                window.show()
+                window.sidebar.setCurrentRow(1)
+                panel = window._workspaces['preparation'].panels['images'].widget()
+                calculate = next(button for button in panel.findChildren(QtWidgets.QPushButton)
+                                 if button.text() == 'Preview selected TIFF')
+
+                def calculate_preview():
+                    calculate.click()
+                    self.assertIsNotNone(window.process)
+                    self.wait_for(lambda: window.process is None and all(
+                        view._base_image is not None and not view._loading for view in window.preparation_views))
+                    self.assertIsNone(window._job_error)
+
+                def check_layers(x, y, gray):
+                    for index, view, expected in ((1, window.filtered_preview, gray),
+                                                  (2, window.protective_preview, 255)):
+                        window.preview_tabs.setCurrentIndex(index)
+                        self.assertTrue(view.isVisible())
+                        self.assertEqual(view._base_image.pixelColor(x, y).red(), expected)
+                        self.assertEqual(view._base_image.pixelColor(0, 0).red(), 0)
+
+                calculate_preview()
+                self.assertEqual(window.preview_tabs.currentIndex(), 1)
+                check_layers(7, 7, 127)
+                channel, plane = (window._settings_fields[key] for key in ('channel', 'plane'))
+                channel.setValue(1)
+                plane.setValue(1)
+                self.assertFalse(window.filtered_preview.filename)
+                self.assertFalse(window.protective_preview.filename)
+                self.wait_for(lambda: window.input_preview._base_image is not None
+                              and window.input_preview._base_image.pixelColor(32, 22).red() == 100)
+
+                channel.setValue(0)
+                plane.setValue(0)
+                self.wait_for(lambda: all(view._base_image is not None and not view._loading
+                                          for view in window.preparation_views))
+                self.assertIsNone(window.process)
+                check_layers(7, 7, 127)
+
+                channel.setValue(1)
+                plane.setValue(1)
+                calculate_preview()
+                check_layers(32, 22, 159)
+
+                picker = window.preview_source_combo
+                picker.setCurrentIndex(picker.findData(second['id']))
+                calculate_preview()
+                check_layers(15, 22, 159)
+                picker.setCurrentIndex(picker.findData(first['id']))
+                self.wait_for(lambda: all(view._base_image is not None and not view._loading
+                                          for view in window.preparation_views))
+                check_layers(32, 22, 159)
+            finally:
+                window.close()
+                image_pool().waitForDone(5000)
+
     def test_preparation_resolution_control_updates_all_layers_without_saving_the_draft(self):
         from src.desktop import service
         from src.desktop.main_window import MainWindow

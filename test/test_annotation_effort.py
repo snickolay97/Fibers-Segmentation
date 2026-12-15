@@ -36,6 +36,13 @@ class AnnotationEffortTests(unittest.TestCase):
         with path.open(encoding='utf-8-sig', newline='') as stream:
             return list(csv.DictReader(stream))
 
+    def test_effort_export_rejects_another_project(self):
+        other = Project.create(self.destination.parent / 'other' / 'project.json')
+        target = Path(other.workspace) / 'effort.csv'
+        with self.assertRaises(ValueError):
+            annotation_effort.export_annotation_effort(self.project, target)
+        self.assertFalse(target.exists())
+
     def test_shared_history_and_requests_are_counted_once_and_retained_across_branches(self):
         effort = str(uuid4())
         draft = str(uuid4())
@@ -68,7 +75,9 @@ class AnnotationEffortTests(unittest.TestCase):
         self.add(branch, draft, 'started', comparison_key=comparison_key, profile='other-profile')
         self.add(branch, draft, 'point_invalid', point_xy=[60, 10], label=1)
         self.add(branch, draft, 'abandon', reason='closed')
-        branch.save(self.project)
+        with self.assertRaises(ValueError):
+            branch.save(self.project)
+        branch.continue_from_review(self.project)
         branch.save(self.project)
 
         exported = annotation_effort.export_annotation_effort(self.project, self.destination)
@@ -105,17 +114,17 @@ class AnnotationEffortTests(unittest.TestCase):
     def test_corrupted_feedback_is_skipped_without_attributing_legacy_operations(self):
         self.session.record_attempt({'profile': 'legacy'}, request_id='legacy-run', status='cancelled')
         original = self.session.save(self.project)
-        manifest_path = original / 'annotation.json'
-        document = json.loads(manifest_path.read_text(encoding='utf-8'))
-        document.pop('feedback_sha256')
-        manifest_path.write_text(json.dumps(document), encoding='utf-8')
-
         actual = str(uuid4())
         self.add(self.session, actual, 'started')
         self.session.save(self.project)
         bogus = str(uuid4())
         self.add(self.session, bogus, 'started')
         damaged = self.session.save(self.project) / 'feedback.json'
+        # Prepare legacy input after all saves. A changed draft now blocks further saves.
+        manifest_path = original / 'annotation.json'
+        document = json.loads(manifest_path.read_text(encoding='utf-8'))
+        document.pop('feedback_sha256')
+        manifest_path.write_text(json.dumps(document), encoding='utf-8')
         damaged.write_bytes(damaged.read_bytes() + b' ')
 
         exported = annotation_effort.export_annotation_effort(self.project, self.destination)

@@ -38,7 +38,8 @@ def _sample_path(directory, record):
     return path
 
 
-def _manifest(directory):
+def load_snapshot_manifest(directory):
+    """Verify the frozen index without reading each sample's tensor bundle."""
     doc = json.loads((filesystem_path(directory) / 'manifest.json').read_bytes())
     if (not isinstance(doc,dict) or doc.get('format') != FORMAT or type(doc.get('schema_version')) is not int
             or doc['schema_version'] != 1 or not isinstance(doc.get('samples'),list)
@@ -50,7 +51,7 @@ def _manifest(directory):
 
 def load_snapshot(directory):
     """Verify the manifest and each archived tensor bundle without importing the desktop application."""
-    doc = _manifest(directory)
+    doc = load_snapshot_manifest(directory)
     ids = set()
     for record in doc['samples']:
         if record['id'] in ids or _file_hash(_sample_path(directory, record)) != record['sha256']:
@@ -213,7 +214,7 @@ def _previous(project):
     base = filesystem_path(project.workspace)/'models'/'segmentation'/'Snapshots'
     for folder in sorted(base.glob('Snapshot_*')):
         if folder.is_dir() and (folder/'manifest.json').is_file():
-            yield _manifest(folder)
+            yield load_snapshot_manifest(folder)
 
 
 def _split(project, samples, regions, seed, demo):

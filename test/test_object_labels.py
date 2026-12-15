@@ -47,7 +47,7 @@ class ObjectLabelsTests(unittest.TestCase):
         with path.open('w',newline='',encoding='utf-8') as handle:
             writer = csv.DictWriter(handle,fieldnames=self.fields)
             writer.writeheader(); writer.writerows(self.rows)
-        provenance = dict(manifest_signature=service.fingerprint(self.manifest),
+        provenance = dict(local_otsu_method='native-valid-v2', manifest_signature=service.fingerprint(self.manifest),
                           annotation_signature=service.content_signature(None),active_tile_ids=[1,2],version=version)
         atomic_json(output/'measurement_run.json',provenance)
         self.dataset.update(results_dir=str(output),last_csv=str(path),results_current=True,
@@ -263,6 +263,10 @@ class ObjectLabelsTests(unittest.TestCase):
             self.assertTrue(service.results_are_current(self.dataset))
             with self.assertRaises(ValueError):service.export_training_csv(self.dataset,destination)
             self.assertEqual(destination.read_bytes(),original)
+            fresh = self.root / 'invalid.csv'
+            with self.assertRaises(ValueError):
+                service.export_training_csv(self.dataset, fresh)
+            self.assertFalse(fresh.exists())
 
     def test_training_requires_all_six_predictor_columns(self):
         self.fields.remove('Branch_Points')
@@ -288,7 +292,7 @@ class ObjectLabelsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             service.export_training_csv(self.dataset,self.root/'all-invalid.csv',only_labeled=False)
 
-    def test_full_export_preserves_old_measurement_artifacts_and_source_noop(self):
+    def test_full_export_preserves_old_measurement_artifacts_and_refuses_source(self):
         report=self.assign()
         prior_csv=Path(self.dataset['last_csv']); prior=prior_csv.read_bytes()
         prior_labels=Path(report['path']); labels_before=prior_labels.read_bytes()
@@ -298,7 +302,8 @@ class ObjectLabelsTests(unittest.TestCase):
             with self.assertRaises(ValueError):service.export_csv(self.dataset,destination)
             self.assertEqual(destination.read_bytes(),before)
         source=Path(self.dataset['last_csv']); source_before=source.read_bytes()
-        self.assertEqual(service.export_csv(self.dataset,source),str(source))
+        with self.assertRaises(ValueError):
+            service.export_csv(self.dataset, source)
         self.assertEqual(source.read_bytes(),source_before)
         exported=self.root/'full-export.csv'
         self.assertEqual(service.export_csv(self.dataset,exported),str(exported))

@@ -18,6 +18,7 @@ from src.image_io import inspect_tiff, read_tiff_overview
 from src.mask_metrics import METHODS
 from src.roi_geometry import MAX_RASTER_PIXELS, MAX_VERTICES, validate_roi
 from src.tile_edits import file_sha256
+from .export_safety import publish_new, require_export_folder
 from . import service
 from .file_revision import file_revision
 from .project import timestamp
@@ -327,8 +328,9 @@ def load_set(project, path, grid, ref):
     return doc
 
 
-def export_csv(parent, doc, rows, profiles, cancelled=None):
+def export_csv(parent, doc, rows, profiles, cancelled=None, *, project=None):
     """Export the exact measured snapshot, even when the working selection changes later."""
+    parent = require_export_folder(parent, project=project)
     target = version_path(parent, 'RegionMeasurements')
     with tempfile.TemporaryDirectory(dir=parent) as temporary:
         staged = Path(temporary) / 'payload'
@@ -354,5 +356,6 @@ def export_csv(parent, doc, rows, profiles, cancelled=None):
                profile=dict(step='arc length <= 1 px', edges='exclude outside centers',
                             mean='arithmetic mean of strip means'), runtime=runtime_provenance()))
         service._check_cancel(cancelled)
-        staged.rename(target)
+        require_export_folder(parent, project=project)
+        publish_new(staged, target, project=project)
     return target

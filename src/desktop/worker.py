@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import traceback
 
-from src.desktop.project import Project, atomic_json
+from src.desktop.project import Project, ProjectRevisionError, atomic_json
 from src.desktop.i18n import set_language
 
 
@@ -57,6 +57,8 @@ def main(argv=None):
         from src.app_settings import PipelineCancelled
         from src.desktop.service import execute_action
         project = Project.load(request['project_path'])
+        if 'expected_revision' in request and request['expected_revision'] != project.revision:
+            raise ProjectRevisionError()
         # The GUI creates this sidecar to request cooperative cancellation.
         # Services check it between operations where outputs can stay consistent.
         cancel_path = Path(str(request_path) + '.cancel')
@@ -66,7 +68,8 @@ def main(argv=None):
                 cancelled=cancel_path.exists)
         status = summary.get('status', 'completed')
         exit_code = 1 if status in ('failed', 'error') else 0
-        emit(dict(type='result', action=request['action'], status=status, summary=summary))
+        emit(dict(type='result', action=request['action'], status=status, summary=summary,
+                  revision=project.revision, catalog_error=getattr(project, '_catalog_error', None)))
     except Exception as error:
         from src.app_settings import PipelineCancelled
         if isinstance(error, PipelineCancelled):

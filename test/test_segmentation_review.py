@@ -314,6 +314,71 @@ class SegmentationReviewTests(unittest.TestCase):
         self.assertEqual(len(review._objects), 2)
         self.assertEqual(review.selected_ids(), [summary['object_id']])
 
+    def test_ctrl_z_after_deletion_restores_the_exact_mask_and_reviewed_label(self):
+        from src.desktop.qt import BINDING
+        if BINDING == 'PyQt6':
+            from PyQt6.QtTest import QTest
+        else:
+            from PySide6.QtTest import QTest
+
+        original = exact_objects(self.dataset, self.tile, self.rows)[0]
+        object_id = int(original['row']['Object_ID'])
+        object_key = f'{self.tile}/{object_id}'
+        service.assign_object_class(self.project, 'one', self.tile, object_id, 'fiber')
+        label = service.get_object_labels(self.dataset)['labels'][object_key]
+
+        preferences = QtCore.QSettings(str(self.root / 'prefs.ini'), QtCore.QSettings.Format.IniFormat)
+        self.window = MainWindow(self.project, language='en', preferences=preferences)
+        self.window.sidebar.setCurrentRow(3)
+        self.window.show()
+        self.window.activateWindow()
+        review = self.window.segmentation_review
+        image_pool().waitForDone(10000)
+        self.app.processEvents()
+        review.select_ids([object_id])
+        self.assertTrue(review.delete_button.isEnabled())
+
+        def wait_for_worker():
+            deadline = time.monotonic() + 25
+            while self.window.process is not None and time.monotonic() < deadline:
+                self.app.processEvents()
+                time.sleep(.01)
+            self.assertIsNone(self.window.process, self.window.log.toPlainText())
+            self.assertIsNone(self.window._job_error, self.window.log.toPlainText())
+
+        review.delete_button.setFocus()
+        review.delete_button.click()
+        wait_for_worker()
+        deleted = self.window.project.get_dataset('one')
+        self.assertNotEqual(deleted['measurement_signature'], self.old_signature)
+        self.assertNotIn(object_key, service.get_object_labels(deleted)['labels'])
+        self.assertTrue(review.undo_button.isEnabled())
+        self.assertTrue(review.isAncestorOf(self.app.focusWidget()))
+
+        control, key_z = QtCore.Qt.KeyboardModifier.ControlModifier, QtCore.Qt.Key.Key_Z
+        tile_search = review.tiles.lineEdit()
+        tile_search.setFocus()
+        previous_text = tile_search.text()
+        QTest.keyClicks(tile_search, ' x')
+        QTest.keyClick(tile_search, key_z, control)
+        self.app.processEvents()
+        self.assertEqual(tile_search.text(), previous_text)
+        QTest.keyClick(tile_search, key_z, control)
+        self.app.processEvents()
+        self.assertIsNone(self.window.process)
+
+        review.list.setFocus()
+        QTest.keyClick(review.list, key_z, control)
+        wait_for_worker()
+        restored = self.window.project.get_dataset('one')
+        self.assertEqual(restored['measurement_signature'], self.old_signature)
+        self.assertEqual(service.get_object_labels(restored)['labels'][object_key], label)
+        rows = service.read_results(restored)[1]
+        obj = next(obj for obj in exact_objects(restored, self.tile, rows)
+                   if int(obj['row']['Object_ID']) == object_id)
+        self.assertEqual(obj['origin'], original['origin'])
+        np.testing.assert_array_equal(obj['mask'], original['mask'])
+
     def test_compact_review_keeps_labeling_and_status_inside_the_workspace(self):
         preferences = QtCore.QSettings(str(self.root / 'prefs.ini'), QtCore.QSettings.Format.IniFormat)
         self.window = MainWindow(self.project, language='ru', preferences=preferences)

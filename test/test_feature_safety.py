@@ -38,7 +38,8 @@ class FeatureSafetyTests(unittest.TestCase):
         return dataset, labels, output, manifest
 
     def extractor(self, dataset, labels, output, **options):
-        return TopologicalFeatureExtractor(str(dataset), str(labels), str(output), 'sample', **options)
+        return TopologicalFeatureExtractor(str(dataset), str(labels), str(output), 'sample',
+                                           polygon_profile='pixel_edges', **options)
 
     def test_minimum_area_handles_zero_one_and_many_components(self):
         extractor = TopologicalFeatureExtractor('.', '.', '.')
@@ -166,7 +167,7 @@ class FeatureSafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             dataset, labels, output, _ = self.make_dataset(Path(work))
             (labels/'other.txt').write_text('')
-            info = inspect_labels(dataset,labels)
+            info = inspect_labels(dataset, labels, polygon_profile='pixel_edges')
             self.assertEqual(info['annotated'],1)
             self.assertEqual(info['orphan_names'],['other.txt'])
             TileManager(output_dir=dataset.parent).exclude('sample',[1])

@@ -41,7 +41,7 @@ PIXEL_SEGMENTATION_DEFAULTS = MappingProxyType({
     'samples_per_label': 4096,
     'max_tile_pixels': 32_000_000,
 })
-ANNOTATION_DEFAULTS_VERSION = 2
+ANNOTATION_DEFAULTS_VERSION = 3
 TILE_PAIR_DEFAULTS_VERSION = 1
 TILE_PAIR_DEFAULTS = MappingProxyType({
     'compare_tile_pixels': False,
@@ -60,6 +60,8 @@ ANNOTATION_DEFAULTS = MappingProxyType({
     'sam_device': 'cpu',
     'sam_profile': 'vit_b',
     'sam_auto_preview': True,
+    'sam_mask_visible': True,
+    'sam_mask_opacity': 70,
     'amg_points_per_side': 16,
     'amg_points_per_batch': 4,
     'max_proposals': 256,

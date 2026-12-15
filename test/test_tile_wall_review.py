@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -314,6 +315,31 @@ class WallReviewWorkflowTests(unittest.TestCase):
         self.assertTrue(item.flags() & QtCore.Qt.ItemFlag.ItemIsUserCheckable)
         self.assertEqual(item.checkState(), QtCore.Qt.CheckState.Unchecked)
 
+    def test_arrow_navigation_keeps_the_latest_selected_crop(self):
+        from src.desktop.qt import BINDING, QtCore
+        if BINDING == 'PySide6':
+            from PySide6.QtTest import QTest
+        else:
+            from PyQt6.QtTest import QTest
+
+        dialog = self.open_dialog()
+        self.click_outline(dialog, [(105, 6), (148, 6), (148, 94), (105, 94)])
+        QTest.mouseClick(dialog.scan, QtCore.Qt.MouseButton.LeftButton)
+        self.drain()
+        for key in (QtCore.Qt.Key.Key_Right, QtCore.Qt.Key.Key_Right,
+                    QtCore.Qt.Key.Key_Down, QtCore.Qt.Key.Key_Left):
+            QTest.keyClick(dialog.focusWidget(), key)
+        self.assertEqual(dialog.tiles.currentRow(), 1)
+        self.drain()
+        self.drain()
+        self.assertIs(dialog.tiles.currentItem(), self.proposals(dialog)[2])
+        self.assertEqual(dialog.detail._base_image.pixelColor(13, 22).red(), 180)
+        dialog.tiles.setFocus()
+        QTest.keyClick(dialog.tiles, QtCore.Qt.Key.Key_Left)
+        self.drain()
+        self.assertIs(dialog.tiles.currentItem(), self.proposals(dialog)[1])
+        self.assertEqual(dialog.detail._base_image.pixelColor(13, 22).red(), 30)
+
     def test_crossing_tile_can_be_unchecked_rechecked_and_restored(self):
         from src.desktop import service
         from src.desktop.qt import QtCore
@@ -342,6 +368,51 @@ class WallReviewWorkflowTests(unittest.TestCase):
         self.assertEqual([row['id'] for row in service.tile_records(self.dataset) if row['excluded']], [3])
         service.exclusion(self.project, 'dataset', dialog.result_ids, excluded=False)
         self.assertFalse(any(row['excluded'] for row in service.tile_records(self.dataset)))
+
+    def test_preview_opens_the_selected_native_tile_and_follows_the_list(self):
+        from src.desktop.main_window import MainWindow
+        from src.desktop.qt import BINDING, QtCore
+        if BINDING == 'PySide6':
+            from PySide6.QtTest import QTest
+        else:
+            from PyQt6.QtTest import QTest
+
+        self.project.active_dataset_id = self.dataset['id']
+        self.project.save()
+        self.assertTrue(cv2.imwrite(str(self.base / 'overview' / 'tiles_TILE_INDEX_MAP_200px.png'),
+                                   np.full((100, 200), 30, dtype=np.uint8)))
+        settings_path = self.base.parent / 'preferences.ini'
+        preferences = QtCore.QSettings(str(settings_path), QtCore.QSettings.Format.IniFormat)
+        window = MainWindow(self.project, language='en', preferences=preferences)
+        self.addCleanup(window.close)
+        window._black_scan_attempts.add(self.dataset['id'])
+        window.show()
+        window.sidebar.setCurrentRow(2)
+        self.assertTrue(hasattr(window, 'tile_preview_button'))
+        self.assertFalse(window.tile_preview_button.isEnabled())
+        self.drain()
+        view = window.overview_view.view
+        QTest.mouseClick(view.viewport(), QtCore.Qt.MouseButton.LeftButton,
+                         pos=view.mapFromScene(QtCore.QPointF(20, 22)))
+        deadline = time.monotonic() + 10
+        while not window.tile_preview_button.isEnabled() and window._job_error is None and time.monotonic() < deadline:
+            QTest.qWait(10)
+        self.assertIsNone(window.process)
+        self.assertIsNone(window._job_error)
+        self.assertTrue(window.tile_preview_button.isEnabled())
+        images = window._workspaces['tiles'].panels['images']
+        images.hide()
+        window.tile_preview_button.click()
+        self.drain()
+        self.assertTrue(images.isVisible())
+        self.assertIs(window.tile_tabs.currentWidget(), window.native_view)
+        self.assertEqual(Path(window.native_view.filename).name, self.records[0]['native_filename'])
+        window.tile_list.setCurrentRow(1)
+        self.drain()
+        self.assertEqual(Path(window.native_view.filename).name, self.records[1]['native_filename'])
+        window.tile_tabs.setCurrentWidget(window.overview_view)
+        window.tile_list.itemActivated.emit(window.tile_list.currentItem())
+        self.assertIs(window.tile_tabs.currentWidget(), window.native_view)
 
     def test_changed_ownership_clears_highlights_and_blocks_confirmation(self):
         dialog = self.open_dialog()

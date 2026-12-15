@@ -14,6 +14,7 @@ import tifffile
 from src.image_io import inspect_tiff, read_tiff_region
 from src.mask_metrics import METHODS, METRIC_FIELDS, mask_metrics
 from src.tile_edits import file_sha256
+from .export_safety import require_export_folder
 from .file_revision import file_revision
 from .i18n import register_translations, tr
 from .project import timestamp
@@ -264,7 +265,7 @@ def _publish(staged, parent):
     raise OSError('All microscopy version names are in use')
 
 
-def export_microscopy_measurements(session, parent, calibration, *, object_kind='nucleus') -> dict:
+def export_microscopy_measurements(session, parent, calibration, *, object_kind='nucleus', project=None) -> dict:
     """Publish a versioned bundle of shape-reviewed nuclei or cells.
 
     Trusted TIFF calibration has status ``valid`` or ``anisotropic`` and X/Y
@@ -274,10 +275,11 @@ def export_microscopy_measurements(session, parent, calibration, *, object_kind=
     """
     if object_kind not in ('nucleus', 'cell'):
         raise ValueError(tr(_BAD_KIND))
-    parent = Path(parent).resolve()
+    source_path = _source_path(session)
+    parent = require_export_folder(parent, project=project, source=session.context['image_path'])
     if not filesystem_path(parent).is_dir():
         raise ValueError(tr(_DESTINATION))
-    source_path = _source_path(session)
+    session.require_current_draft()
     scale, scales = _calibration_record(calibration, session.image.size)
     instances, known, rows, provenance, coverage = _measure_instances(session, object_kind, scale['pixel_area_um2'])
     source_revision, source_sha256, source = _verify_source(session, source_path)
@@ -315,6 +317,8 @@ def export_microscopy_measurements(session, parent, calibration, *, object_kind=
                 unchanged = False
             if not unchanged:
                 raise ValueError(tr(_CHANGED))
+            session.require_current_draft()
+            require_export_folder(parent, project=project, source=session.context['image_path'])
             destination = _publish(staged, parent)
     except OSError as error:
         raise OSError(tr(_WRITE, error=error)) from error

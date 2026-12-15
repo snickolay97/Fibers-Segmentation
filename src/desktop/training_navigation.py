@@ -5,22 +5,14 @@ from pathlib import Path
 from zipfile import BadZipFile
 
 from .i18n import tr
+from .training_versions import (
+    context_key as _context_key, region_key as _region_key, require_revision,
+    require_recorded_heads, require_single_history, revision, review_message, version_folders,
+)
 from .storage_names import filesystem_path, readable_name
 from .training_annotations import (
     AnnotationSession, acquisition_for_draft, annotation_workflow_folder, image_fingerprint, _matches_relocated_context,
 )
-
-
-def _region_key(target, channel, plane, bounds):
-    if not isinstance(target, dict) or not isinstance(bounds, (list, tuple)) or len(bounds) != 4:
-        return None
-    return (target.get('kind'), target.get('id'), target.get('tile_name'),
-            target.get('pixel_source', 'active'), channel, plane, tuple(bounds))
-
-
-def _context_key(context):
-    return _region_key(context.get('target'), context.get('channel'), context.get('plane'),
-                       context.get('local_bounds', context.get('bounds')))
 
 
 def restored_region(project, image, valid, context, *, strict=False):
@@ -33,49 +25,68 @@ def restored_region(project, image, valid, context, *, strict=False):
     name = readable_name(context.get('tile_name') or context.get('source_name') or
                          context.get('source_id') or 'Region')
     versions = root / name / annotation_workflow_folder(context)
+    if root not in versions.resolve().parents:
+        raise ValueError(tr('Invalid training annotation format.'))
+    stamp = revision(versions)
     candidates = []
-    unreadable = None
-    for file in versions.glob('Annotation_*/annotation.json'):
-        suffix = file.parent.name.removeprefix('Annotation_')
-        if not suffix.isdecimal() or root not in file.resolve().parents:
-            continue
-        try:
-            document = json.loads(file.read_text(encoding='utf8'))
-        except (OSError, ValueError) as error:
-            if strict:
-                raise ValueError(tr('Invalid training annotation format.')) from error
-            unreadable = error
-            continue
-        previous = document.get('context') if isinstance(document, dict) else None
-        if (isinstance(previous, dict) and _context_key(previous) == key
-                and previous.get('workflow') == context.get('workflow')):
-            folder = managed / file.parent.relative_to(root)
-            candidates.append((str(document.get('time', '')), int(suffix), folder,
-                               previous, document.get('image_fingerprint')))
+    fingerprints = set()
+    warning = ''
     roots = getattr(project, '_relocation_roots', ())
-    active_fingerprint = image_fingerprint(image, valid, context) if candidates else None
-    for _, _, folder, previous, saved in sorted(candidates, key=lambda item: item[:2], reverse=True):
+    active_fingerprint = None
+    for number, folder in version_folders(versions):
         try:
+            file = folder / 'annotation.json'
+            if file.resolve().parent != folder.resolve():
+                raise ValueError()
+            document = json.loads(file.read_text(encoding='utf8'))
+            previous = document['context']
+            if not isinstance(previous, dict) or _context_key(previous) is None:
+                raise ValueError()
+            if _context_key(previous) != key or previous.get('workflow') != context.get('workflow'):
+                continue
+            saved = document['image_fingerprint']
             if not isinstance(saved, str) or len(saved) != 64:
-                raise ValueError(str(folder / 'annotation.json'))
+                raise ValueError()
             acquisition = acquisition_for_draft(project, previous, context)
+            if active_fingerprint is None:
+                active_fingerprint = image_fingerprint(image, valid, context)
             fingerprint = active_fingerprint if acquisition is context else image_fingerprint(image, valid, acquisition)
             if fingerprint != saved:
                 if not _matches_relocated_context(previous, acquisition, roots, project.workspace):
                     continue
                 if image_fingerprint(image, valid, previous) != saved:
                     continue
-            # The canonical loader also checks mask hashes, classes and review state.
+            if not isinstance(document['id'], str):
+                raise ValueError()
+            candidates.append((managed / folder.relative_to(root), acquisition, document['id']))
+            fingerprints.add(saved)
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            detail = tr('Could not verify {version}. Retry reading the drafts.', version=folder.name)
+            if strict:
+                raise ValueError(detail) from error
+            if not candidates and not warning:
+                warning = detail
+    if len({ident for _, _, ident in candidates}) > 1:
+        raise ValueError(tr('Conflicting annotation histories. Open a saved version to review it.'))
+    fingerprints.add(active_fingerprint or image_fingerprint(image, valid, context))
+    require_single_history(versions, context, fingerprints)
+    require_recorded_heads(project, versions, context)
+    for folder, acquisition, _ in candidates:
+        try:
             session = AnnotationSession.load(folder, image, valid, acquisition,
                                              relocation_roots=roots, workspace=project.workspace)
         except (OSError, ValueError, TypeError, KeyError, BadZipFile, EOFError) as error:
+            detail = tr('Could not verify {version}. Retry reading the drafts.', version=folder.name)
             if strict:
-                raise ValueError(tr('Invalid training annotation format.')) from error
-            unreadable = error
+                raise ValueError(detail) from error
+            warning = warning or detail
             continue
+        require_revision(versions, stamp)
+        if warning:
+            session.recovery_warning = review_message(folder, warning)
         return image, valid, acquisition, session
-    if unreadable is not None:
-        raise ValueError(tr('Invalid training annotation format.') + ' ' + str(unreadable)) from unreadable
+    if warning:
+        raise ValueError(warning)
     return image, valid, context, None
 
 
@@ -98,7 +109,7 @@ class RegionNavigation:
 
     def keep_current(self):
         editor = self.editor
-        if editor.session is None:
+        if editor.session is None or editor.recovery_pending:
             return False
         target = editor.targets.currentData()
         if not target:

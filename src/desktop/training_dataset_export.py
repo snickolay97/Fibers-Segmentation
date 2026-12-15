@@ -4,7 +4,6 @@ from collections import defaultdict
 import csv
 import hashlib
 import json
-import os
 from pathlib import Path
 import tempfile
 
@@ -18,7 +17,9 @@ from .i18n import register_translations, tr
 from .project import atomic_json
 from .service import _check_cancel
 from .storage_names import filesystem_path
-from .training_annotations import StaleAnnotationError, image_fingerprint, reopen_active
+from .export_safety import publish_new, require_new_export
+from .training_versions import context_key, require_recorded_heads, token, version_folders
+from .training_annotations import AnnotationSession, StaleAnnotationError, image_fingerprint, reopen_active
 
 
 _EMPTY = 'No current saved regions have reviewed training pixels.'
@@ -35,30 +36,41 @@ register_translations({
 def _catalog(root):
     """Keep the numeric order of immutable versions even when timestamps tie."""
     entries = {}
-    for path in (root / 'annotations').glob('*/Training/Annotation_*/annotation.json'):
-        version = path.parent.name.removeprefix('Annotation_')
-        if version.isdecimal():
-            stat = path.stat()
-            entries[path] = (int(version), stat.st_size, stat.st_mtime_ns)
+    for folder in (root / 'annotations').glob('*/Training'):
+        for version, draft in version_folders(folder):
+            path = draft / 'annotation.json'
+            entries[path] = (version, token(path), token(draft / 'masks.npz'))
     return entries
 
 
 def _latest(project, entries, cancelled):
     latest = {}
     by_folder = {}
+    histories = {}
     for path, (version, _, _) in entries.items():
         _check_cancel(cancelled)
-        doc = json.loads(path.read_text(encoding='utf-8'))
-        context = doc['context']
-        target = context.get('target', {})
-        key = (target.get('kind'), target.get('id') or doc['id'], target.get('tile_name'),
-               target.get('pixel_source', 'active'), context.get('channel'), context.get('plane'),
-               tuple(context.get('local_bounds', ())))
+        try:
+            doc = json.loads(path.read_text(encoding='utf-8'))
+            key = context_key(doc['context'])
+            if isinstance(doc['context'], dict) and 'target' not in doc['context']:
+                # A legacy standalone draft has no active region. Verify the original
+                # fingerprint so a damaged current context cannot masquerade as one.
+                standalone = AnnotationSession.load(path.parent, workspace=project.workspace)
+                key = ('standalone', standalone.id)
+            if key is None or not all(isinstance(doc[k], str) for k in ('id', 'image_fingerprint', 'time')):
+                raise ValueError()
+            hash(key)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise ValueError(tr('Could not verify {version}. Retry reading the drafts.',
+                                version=path.parent.name)) from error
         folder_key = (key, doc['image_fingerprint'], path.parent.parent)
+        identity = (path.parent.parent, doc['id'])
+        if histories.setdefault((key, doc['image_fingerprint']), identity) != identity:
+            raise ValueError(tr('Conflicting annotation histories. Open a saved version to review it.'))
         if folder_key not in by_folder or version > by_folder[folder_key][0]:
             by_folder[folder_key] = (version, doc['time'], path, doc.get('complete') is True)
     for (key, fingerprint, _), (version, time, path, complete) in by_folder.items():
-        rank = (time, version, path)
+        rank = (version, time, path)
         variants = latest.setdefault(key, {})
         if fingerprint not in variants or rank > variants[fingerprint][0]:
             variants[fingerprint] = (rank, complete)
@@ -251,7 +263,7 @@ _FIELDS = ('region', 'instance_id', 'object_id', 'object_number', 'object_name',
 
 def _write_region(session, region_id, staged, selection, coco):
     region = staged / 'regions' / region_id
-    session.export(region)
+    session._stage_export(region)
     manifest = json.loads((region / 'manifest.json').read_text(encoding='utf-8'))
     instances = tifffile.memmap(region / 'instances.tif', mode='r')
     tifffile.imwrite(region / 'foreground.tif', (instances != 0).astype(np.uint8), metadata={'axes':'YX'})
@@ -287,12 +299,10 @@ def _write_region(session, region_id, staged, selection, coco):
 def export_training_dataset(project, destination, *, progress=None, cancelled=None):
     """Publish a project-wide dataset in a new folder. Progress receives (done, total)."""
     root = filesystem_path(project.workspace).resolve()
-    supplied = Path(destination)
-    if os.path.lexists(supplied):
-        raise ValueError(tr('The export destination already exists. Choose a new folder.'))
-    target = supplied.resolve()
+    target = require_new_export(destination, project=project)
     _check_cancel(cancelled)
     entries = _catalog(root)
+    require_recorded_heads(project)
     selected = _latest(project, entries, cancelled)
     regions, skipped, overlaps = [], [], []
     ownership, mask_locations = defaultdict(list), defaultdict(list)
@@ -378,7 +388,5 @@ def export_training_dataset(project, destination, *, progress=None, cancelled=No
         if _catalog(root) != entries:
             raise ValueError(tr(_CHANGED))
         _check_cancel(cancelled)
-        if os.path.lexists(parent / target.name):
-            raise ValueError(tr('The export destination already exists. Choose a new folder.'))
-        staged.rename(parent / target.name)
+        publish_new(staged, target, project=project)
     return dict(path=str(target), **summary)

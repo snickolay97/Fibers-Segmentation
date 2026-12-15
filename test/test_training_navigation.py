@@ -151,7 +151,11 @@ class TrainingNavigationTests(unittest.TestCase):
             np.testing.assert_array_equal(editor.session.objects[ident]['mask'], mask)
             restored = restored_region(self.project, *region)[3]
             self.assertEqual(restored.saved_path, str(latest))
-            self.assertEqual(export_training_dataset(self.project, base / 'export')['objects'], 1)
+            # "base" is inside the unrelated outer project created in setUp.
+            with self.assertRaises(ValueError):
+                export_training_dataset(self.project, base / 'export')
+            self.assertFalse((base / 'export').exists())
+            self.assertEqual(export_training_dataset(self.project, experiment / 'export')['objects'], 1)
 
     def test_returning_to_tile_and_pixel_variant_recovers_matching_latest_version(self):
         base = self.root / 'dataset'
@@ -170,6 +174,7 @@ class TrainingNavigationTests(unittest.TestCase):
         self.assertFalse(editor.reference_viewer.isVisible())
         self.assertFalse(editor.show_reference.isChecked())
         self.assertTrue(editor.show_reference.isVisible())
+        self.assertFalse(editor.previous_tile_button.isEnabled())
         ident = editor.create_contour([(2, 2), (8, 2), (8, 8), (2, 8)])
         mask = first.objects[ident]['mask'].copy()
         editor.show_reference.click()
@@ -185,14 +190,19 @@ class TrainingNavigationTests(unittest.TestCase):
         editor.save_annotations()
         second_ident = editor.create_contour([(10, 2), (15, 2), (15, 8), (10, 8)])
         self.assertEqual(editor.reference_viewer.scene.items(), [editor.reference_viewer._pixmap_item])
-        index_a = editor.targets.currentIndex()
-        index_b = next(i for i in range(editor.targets.count()) if
-                       editor.targets.itemData(i).get('tile_name') == b['filename'])
-        editor.targets.setCurrentIndex(index_b)
+        self.assertTrue(editor.next_tile_button.isEnabled())
+        with patch.object(first, 'save', side_effect=OSError('Disk full')):
+            editor.next_tile_button.click()
+        self.assertIs(editor.session, first)
+        self.assertEqual(editor.targets.currentData()['tile_name'], a['filename'])
+        self.assertIn('Disk full', editor.status.text())
+        editor.next_tile_button.click()
         self.assertFalse(self.wait_region(editor, tile_name=Path(b['filename']).stem).objects)
         self.assertTrue(editor.reference_viewer.isVisible())
         self.assertEqual(editor.reference_viewer._base_image, editor.viewer._base_image)
-        editor.targets.setCurrentIndex(index_a)
+        self.assertFalse(editor.next_tile_button.isEnabled())
+        self.assertTrue(editor.previous_tile_button.isEnabled())
+        editor.previous_tile_button.click()
         restored = self.wait_region(editor, tile_name=Path(a['filename']).stem)
         self.assertEqual(restored.id, first.id)
         self.assertEqual(set(restored.objects), {ident, second_ident})
@@ -214,7 +224,7 @@ class TrainingNavigationTests(unittest.TestCase):
         self.wait_region(reopened, tile_name=Path(b['filename']).stem)
         self.assertFalse(reopened.show_reference.isChecked())
         self.assertFalse(reopened.reference_viewer.isVisible())
-        reopened.targets.setCurrentIndex(index_a)
+        reopened.previous_tile_button.click()
         self.wait_region(reopened, tile_name=Path(a['filename']).stem)
         self.assertFalse(reopened.reference_viewer.isVisible())
 

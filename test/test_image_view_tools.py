@@ -187,6 +187,38 @@ class ImageViewToolsTests(unittest.TestCase):
                     self.assertEqual(image.format, name)
                     self.assertEqual(image.size, (3, 2))
 
+    def test_export_image_cannot_replace_another_tiff_or_enter_another_project(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            source = base / 'source.tif'
+            target = base / 'other.tif'
+            Image.new('L', (9, 7), 50).save(source)
+            Image.new('L', (7, 9), 70).save(target)
+            original = target.read_bytes()
+            with self.assertRaises(ValueError):
+                write_image_copy(target, source=source)
+            self.assertEqual(target.read_bytes(), original)
+            foreign = base / 'foreign'
+            foreign.mkdir()
+            (foreign / 'project.json').write_text('{}', encoding='utf8')
+            with self.assertRaises(ValueError):
+                write_image_copy(foreign / 'new.tif', source=source)
+            self.assertFalse((foreign / 'new.tif').exists())
+
+    def test_frame_export_preserves_a_file_created_during_conversion(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / 'later.png'
+            self.viewer.set_grayscale_pixels(np.full((5, 7), 90, np.uint8), 'test')
+            save = Image.Image.save
+
+            def conversion(*args, **kwargs):
+                save(*args, **kwargs)
+                target.write_bytes(b'another result')
+
+            with patch.object(Image.Image, 'save', conversion), self.assertRaises(ValueError):
+                write_image_copy(target, frame=self.viewer.export_frame())
+            self.assertEqual(target.read_bytes(), b'another result')
+
     def test_compare_with_file_and_export_overlay_from_toolbar(self):
         self.viewer.set_grayscale_pixels(np.full((15, 18), 40, np.uint8), 'Current view')
         with tempfile.TemporaryDirectory() as folder:

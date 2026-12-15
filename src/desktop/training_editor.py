@@ -233,6 +233,7 @@ class TrainingEditor(QtWidgets.QDialog):
         self._contour_effort = None
         self._token = 0
         self._region_token = None
+        self._recovery_error = ''
         self._region_timer = QtCore.QTimer(self)
         self._region_timer.setSingleShot(True)
         self._region_timer.timeout.connect(self._read_selected_region)
@@ -277,6 +278,13 @@ class TrainingEditor(QtWidgets.QDialog):
         self.resize(size)
         outer = QtWidgets.QVBoxLayout(self)
         row = QtWidgets.QHBoxLayout()
+        self.sam_heading = QtWidgets.QLabel('SAM')
+        self.sam_heading.setObjectName('sectionTitle')
+        self.sam_heading.setHidden(microscopy)
+        attach_help(self.sam_heading, 'local_sam')
+        rtl = self.layoutDirection() == QtCore.Qt.LayoutDirection.RightToLeft
+        if rtl:
+            row.addWidget(self.sam_heading)
         self.targets = QtWidgets.QComboBox()
         targets = annotation_targets(project, microscopy=microscopy)
         for label, target in targets:
@@ -284,6 +292,12 @@ class TrainingEditor(QtWidgets.QDialog):
             if target['kind'] == 'source' and target['id'] == source_id:
                 self.targets.setCurrentIndex(self.targets.count() - 1)
         row.addWidget(self.targets, 1)
+        self.previous_tile_button = self._tile_button(
+            'Previous tile', QtWidgets.QStyle.StandardPixmap.SP_ArrowBack, -1)
+        self.next_tile_button = self._tile_button(
+            'Next tile', QtWidgets.QStyle.StandardPixmap.SP_ArrowForward, 1)
+        row.addWidget(self.previous_tile_button)
+        row.addWidget(self.next_tile_button)
         self.region_toggle = QtWidgets.QToolButton()
         self.region_toggle.setText(tr('Region'))
         self.region_toggle.setIcon(tool_icon(self, 'levels'))
@@ -297,8 +311,13 @@ class TrainingEditor(QtWidgets.QDialog):
         self.back_button = self._button('Previous region', self.navigation.back)
         self.back_button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Minimum, QtWidgets.QSizePolicy.Policy.Preferred)
         self.back_button.setEnabled(False)
-        row.addWidget(self.back_button)
-        row.addWidget(image_help_button(self, self._help_topic, get_language()))
+        self.help_button = image_help_button(self, self._help_topic, get_language())
+        self.help_button.setText(tr('Help'))
+        self.help_button.setIcon(self.style().standardIcon(QtWidgets.QStyle.StandardPixmap.SP_MessageBoxQuestion))
+        self.help_button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        row.addWidget(self.help_button)
+        if not rtl:
+            row.addWidget(self.sam_heading)
         outer.addLayout(row)
         region_options = QtWidgets.QWidget()
         options = QtWidgets.QVBoxLayout(region_options)
@@ -333,8 +352,10 @@ class TrainingEditor(QtWidgets.QDialog):
         self.load_button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Minimum,
                                        QtWidgets.QSizePolicy.Policy.Preferred)
         row.addWidget(self.load_button)
+        row.addWidget(self.back_button)
         options.addLayout(row)
-        outer.addWidget(self._annotation_toolbar())
+        self._draft_tools = self._annotation_toolbar()
+        outer.addWidget(self._draft_tools)
         splitter = QtWidgets.QSplitter()
         views = QtWidgets.QSplitter()
         self.viewer = ImageViewer()
@@ -411,8 +432,11 @@ class TrainingEditor(QtWidgets.QDialog):
         controls.addWidget(self.shape_button)
         self.classes = QtWidgets.QComboBox()
         self.classes.addItem(tr('Unclassified'), None)
+        from .training_gestures import ANNOTATION_CLASS_COLORS
         for item in OBJECT_CLASS_CATALOG:
-            self.classes.addItem(tr(item['label_en']), item['id'])
+            swatch = QtGui.QPixmap(12, 12)
+            swatch.fill(QtGui.QColor(*ANNOTATION_CLASS_COLORS[item['id']]))
+            self.classes.addItem(QtGui.QIcon(swatch), tr(item['label_en']), item['id'])
         self.classes.currentIndexChanged.connect(self._class_changed)
         controls.addWidget(self.classes)
         self.confirm_button = self._button('Confirm mask and class', self.confirm_object)
@@ -454,6 +478,9 @@ class TrainingEditor(QtWidgets.QDialog):
             training_heading.setObjectName('sectionTitle')
             exports.addWidget(training_heading)
             exports.addWidget(self._button('Train segmentation model…', self._open_training))
+            snapshot_button = self._button('View training snapshot…', self._open_snapshot_viewer)
+            snapshot_button.setObjectName('viewTrainingSnapshot')
+            exports.addWidget(snapshot_button)
         self.shape_complete = QtWidgets.QCheckBox(tr('All shapes and background reviewed'))
         action_help(self.shape_complete,'training_annotations','Confirm binary coverage after checking every object in the valid region.')
         self.shape_complete.toggled.connect(self._shape_coverage)
@@ -490,6 +517,7 @@ class TrainingEditor(QtWidgets.QDialog):
         settings.addStretch()
         exports.addStretch()
         sidebar = QtWidgets.QWidget()
+        self._draft_sidebar = sidebar
         sidebar_layout = QtWidgets.QVBoxLayout(sidebar)
         sidebar_layout.setContentsMargins(0, 0, 0, 0)
         model_controls = QtWidgets.QFormLayout()
@@ -519,6 +547,20 @@ class TrainingEditor(QtWidgets.QDialog):
         self.status.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
         outer.addWidget(self.status)
+        self._recovery_bar = QtWidgets.QWidget()
+        actions = QtWidgets.QHBoxLayout(self._recovery_bar)
+        actions.setContentsMargins(0, 0, 0, 0)
+        self.retry_button = QtWidgets.QPushButton(tr('Retry reading drafts'))
+        self.retry_button.clicked.connect(self.retry_recovery)
+        self.review_button = QtWidgets.QPushButton(tr('Open saved version…'))
+        self.review_button.clicked.connect(self._reopen)
+        self.continue_button = QtWidgets.QPushButton(tr('Continue from this version…'))
+        self.continue_button.clicked.connect(self.continue_recovery)
+        for button in (self.retry_button, self.review_button, self.continue_button):
+            button.setAutoDefault(False)
+            actions.addWidget(button)
+        self._recovery_bar.hide()
+        outer.addWidget(self._recovery_bar)
         self._shortcuts = []
         for sequence, callback in [('Ctrl+Z', self.undo), ('Ctrl+Shift+Z', self.redo), ('Ctrl+Y', self.redo),
                                    ('Ctrl+S', self.save_annotations), ('F2', self._rename_object)]:
@@ -599,6 +641,9 @@ class TrainingEditor(QtWidgets.QDialog):
             self.tools.addItem(tr(title), key)
             if label:
                 tip = f'{tr(title)} ({shortcut})' if shortcut else tr(title)
+                is_prompt = key in ('positive', 'negative', 'box')
+                if is_prompt:
+                    tip += '\n' + tr('Right-click a positive or negative point to remove only that point.')
                 action.setToolTip(tip)
                 action.setWhatsThis(tip)
                 button = QtWidgets.QToolButton(toolbar)
@@ -607,8 +652,8 @@ class TrainingEditor(QtWidgets.QDialog):
                 button.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
                 button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
                 button.setAccessibleName(tr(title))
-                action_help(button, self._help_topic, tip)
-                row = prompt_row if key in ('positive', 'negative', 'box') else manual_row
+                action_help(button, 'local_sam' if is_prompt else self._help_topic, tip)
+                row = prompt_row if is_prompt else manual_row
                 row.addWidget(button)
             else:
                 menu.addAction(action)
@@ -630,9 +675,37 @@ class TrainingEditor(QtWidgets.QDialog):
     def _button(self, title, callback):
         return action_button(self, title, callback)
 
+    def _tile_button(self, title, icon, step):
+        button = QtWidgets.QToolButton(self)
+        button.setText(tr(title))
+        button.setIcon(self.style().standardIcon(icon))
+        button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        action_help(button, 'training_annotations',
+                    'Open the adjacent active tile in this dataset. The current draft is saved first.')
+        button.clicked.connect(lambda: self._step_tile(step))
+        return button
+
+    def _adjacent_tile(self, step):
+        """Return a neighbour from the current prepared dataset, if present."""
+        current = self.targets.currentData()
+        index = self.targets.currentIndex() + step
+        other = self.targets.itemData(index)
+        if (current and other and current['kind'] == other['kind'] == 'tile'
+                and current['id'] == other['id']):
+            return index
+        return None
+
+    def _step_tile(self, step):
+        index = self._adjacent_tile(step)
+        if index is not None:
+            self.targets.setCurrentIndex(index)
+
     def _sync_tile_controls(self):
         target = self.targets.currentData()
         is_tile = bool(target and target['kind'] == 'tile')
+        for step, button in ((-1, self.previous_tile_button), (1, self.next_tile_button)):
+            button.setVisible(is_tile)
+            button.setEnabled(self._adjacent_tile(step) is not None)
         self.tile_pixels.setEnabled(is_tile)
         self.show_reference.setVisible(is_tile)
         self.pair.set_tile(is_tile)
@@ -724,6 +797,9 @@ class TrainingEditor(QtWidgets.QDialog):
             self._error(error)
 
     def _export_microscopy_measurements(self):
+        if self.recovery_pending:
+            self._show_recovery()
+            return
         from .microscopy_measurements import export_microscopy_measurements
         from .source_options import source_options
         try:
@@ -742,7 +818,8 @@ class TrainingEditor(QtWidgets.QDialog):
                 calibration.update(status='manual', source='Project manual pixel size')
             self._check_microscopy_region()
             result = export_microscopy_measurements(self.session, parent, calibration,
-                                                    object_kind=self.microscopy_kind.currentData())
+                                                    object_kind=self.microscopy_kind.currentData(),
+                                                    project=self.project)
             self.status.setText(tr('Exported {count} confirmed microscopy objects to {path}.',
                                    count=result['objects'], path=result['path']))
         except (OSError, ValueError) as error:
@@ -840,6 +917,14 @@ class TrainingEditor(QtWidgets.QDialog):
         self.training_panel.show()
         self.training_panel.raise_()
 
+    def _open_snapshot_viewer(self):
+        from .segmentation_snapshot_view import TrainingSnapshotViewer
+        if not hasattr(self, 'snapshot_viewer'):
+            self.snapshot_viewer = TrainingSnapshotViewer(self)
+        self.snapshot_viewer.refresh()
+        self.snapshot_viewer.show()
+        self.snapshot_viewer.raise_()
+
     def _discard_split(self):
         if self._split_overlay is not None:
             try:
@@ -930,6 +1015,8 @@ class TrainingEditor(QtWidgets.QDialog):
         self._region_timer.stop()
         self._region_token = None
         self.session = None
+        self._recovery_error = ''
+        self._show_recovery()
         self.effort = None
         self._items, self.points, self.box = [], [], None
         self._prompt_items.clear()
@@ -996,6 +1083,90 @@ class TrainingEditor(QtWidgets.QDialog):
         if self._leave_region():
             self._read_selected_region()
 
+    @property
+    def recovery_pending(self):
+        return bool(self._recovery_error or self.session and self.session.recovery_warning)
+
+    def _show_recovery(self):
+        blocked = self.recovery_pending
+        for widget in (self._draft_tools, self._draft_sidebar, self.viewer.view):
+            widget.setEnabled(not blocked)
+        for shortcut in self._shortcuts:
+            shortcut.setEnabled(not blocked)
+        self._recovery_bar.setVisible(blocked)
+        if blocked:
+            self.continue_button.setVisible(self.session is not None)
+            self.status.setText(self._recovery_error or self.session.recovery_warning)
+
+    def retry_recovery(self):
+        if self.recovery_pending:
+            if self.session is not None:
+                self._set_region_controls(self.session.context)
+            self.load_region()
+
+    def continue_recovery(self):
+        if not self.recovery_pending or self.session is None:
+            return
+        session = self.session
+        message = tr('Continue from {version}? Saving will create a new draft. Existing versions will be kept.',
+                     version=Path(session.saved_path).name)
+        answer = QtWidgets.QMessageBox.StandardButton
+        if QtWidgets.QMessageBox.question(self, self.windowTitle(), message, answer.Yes | answer.No,
+                                          answer.No) != answer.Yes or self.session is not session:
+            return
+        try:
+            if not self._active_image_matches():
+                raise ValueError(tr('The image changed. Reopen the region.'))
+            path = session.continue_from_review(self.project)
+            self._show_recovery()
+            self._refresh()
+            self.status.setText(tr('Annotations saved: {path}', path=str(path)))
+        except Exception as error:
+            if session.history_pending:
+                self._dirty = True
+                self._show_recovery()
+                self._refresh()
+                self._error(tr('Draft already saved. Press Ctrl+S to finish the history entry. {reason}',
+                               reason=str(error)))
+            else:
+                self._error(error)
+
+    @property
+    def history_pending(self):
+        return self.session is not None and self.session.history_pending
+
+    def has_pending_changes(self):
+        return bool(self._dirty or self.history_pending or self._contour_effort or self.gestures.points
+                    or (self.effort and self.effort.prompt_id))
+
+    def can_leave(self):
+        """A running operation owns the draft until its result is handled."""
+        if (self._job is not None or self._preview_queued or self._tasks
+                or self._publication_task is not None or self._export_task is not None):
+            self.status.setText(tr('Wait for the annotation operation to finish before continuing.'))
+            return False
+        return True
+
+    def save_for_transition(self):
+        if not self.can_leave() or self.recovery_pending:
+            return False
+        if self._contour_effort or self.gestures.points:
+            self.status.setText(tr('Finish or cancel the current contour before saving.'))
+            return False
+        # Complete the effort record before the single save, never during teardown.
+        self._end_effort_prompt('editor_closed')
+        return self.save_annotations() is not None
+
+    def discard_pending_changes(self):
+        """Stop producers before releasing the effort journal, without recording new changes."""
+        self._region_token = None
+        self._region_timer.stop()
+        self.gestures.cancel(completed=True)
+        self._contour_effort = None
+        self._invalidate()
+        self.effort = None
+        self._dirty = False
+
     def _read_selected_region(self):
         target = self.targets.currentData()
         if target is None: return
@@ -1018,6 +1189,8 @@ class TrainingEditor(QtWidgets.QDialog):
         if token != self._region_token: return
         self._region_token = None
         if error:
+            self._recovery_error = error
+            self._show_recovery()
             self._error(error)
             self.viewer.set_caption(error)
         else: self.open_region(*result)
@@ -1050,12 +1223,15 @@ class TrainingEditor(QtWidgets.QDialog):
             raise ValueError(tr('Open this draft in the editor mode that saved it.'))
         if self.microscopy and (context.get('target') or {}).get('kind') != 'source':
             raise ValueError(tr('Open an annotation saved from an original TIFF.'))
+        if self.history_pending:
+            raise ValueError(tr('A draft is already on disk. Choose Save changes to complete the project history.'))
         self._region_timer.stop()
         self._region_token = None
         self._invalidate()
         self._set_region_controls(context)
         self.pair.edit_masks.hidden.clear()
         self.pair.peer_masks.hidden.clear()
+        self._recovery_error = ''
         self.session = restored if restored is not None else AnnotationSession(image, valid, context)
         self.effort = AnnotationEffort(self.session)
         self._contour_effort = None
@@ -1084,6 +1260,7 @@ class TrainingEditor(QtWidgets.QDialog):
             self.status.setText(tr('Saved annotations restored for this region.'))
         self.navigation.update_button()
         self._refresh()
+        self._show_recovery()
 
     def _restore_proposals(self):
         self._proposals=[p['mask'].copy() for p in self.session.pending_proposals]
@@ -1113,6 +1290,10 @@ class TrainingEditor(QtWidgets.QDialog):
 
     def delete_object(self):
         if self.session and self.session.selected_id:
+            # Object deletion belongs to annotation history even while a SAM proposal is visible.
+            self.proposal_list.setCurrentIndex(-1)
+            if self.viewer.measurement_active:
+                self._set_tool('select')
             ident = self.session.selected_id
             effort = self._mask_effort(object_id=ident)
             self.session.delete_object()
@@ -1375,7 +1556,10 @@ class TrainingEditor(QtWidgets.QDialog):
             self.status.setText(tr('Annotations saved: {path}', path=str(path)))
             return path
         except Exception as error:
-            self._error(error); return None
+            if self.history_pending:
+                self._dirty = True
+            self._error(error)
+            return None
 
     def reopen_annotations(self, path):
         from .training_annotations import AnnotationSession, reopen_active
@@ -1396,6 +1580,15 @@ class TrainingEditor(QtWidgets.QDialog):
         self._invalidate()
         if context.get('target'):
             reopened = reopen_active(self.project, path)
+            from .training_versions import review_message
+            try:
+                current = restored_region(self.project, reopened.image, reopened.valid, reopened.context,
+                                          strict=True)[3]
+            except (ValueError, OSError) as error:
+                reopened.recovery_warning = review_message(reopened.saved_path, str(error))
+            else:
+                if current is None or Path(current.saved_path) != Path(reopened.saved_path):
+                    reopened.recovery_warning = review_message(reopened.saved_path, '')
             if self.session is not None and self.session.context != reopened.context:
                 self.navigation.remember(self.session)
             self.open_region(reopened.image, reopened.valid, reopened.context, restored=reopened)
@@ -1414,6 +1607,9 @@ class TrainingEditor(QtWidgets.QDialog):
             except Exception as error: self._error(error)
 
     def _export_dataset(self):
+        if self.recovery_pending:
+            self._show_recovery()
+            return
         from threading import Event
         from .training_dataset_export import export_training_dataset
         from .storage_names import version_path
@@ -1454,6 +1650,9 @@ class TrainingEditor(QtWidgets.QDialog):
             self.status.setText(message)
 
     def _export_effort(self):
+        if self.recovery_pending:
+            self._show_recovery()
+            return
         from .annotation_effort import export_annotation_effort
 
         if self._export_task is not None:
@@ -1484,12 +1683,15 @@ class TrainingEditor(QtWidgets.QDialog):
 
     def _export(self):
         if self.session is None: return
+        if self.recovery_pending:
+            self._show_recovery()
+            return
         parent = QtWidgets.QFileDialog.getExistingDirectory(self, tr('Choose export parent folder'))
         if parent:
             try:
                 from .storage_names import version_path
                 path = version_path(Path(parent), 'Training_export')
-                self.session.export(path)
+                self.session.export(path, project=self.project)
                 self.status.setText(tr('Reviewed training set exported: {path}', path=str(path)))
             except Exception as error: self._error(error)
 
@@ -1504,6 +1706,9 @@ class TrainingEditor(QtWidgets.QDialog):
         return ready, '' if ready else tr('Select a class and click “Confirm mask and class”.')
 
     def publish_annotations(self):
+        if self.recovery_pending:
+            self._show_recovery()
+            return
         if self.microscopy or self._publication_task is not None or self.request is not None:
             return
         if self._export_task is not None:
@@ -1635,14 +1840,27 @@ class TrainingEditor(QtWidgets.QDialog):
             except RuntimeError: pass
         items.clear()
 
+    def _sam_mask_opacity(self):
+        return 0 if self.sam_mask_visibility.isChecked() else self.sam_mask_opacity.value()
+
+    def _set_sam_mask_hidden(self, hidden):
+        caption = tr('Show SAM mask' if hidden else 'Hide SAM mask')
+        self.sam_mask_visibility.setText(caption)
+        self.sam_mask_visibility.setAccessibleName(caption)
+        self._draw()
+
     def _draw(self):
-        self.proposal_legend.setVisible(self._proposal is not None)
+        self.proposal_legend.setVisible(self._proposal is not None and self._sam_mask_opacity() > 0)
         self._remove_items(self._items)
         self._draw_prompts()
+        has_proposal = self._proposal is not None
+        self.sam_mask_visibility.setEnabled(has_proposal)
+        self.sam_mask_opacity.setEnabled(has_proposal and not self.sam_mask_visibility.isChecked())
         if not self.session or self.viewer._pixmap_item is None: return
         h,w=self.session.image.shape
         from .training_gestures import annotation_overlay
-        rgba = annotation_overlay(self.session, self._proposal, hidden=self.pair.edit_masks.hidden)
+        rgba = annotation_overlay(self.session, self._proposal, hidden=self.pair.edit_masks.hidden,
+                                  proposal_opacity=self._sam_mask_opacity())
         image=QtGui.QImage(rgba.tobytes(),w,h,w*4,QtGui.QImage.Format.Format_RGBA8888).copy()
         overlay=self.viewer.scene.addPixmap(QtGui.QPixmap.fromImage(image)); overlay.setZValue(1)
         self._items.append(overlay)
@@ -1742,6 +1960,26 @@ class TrainingEditor(QtWidgets.QDialog):
         prompt_layout.addWidget(self.prompt_hint)
         self.proposal_list=QtWidgets.QComboBox(); self.proposal_list.currentIndexChanged.connect(self._proposal_selected)
         prompt_layout.addWidget(self.proposal_list)
+        self.sam_mask_visibility = self._button('Hide SAM mask', self._set_sam_mask_hidden)
+        self.sam_mask_visibility.setCheckable(True)
+        self.sam_mask_visibility.setChecked(not DEFAULTS['sam_mask_visible'])
+        self.sam_mask_visibility.setEnabled(False)
+        prompt_layout.addWidget(self.sam_mask_visibility)
+        opacity_row = QtWidgets.QHBoxLayout()
+        opacity_label = QtWidgets.QLabel(tr('SAM mask opacity'))
+        opacity_label.setWordWrap(True)
+        self.sam_mask_opacity = self._spin(5, 100, DEFAULTS['sam_mask_opacity'])
+        self.sam_mask_opacity.setSingleStep(5)
+        self.sam_mask_opacity.setSuffix(' %')
+        self.sam_mask_opacity.setAccessibleName(tr('SAM mask opacity'))
+        self.sam_mask_opacity.setEnabled(False)
+        opacity_label.setBuddy(self.sam_mask_opacity)
+        action_help(self.sam_mask_opacity, 'local_sam',
+                    'Adjust how much of the image shows through the cyan SAM mask.')
+        self.sam_mask_opacity.valueChanged.connect(self._draw)
+        opacity_row.addWidget(opacity_label, 1)
+        opacity_row.addWidget(self.sam_mask_opacity)
+        prompt_layout.addLayout(opacity_row)
         row = QtWidgets.QHBoxLayout()
         self.accept_button = self._button('Add to draft', self.accept_proposal)
         self.reject_button = self._button('Reject proposal', self.reject_proposal)
@@ -2284,39 +2522,38 @@ class TrainingEditor(QtWidgets.QDialog):
                 field.setText(str(result['path']))
             self.status.setText(tr('Official weights saved: {path}',path=str(result)))
 
-    def closeEvent(self,event):
+    def _prepare_close(self):
         if self._publication_task is not None:
-            event.ignore()
-            return
+            return False
         if self._export_task is not None:
             self._error(tr('Finish or cancel the dataset export before closing.'))
-            event.ignore()
-            return
-        self.gestures.cancel()
-        self.cancel_sam()
-        self._end_effort_prompt('editor_closed')
-        self._abandon_contour()
-        if self._dirty and self.save_annotations() is None:
-            event.ignore(); return
+            return False
+        guard = getattr(self, '_session_close_guard', None)
+        if guard is not None:
+            if not guard():
+                return False
+        else:
+            # Standalone editors still checkpoint their draft on close.
+            self.gestures.cancel()
+            self.cancel_sam()
+            self._end_effort_prompt('editor_closed')
+            self._abandon_contour()
+            if self._dirty and self.save_annotations() is None:
+                return False
         self._region_timer.stop()
         self._region_token = None
         self._invalidate()
         self._release_sam_worker()
-        super().closeEvent(event)
+        return True
+
+    def closeEvent(self, event):
+        if not self._prepare_close():
+            event.ignore()
+            return
+        # QDialog.closeEvent calls reject again. Finish the accepted close only once.
+        super().reject()
+        event.accept()
 
     def reject(self):
-        if self._publication_task is not None:
-            return
-        if self._export_task is not None:
-            self._error(tr('Finish or cancel the dataset export before closing.'))
-            return
-        self.gestures.cancel()
-        self.cancel_sam()
-        self._end_effort_prompt('editor_closed')
-        self._abandon_contour()
-        if self._dirty and self.save_annotations() is None: return
-        self._region_timer.stop()
-        self._region_token = None
-        self._invalidate()
-        self._release_sam_worker()
-        super().reject()
+        if self._prepare_close():
+            super().reject()

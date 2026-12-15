@@ -87,8 +87,8 @@ _HELP = {
         "Minimum uint8 intensity threshold inside each object crop. If local Otsu > 10, use max(minimum, int(local Otsu × factor)); otherwise use this minimum alone. Removes dim pixels before measuring shape and skeleton.",
         "Минимальный порог яркости uint8 внутри объекта. Если локальный Otsu > 10, используется max(минимум, int(Otsu × коэффициент)); иначе только минимум. Удаляет слабые пиксели до измерения формы и скелета."),
     "tier2_threshold_factor": (
-        "Multiplier of the local Otsu threshold inside an annotation or detected contour. Lower factors retain weaker object pixels; the minimum cleanup threshold still applies.",
-        "Множитель локального порога Otsu внутри разметки или найденного контура. Меньший коэффициент сохраняет слабые пиксели; минимальный порог очистки продолжает действовать."),
+        "Local Otsu uses only pixels belonging to this tile inside the contour, including zeros. Lowering the factor can preserve dim pixels. The cleanup minimum still applies.",
+        "Внутри контура Otsu учитывает только пиксели этого тайла, включая нули. Уменьшение коэффициента может сохранить слабые пиксели. Минимальный порог очистки действует всегда."),
     "min_sub_object_area": (
         "Minimum area of each 8-connected cleaned component before it becomes a measured object. Units are native source pixels squared for v3 datasets. Small components below the threshold are discarded.",
         "Минимальная площадь каждой очищенной 8-связной компоненты перед измерением. Для v3 единицы — квадрат исходного native-пикселя. Компоненты меньше порога отбрасываются."),
@@ -207,7 +207,7 @@ for key, english, russian, hebrew in (
     ("result_tile", "Open the selected object's tile with its measured mask, ID and frame. Toggle Highlight object to compare. Edit object mask edits that mask and returns to labeling after saving; tile intensity editing is in 03 Tiles. Old results need a unique exact crop match or recalculation.", "Открыть тайл с маской, ID и рамкой выбранного объекта. «Подсветить объект» позволяет сравнить с исходником. «Править маску объекта…» меняет маску и после сохранения возвращает к разметке; яркости тайла редактируют в 03 «Тайлы». Для старых результатов нужно единственное точное совпадение фрагмента или пересчёт.", "פתיחת האריח עם מסכת העצם שנבחר, מזהה ומסגרת. תיבת ההדגשה מאפשרת השוואה. עריכת מסכת האובייקט משנה את המסכה ומחזירה לתיוג לאחר שמירה; עריכת עוצמות האריח נמצאת ב־03 אריחים. תוצאות ישנות דורשות התאמה מדויקת ויחידה או חישוב מחדש."),
     ("edit_object_mask", "Edit the selected measured mask with Brush and Eraser. Save mask edits keeps its ID, recalculates six predictors and returns to that object for class review, retaining its gallery position and matching filters. Other objects and labels stay available; native pixels do not change. Cancel or no changes creates no version.", "Правьте выбранную измеренную маску кистью и ластиком. «Сохранить правки масок» сохраняет ID, пересчитывает шесть признаков и возвращает к этому объекту для повторной проверки класса, сохраняя место галереи и подходящие фильтры. Остальные объекты и классы остаются доступными; native-пиксели не меняются. Отмена или отсутствие правок не создаёт версию.", "ערכו את מסכת המדידה שנבחרה במברשת ובמחק. שמירת עריכות המסכות שומרת את המזהה, מחשבת מחדש שש תכונות ומחזירה לעצם לבדיקת סיווג מחדש, תוך שמירת מיקום הגלריה והמסננים המתאימים. שאר העצמים והתיוגים נשארים זמינים; פיקסלי המקור אינם משתנים. ביטול או היעדר שינויים אינם יוצרים גרסה."),
     ("tile_editor", "In 03 Tiles, cut, erase, remove local background or draw a rectangle for gamma. Save tile activates changed pixels and makes older measurements stale. Their files and labels remain on disk. To correct a measured object during labeling, choose Edit object mask.", "В 03 «Тайлы» отсеките сторону, сотрите участок, удалите локальный фон или выделите прямоугольник для гаммы. «Сохранить тайл» активирует изменённые пиксели и делает прежние измерения неактуальными; их файлы и классы остаются на диске. Для правки объекта при разметке используйте «Править маску объекта…».", "ב־03 אריחים חתכו צד, מחקו אזור, הסירו רקע מקומי או בחרו מלבן לגאמה. שמירת האריח מפעילה פיקסלים שהשתנו והופכת מדידות קודמות ללא עדכניות; הקבצים והתיוגים נשארים בדיסק. לתיקון עצם בזמן התיוג בחרו עריכת מסכת האובייקט."),
-    ("measure_objects", "Start a new measurement version on active tiles with the chosen thresholds. Saved annotations supply candidate regions where available. Other tiles use automatic contour detection.", "Создать новую версию измерений активных тайлов с выбранными порогами. Сохранённая разметка задаёт области поиска. На остальных тайлах контуры определяются автоматически.", "צרו גרסת מדידות חדשה באריחים הפעילים עם הספים שנבחרו. תיוג שמור מספק אזורי חיפוש. באריחים האחרים מזוהים קווי מתאר אוטומטית."),
+    ("measure_objects", "Import YOLO… compares pixel edges and indices. Measure from TXT skips tiles without files. Find and measure objects searches them automatically. Both activate a draft only on success.", "«Импорт YOLO…» сравнивает границы и индексы. «Измерить по TXT» пропускает тайлы без файлов. «Найти и измерить объекты» ищет на них автоматически. Черновик активируется только при успехе.", "ייבוא YOLO… משווה גבולות ואינדקסים. מדידה לפי TXT מדלגת על אריחים ללא קובץ. חיפוש ומדידת עצמים מזהה בהם עצמים אוטומטית. הטיוטה מופעלת רק לאחר הצלחה."),
     ("tile_resolution", "Choose the pixel detail for the map, model, native crop and tile mask.", "Выберите детализацию карты, модели, native-фрагмента и маски тайла.", "בחרו את רמת הפירוט במפה, במודל, בחיתוך המקור ובמסכת האריח."),
     ("open_measurements", "Open Objects to review existing measurements.", "Открыть «Объекты» для проверки готовых измерений.", "פתיחת דף עצמים לבדיקת המדידות הקיימות ללא הפעלת חיפוש חדש."),
     ("object_workspace", "Choose Masks for outlines, Classes for classification, Features for measurements or Gallery to review crops.", "В «Масках» меняйте контур, в «Классах» назначайте тип, в «Признаках» проверяйте измерения. «Галерея» показывает фрагменты и таблицу.", "במסכות עורכים את קו המתאר, במחלקות מסווגים, במאפיינים בודקים מדידות ובגלריה רואים חיתוכים וטבלה."),
@@ -267,6 +267,15 @@ HELP_HEBREW['roi_manager'] = _ROI_HELP[2]
 from .fiber_help import HINT as _FIBER_HELP
 _HELP['fiber_analysis'] = _FIBER_HELP[:2]
 HELP_HEBREW['fiber_analysis'] = _FIBER_HELP[2]
+
+
+_HELP['pixel_size_um'] = (
+    _HELP['pixel_size_um'][0] + ' Each prepared version retains its channel, plane and scale. '
+    'When metadata conflict, automatic calibration keeps pixel units.',
+    _HELP['pixel_size_um'][1] + ' У каждой версии подготовки свои канал, плоскость и масштаб. '
+    'При конфликте метаданных автоматический режим оставляет пиксельные единицы.')
+HELP_HEBREW['pixel_size_um'] += (
+    ' גרסת ההכנה שומרת את הערוץ, המישור והכיול. אם יש סתירה במטא־נתונים, המצב האוטומטי משאיר יחידות פיקסל.')
 
 
 def help_text(key, language=None):

@@ -86,6 +86,71 @@ class SegmentationPanelTests(unittest.TestCase):
         panel._poll()
         self.assertEqual(failure, panel.message.text())
 
+    def test_dataset_tab_opens_actual_snapshot_and_compares_saved_masks(self):
+        import numpy as np
+        import tifffile
+        from src.desktop.segmentation_snapshot import build_snapshot
+        from src.desktop.service import add_sources
+        from src.desktop.training_annotations import AnnotationSession
+        from src.desktop.training_editor import TrainingEditor, read_annotation_region
+
+        project = self.editor.project
+        for index in range(3):
+            path = Path(self.temporary.name) / f'source-{index}.tif'
+            tifffile.imwrite(path, np.arange(24 * 32, dtype=np.uint16).reshape(24, 32) + index)
+            source = add_sources(project, [path])[0]
+            session = AnnotationSession(*read_annotation_region(
+                project, dict(kind='source', id=source['id']), 0, 0, [0, 0, 32, 24]))
+            original = np.zeros((24, 32), dtype=bool)
+            original[4:12, 4:12] = True
+            session.set_proposals([original], {'profile': 'vit_b'})
+            session.accept_proposal(0)
+            session.paint([[4, 4]], 1, erase=True)
+            session.confirm_shape()
+            manual = np.zeros_like(original)
+            manual[15:19, 15:19] = True
+            session.create_object(mask=manual)
+            session.confirm_shape()
+            session.set_shape_complete(True)
+            session.save(project)
+
+        snapshot = self.panel.catalog / 'Snapshots' / 'Snapshot_001'
+        manifest = build_snapshot(project, snapshot)
+        editor = TrainingEditor(project, parent=self.editor)
+        button = editor.findChild(QtWidgets.QPushButton, 'viewTrainingSnapshot')
+        self.assertIsNotNone(button)
+        editor.tabs.setCurrentIndex(editor.tabs.count() - 1)
+        self.assertTrue(editor.tabs.currentWidget().isAncestorOf(button))
+        button.click()
+        dialog = editor.snapshot_viewer
+        self.assertEqual(dialog.snapshots.currentText(), snapshot.name)
+        self.assertEqual(dialog.examples.rowCount(), len(manifest['samples']))
+
+        def select(predicate):
+            index = next(i for i, sample in enumerate(manifest['samples']) if predicate(sample))
+            dialog.examples.setCurrentCell(index, 0)
+            self.app.processEvents()
+
+        select(lambda sample: sample['split'] == 'train' and sample['baseline_kind'] == 'sam_proposal')
+        left = dialog.baseline_view._base_image
+        right = dialog.target_view._base_image
+        self.assertNotEqual(left.pixelColor(4, 4), right.pixelColor(4, 4))
+        self.assertEqual(left.pixelColor(5, 6), right.pixelColor(5, 6))
+        select(lambda sample: sample['split'] == 'train' and sample['baseline_kind'] is None)
+        self.assertIsNone(dialog.baseline_view._base_image)
+        self.assertIsNotNone(dialog.target_view._base_image)
+        select(lambda sample: sample['split'] == 'test')
+        self.assertIsNone(dialog.baseline_view._base_image)
+        self.assertIsNone(dialog.target_view._base_image)
+        self.assertFalse((self.panel.catalog / 'Lockbox').exists())
+
+        damaged = next(row for row in manifest['samples'] if row['split'] == 'validation')
+        (snapshot / damaged['path']).write_bytes(b'damaged snapshot sample')
+        select(lambda sample: sample['id'] == damaged['id'])
+        self.assertEqual(dialog.status.text(), tr('Could not read this saved example.'))
+        self.assertIsNone(dialog.baseline_view._base_image)
+        self.assertIsNone(dialog.target_view._base_image)
+
     def test_editing_experiment_groups_rechecks_the_open_projects_readiness(self):
         panel = self.panel
         with patch('src.desktop.segmentation_groups.edit_groups',side_effect=[False,True]) as dialog, \

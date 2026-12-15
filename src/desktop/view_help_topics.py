@@ -22,11 +22,17 @@ TOPIC_TEXT = {
          'התחילו כאן כדי לבדוק את קובץ ה־TIFF, הערוץ והחתך או הפריים לפני הסינון. רזולוציית התצוגה קובעת את רמת הפירוט בתצוגה המהירה. פתחו תצוגה ברזולוציית המקור לבדיקת האזור הנראה ב־TIFF בפירוט רב יותר.')),
     'prep_filtering': (
         ('Filtering tab', 'Вкладка «Фильтрация»', 'לשונית סינון'),
+        ('Click Preview selected TIFF above the tabs to calculate the layers for the selected TIFF, channel and slice/frame. If Source channel is open, the preview switches to Filtering.',
+         'Нажмите «Предпросмотр выбранного TIFF» над вкладками, чтобы рассчитать слои для выбранного TIFF, канала и среза или кадра. Если открыт «Исходный канал», откроется вкладка «Фильтрация».',
+         'לחצו על ״תצוגה מקדימה של ה־TIFF הנבחר״ מעל הלשוניות כדי לחשב את השכבות עבור ה־TIFF, הערוץ והחתך או הפריים שנבחרו. אם לשונית ערוץ המקור פתוחה, התצוגה תעבור ללשונית סינון.'),
         ('Preview selected TIFF calculates the enabled bilateral, white top-hat and gamma steps on the whole plane. Compare this grayscale image to Source channel to see retained signal and background. The displayed PNG is reduced for large images.',
          '«Предпросмотр выбранного TIFF» выполняет включённые bilateral, white top-hat и гамма-коррекцию на всей плоскости. Сравните полученное серое изображение с исходным каналом и проверьте сигнал и фон. Для больших изображений экранный PNG уменьшен.',
          'תצוגת TIFF נבחר מפעילה על המישור כולו את השלבים שהופעלו: bilateral, white top-hat וגאמה. השוו את התמונה בגוני אפור לערוץ המקור ובדקו אות ורקע. PNG לתצוגה מוקטן בתמונות גדולות.')),
     'prep_mask': (
         ('Protective mask tab', 'Вкладка «Защитная маска»', 'לשונית מסכת הגנה'),
+        ('If there is no calculated preview for the selected TIFF, channel and slice/frame, click Preview selected TIFF to load the mask.',
+         'Если для выбранного TIFF, канала и среза или кадра нет готового предпросмотра, нажмите «Предпросмотр выбранного TIFF», чтобы показать маску.',
+         'אם אין תצוגה מחושבת עבור ה־TIFF, הערוץ והחתך או הפריים שנבחרו, לחצו על ״תצוגה מקדימה של ה־TIFF הנבחר״ כדי להציג את המסכה.'),
         ('White pixels mark areas protected during tile boundary search. The mask uses thresholding and the enabled closing and dilation steps. Check whether a fiber stays connected. Object measurements use their own masks.',
          'Белые пиксели показывают области, защищённые при поиске границ тайлов. Маска строится по порогу с включёнными операциями замыкания и расширения. Проверьте, осталось ли волокно связным. Для измерения объектов используются отдельные маски.',
          'פיקסלים לבנים מסמנים אזורים מוגנים בחיפוש גבולות האריחים. המסכה משתמשת בסף ובשלבי הסגירה וההרחבה שהופעלו. בדקו אם הסיב נשאר קשיר. מדידות עצמים משתמשות במסכות נפרדות.')),
@@ -53,6 +59,9 @@ TOPIC_TEXT = {
          'משטח בגודל קבוע למודל. החיתוך עשוי לכלול ריפוד או הקטנה. לדוגמה, חיתוך של 3000 פיקסלים יכול להיכנס למשטח של 1500, עם שני פיקסלי מקור לפיקסל מודל.')),
     'tile_native': (
         ('Native tab', 'Вкладка Native', 'לשונית אריח בקנה מידת המקור'),
+        ('Select a tile in the list or on the overview map and click Preview tile. Double-click a list row to open Native directly.',
+         'Выберите тайл в списке или на обзорной карте и нажмите «Просмотр тайла». Двойной щелчок по строке тоже открывает вкладку Native.',
+         'בחרו אריח ברשימה או במפת הסקירה ולחצו על תצוגה מקדימה של האריח. לחיצה כפולה על שורה ברשימה פותחת ישירות את תצוגת Native.'),
         ('The prepared crop on the source grid. Use this view to inspect details and check measurement locations. Select Saved pixels to see the saved grid at full detail within the viewer limit.',
          'Подготовленный фрагмент на исходной сетке. Используйте этот вид для проверки мелких деталей и поиска измеренного объекта. Выберите «Пиксели файла» для просмотра полной сетки в пределах лимита просмотрщика.',
          'החיתוך המוכן בסריג המקור. השתמשו בו לבדיקת פרטים ולאיתור עצמים שנמדדו. בחרו פיקסלים מהקובץ להצגת הרשת השמורה בפירוט מלא כשהיא בגבולות המציג.')),

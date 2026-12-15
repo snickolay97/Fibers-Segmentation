@@ -41,9 +41,20 @@ This release includes source code and a Windows launcher. An independent bundled
 5. In **Results**, inspect **Charts** and the **Feature table** or export CSV, Excel and ML data. Select a table row and click **Open object** to inspect it in **Objects → Features**. **Export visible rows** uses the filters on this table.
 6. In **Models**, choose **Object classes**, **SAM masks**, **Instance segmentation** or **Pixel map** according to the output you need.
 
+### Safe saving and recovery
+
+- External datasets are read-only. To edit a tile, assign a class or exclude a tile, import a copy into this project. If the path still leads to another project, stop and check the copy before editing.
+- Save exported images under a new name. A standalone viewer can save outside project folders.
+- For a results table or ML bundle, choose a new file name, for example results_02.csv for a second CSV. Use your export folder or a folder outside all projects. If the name is already in use, keep the existing file and pick another name.
+- If an import finishes but the list cannot be refreshed, reopen the project and verify the images before importing again. An outdated list cannot replace the saved one. A search index warning alone does not mean the import failed. Use Refresh catalog in Project database to update the index.
+- When you switch projects or languages or close the editor, choose Save changes to keep the edit in its original project. Discard changes drops the unsaved edit. Cancel transition keeps the window and the edit open. If saving is uncertain, check the active version before trying again.
+- For matching drafts of the same region and pixels, the version number determines the order. If 002 cannot be verified, 001 may open for viewing only. Choose Retry reading drafts to check again. Use Continue from this version… only if you intend to start a new draft from the displayed version. Verify the class and outline before export.
+
 ### Review tiles
 
-Use **Tiles → Review by working area** for a dataset prepared from a project TIFF. Draw an outline and save it for that channel, plane and mode. In **Working area**, **Review tiles** checks active tiles wholly outside the outline and those with even one owned pixel on the line. Each checked tile is highlighted in orange on the whole TIFF and labeled with its number from the list. Uncheck any tile you want to keep, including tiles with measurable fibers. Its highlight and number disappear from the overview. In **Noisy area**, inspect and check proposals wholly inside the outline individually. **Exclude checked tiles** applies the selection. Select an excluded tile in **Tiles** and click **Restore** to return it to measurements.
+In **Tiles**, select an individual tile on the overview map or in the list and click **Preview tile** to open its Native view. Double-click a list row to open Native directly.
+
+Use **Tiles → Review by working area** for a dataset prepared from a project TIFF. Draw an outline and save it for that channel, plane and mode. In **Working area**, **Review tiles** checks active tiles wholly outside the outline and those with even one owned pixel on the line. Each checked tile is highlighted in orange on the whole TIFF and labeled with its number from the list. Use the arrow keys to inspect the original crops. Uncheck any tile you want to keep, including tiles with measurable fibers. Its highlight and number disappear from the overview. In **Noisy area**, inspect and check proposals wholly inside the outline individually. **Exclude checked tiles** applies the selection. Select an excluded tile in **Tiles** and click **Restore** to return it to measurements.
 
 Completely black tiles are excluded automatically during preparation/import and when **Tiles** first checks an existing private dataset. Only exact zeros in valid native pixels count as black: even a single value of 1 remains active, including 16-bit data. Padding and reduced model previews do not decide exclusion. The list explains automatic exclusions, and maps keep the tile ID with an orange **EXCLUDED** label. **Restore** manually includes a selected tile and remembers that choice for the same input version. **Check black tiles** repeats the check. Source images, masks, annotations and excluded model PNGs are retained. Measurements require recalculation after the active tile set changes; historical measurement files remain intact.
 
@@ -70,6 +81,18 @@ Example paths for a synthetic dataset include `sources/synthetic_sample_01.tif`,
 **TIFF slice/frame** is the zero-based Z-depth, time T or image I index, separate from channel. Index 3 selects the fourth slice. A plain 2D or RGB TIFF has one plane, so 0 is read-only. No stack projection or merging is performed.
 
 **From TIFF metadata** displays the selected source calibration read-only and resolves each processing source separately. It accepts positive, finite and equal X/Y sizes (relative tolerance 1e-6) from OME PhysicalSizeX/Y or ImageJ units plus reciprocal X/YResolution. OME's default physical unit is µm; 400 nm/px converts to 0.4 µm/px. Print DPI, objective magnification, unsupported units and unequal X/Y pixels are not used automatically. **Manual / source pixels** applies one entered value to the whole batch; 0 keeps pixel units. Each run/measurement records its resolved calibration and origin; older results and the immutable factory catalog are unchanged. See the [OME schema](https://www.openmicroscopy.org/Schemas/Documentation/Generated/OME-2015-01/ome_xsd.html) and [tifffile metadata documentation](https://www.cgohlke.com/docs/tifffile/).
+
+### Check which TIFF a measurement belongs to
+
+Each prepared version retains its channel, plane and calibration. For example, 100 pixels at 0.5 µm per pixel give 25 µm². Replacing the source does not rescale old tiles. To apply a different scale, save the mode and value together and prepare a new version. Importing another file leaves unsaved edits in the form. Automatic calibration keeps pixel units when metadata conflict, units are unknown or X and Y differ.
+
+Processing uses the high byte of uint16 data. Values from 0 through 255 become zero and 256 becomes one. Weak signals can disappear during processing. The TIFF retains the original values.
+
+SoLoData checks the source and prepared tiles with SHA-256 before reuse. Different files can share a path and a modification time. If the data changed, prepare another version or reimport the dataset. Preserve the complete set of files to review an earlier result. Verification requires additional disk reads for large datasets.
+
+An empty TXT confirms there are no objects on that tile. Automatic detection may fill in tiles that had no annotation at import. If a previously imported file is missing, damaged or part of an unverifiable older set, restore the originals or import the TXT folder again. Check the coordinate rule before measuring again. A failed measurement leaves the previous version on disk.
+
+When preparing files with `BiomedicalPipelineManager`, a numeric `pixel_size_um` sets a manual scale. If neither scale nor mode is set, the program checks each TIFF's metadata. To explicitly keep pixel units, pass `calibration={"mode": "manual", "pixel_size_um": None}` with no scale. A separate `extract_features` run uses the recorded v3 preparation settings. An older dataset without a preparation record cannot establish the origin of its scale.
 
 ## Help and safe settings
 
@@ -103,7 +126,7 @@ The reference shows a comparison table above the detailed guide. Select a row to
 
 Use **Help → Restore saved settings** to return the form to the last successfully saved project settings. **Restore factory defaults** restores the full baseline for future processing; a field's right-click **Use factory default** restores just that parameter. These controls update settings rather than completed runs or annotations.
 
-**Settings…** in the top bar collects all processing options and the starting values for both editors. Search by name or key, compare with factory values and save the project draft. A separate checkbox remembers processing settings for new projects. The editor tabs apply their values when an editor opens.
+**Settings…** in the top bar collects all processing options and the starting values for both editors. **Save processing settings as my default** stores the default for new projects. **Load my default** loads it into the current project draft. To change what factory reset restores on this computer, check **Save processing settings as factory settings on this computer** and click **OK**. The set remains available after a restart. The reset is disabled when the current processing settings already match it. To recover the shipped reset target, load **Settings shipped with SoLoData** and save those values as factory settings. The editor tabs apply their values when an editor opens.
 
 Invalid edits are highlighted in red and explained with the allowed range and factory value. They cannot be saved or used to start processing; closing the window keeps the valid saved settings. If an older project already contains invalid settings, startup first backs up its exact original bytes in a unique `.recovery` subfolder, then repairs only the invalid fields. Valid choices and project data are preserved, and changes are recorded in history; unsupported settings are retained in the backup and recorded when removed.
 
@@ -166,7 +189,19 @@ Use **Undo** and **Show original** before saving. **Save tile** publishes an act
 
 **Use saved edit…** activates a previously exported `edit.json` after source/scale checks. A native export or a model export at one source pixel per model pixel is supported. Redo edits from older reduced-model exports on native pixels. **Restore prepared tile** selects the prepared image again. Rebuild a cached overview when its warning says it predates active edits. The 1:1 editing window opens native source pixels even when launched from Model.
 
-The cleanup threshold is an absolute brightness floor on the 8-bit processing image. The local Otsu factor multiplies the Otsu cutoff computed inside each candidate contour. For local Otsu T > 10, the final cutoff is `max(floor, int(T × factor))`. Pixels strictly above it enter the measurement mask. At fixed T=80, floor 25 and factor 0.70 give 56, while factor 0.45 gives 36. A weak middle at brightness 40 and background at 38 both survive the lower cutoff. Inspect the same native region and verification masks after changing these controls or applying local gamma.
+### Local Otsu at tile boundaries
+
+**Objects → Masks → Import YOLO…** compares candidate regions on valid source pixels before thresholding. Match the exact case of tile names, use lowercase `.txt` and use one convention per folder. Choose **Pixel edges** for boundaries. A cell counts when its centre falls inside, with shared sides assigned once. This is also the rule for new manual outlines. Choose **Pixel indices** only for digital mask contours with known zero-based indices divided by model width and height, preserving at least six decimal places. At 1:1, coordinates 16 through 32 along both axes cover 256 pixels as boundaries and 289 as inclusive indices. Check the exporter if uncertain. A preview cannot identify the convention.
+
+The import is a draft until measurement succeeds. **Measure from TXT** skips active tiles without a matching file. **Find and measure objects** uses automatic detection on those tiles. Empty files request no objects. **Discard import** keeps the previous results and files. If polygons cross themselves, repeat or produce identical measured pixels at the same location, correct the indicated TXT rows and import again. A new measurement requires a fresh class review. Old sets without a profile retain historical filling. Their files are unchanged.
+
+New imports save `polygon_profile.json` with the rule, grid transforms and TXT hashes. A pipeline call using an unversioned folder of non-empty TXT files must supply `polygon_profile='pixel_edges'` or `polygon_profile='pixel_indices'` to `run`. The measurement records the rule and input signature. For a 128 → 64 tile the linear scale is 2. Area already counts source pixels, including after manual changes. Apply physical calibration only once.
+
+Automatic search uses only pixels belonging to the active tile before finding contours. For each detected contour or YOLO polygon, local Otsu uses its intersection with the tile’s validity mask at original resolution, even for a reduced model image. This includes genuine zero values. Pixels outside the active area and pixels excluded by a saved edit have no influence. An empty intersection yields no object. Accepted manual masks bypass Otsu.
+
+The cleanup threshold sets a brightness floor on the 8-bit processing image. For local Otsu T > 10, the final cutoff is `max(floor, int(T × factor))`. Otherwise the floor applies. Pixels strictly above it enter the measurement mask. At fixed T=80, floor 25 and factor 0.70 give 56, while factor 0.45 gives 36. A weak middle at brightness 40 and background at 38 both survive the lower cutoff. Inspect the same native region and verification masks after changing these controls or applying local gamma.
+
+New automatic and YOLO measurements record the method version in `measurement_run.json`. Earlier calculations could include pixels outside the tile. If **Results** warns that the method is unverified, the table is available for view only. Opening it leaves the old files unchanged. Choose **Objects → Masks → Find and measure again** to create a new version. Check the new masks and classes because areas and object IDs may change.
 
 ## Manual classes and training export
 
@@ -278,7 +313,7 @@ Use **Brush (B)** and **Eraser (E)** for freehand corrections. **Pan (H)**, whee
 
 **Save connected mask** requires one nonempty 8-connected component. It publishes a new Measurement version, recalculates all six predictors and calibrated area, and requires review of the new object’s manual class. Otsu does not split the accepted mask again in that version. Paths, widths, input hashes and manual additions are recorded; additions remain pink in Masks after reopening and later unions. Native/model intensities and YOLO files stay unchanged. Grayscale crops preserve actual intensities, so a binary bridge can look dark there. The bridge is a manual reconstruction, not observed biological evidence.
 
-**Delete selected masks** removes selected noise objects from the current CSV, masks, crops, labels, charts and training export. **Undo last mask change** restores the complete parent, even after deleting every object. Other IDs and labels remain intact. Original versions stay on disk. A full new measurement starts segmentation afresh: removed noise can return and manual bridges are not blindly transferred to changed inputs. Ordinary **Merge without a bridge** still groups exact masks with their gaps. **? / F1** explains controls, factory values, limits and recovery.
+**Delete selected masks** removes selected noise objects from the current CSV, masks, crops, labels, charts and training export. Press **Ctrl+Z** in the mask list or choose **Undo last mask change** to restore the parent version with its exact masks and reviewed class assignments, even after deleting every object. Other IDs and labels remain intact. Original versions stay on disk. A full new measurement starts segmentation afresh: removed noise can return and manual bridges are not blindly transferred to changed inputs. Ordinary **Merge without a bridge** still groups exact masks with their gaps. **? / F1** explains controls, factory values, limits and recovery.
 
 ## Verification
 
@@ -315,7 +350,7 @@ If the LZW codec is unavailable, the built-in reader supports a single-plane bla
 
 ## SAM masks and native training annotations
 
-By default, a prepared tile opens in the annotation view only. Check **Show tile without overlays** to compare the mask with the same region and pixel variant in a second view. Uncheck it to hide that view. Your annotations are preserved.
+By default, a prepared tile opens in the annotation view only. Check **Show tile without overlays** to compare the mask with the same region and pixel variant in a second view. Uncheck it to hide that view. Your annotations are preserved. **Previous tile** and **Next tile** move between active tiles in the dataset and save the current draft before switching. The class selector shows the overlay color of each class. Use **Ctrl+Z** after **Delete object** to restore its mask, label and review status. Open the guide with the **Help** button or **F1**.
 
 **Settings → Mask editor** has two independent options for prepared tiles, both off by default. You can also change them for the current editor window.
 
@@ -334,7 +369,7 @@ Use the brush, eraser or SAM prompt tools above the image. The brush and eraser 
 
 New annotation objects receive permanent numbers such as **Object 1**. Select an object and use **Rename** or **F2** to label it. Clearing the name restores the numbered label. Names travel with object UUIDs and class IDs in draft and export files.
 
-Applying the same open region keeps the current edit history and prompts. When leaving an edited region, the editor saves the draft. A save error leaves the region open. **Previous region** returns to the earlier location and restores its latest compatible saved draft after checking the image and validity.
+Applying the same open region keeps the current edit history and prompts. When leaving an edited region, the editor saves the draft. A save error leaves the region open. Under **Region**, **Previous region** returns to the earlier location and restores its latest compatible saved draft after checking the image and validity.
 
 Use **Draw contour**, close with **Enter** or a double-click and choose **Use contour**; **Esc** clears an active contour. **Brush (B)** and **Eraser (E)** edit the selected object's exact mask with an odd width of 1–101 native px (factory 7). **Select object / Pan** selects a mask or moves the image. **Ctrl+Z** undoes an annotation action, **Ctrl+Shift+Z / Ctrl+Y** redoes it and **Ctrl+S** saves. The active contour has its own undo. Choose one of the six stable classes, inspect the mask and holes, then **Confirm mask and class**. Changing pixels or class clears the review and complete-region confirmation. **Exclude pixels from training** marks ambiguous pixels in red. They stay unknown in training, even when the region is fully reviewed. **Clear pixel exclusion** makes them available for annotation again. A negative SAM point only guides the current object mask.
 

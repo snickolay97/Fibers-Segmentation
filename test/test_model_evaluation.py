@@ -41,7 +41,7 @@ class ModelEvaluationTests(unittest.TestCase):
         atomic_json(tiles / 'overview' / f'{ident}_tiles_coords.json', manifest)
         for tile in manifest['tiles']:
             (tiles / tile['filename']).touch()
-        provenance = dict(manifest_signature=service.fingerprint(manifest),
+        provenance = dict(local_otsu_method='native-valid-v2', manifest_signature=service.fingerprint(manifest),
                           annotation_signature=service.content_signature(None),
                           active_tile_ids=[tile['id'] for tile in manifest['tiles']])
         atomic_json(output / 'measurement_run.json', provenance)

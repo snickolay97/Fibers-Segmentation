@@ -172,8 +172,14 @@ class ClassifierWidgetTests(unittest.TestCase):
     def test_failed_export_preserves_previous_destination(self):
         table,_=self.csv_table()
         destination=self.folder/'filtered.csv'; destination.write_bytes(b'previous export')
-        with patch('src.desktop.widgets.csv.DictWriter',side_effect=OSError('Injected disk failure')):
-            with self.assertRaises(OSError): table.export_filtered(destination)
+        with self.assertRaises(ValueError):
+            table.export_filtered(destination)
+        fresh = self.folder / 'new.csv'
+        with patch('src.desktop.widgets.csv.DictWriter',side_effect=OSError('Injected disk failure')) as writer:
+            with self.assertRaises(OSError):
+                table.export_filtered(fresh)
+            writer.assert_called_once()
+        self.assertFalse(fresh.exists())
         self.assertEqual(destination.read_bytes(),b'previous export')
         self.assertFalse(list(self.folder.glob('.csv_export_*')))
 

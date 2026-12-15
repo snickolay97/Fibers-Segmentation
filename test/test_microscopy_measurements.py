@@ -53,6 +53,13 @@ class MicroscopyMeasurementsTests(unittest.TestCase):
         with (target / 'objects.csv').open(encoding='utf8', newline='') as handle:
             return list(csv.DictReader(handle))
 
+    def test_measurements_do_not_enter_another_project(self):
+        self._review((1, 1), (2, 1), (3, 1))
+        other = Project.create(self.root / 'other' / 'project.json')
+        with self.assertRaises(ValueError):
+            export_microscopy_measurements(self.session, Path(other.workspace), {})
+        self.assertFalse(list(Path(other.workspace).glob('Microscopy_*')))
+
     def test_touching_reviewed_masks_keep_ids_and_exact_native_measurements(self):
         first = self._review((1, 1), (1, 2), (2, 1))
         second = self._review((1, 3), (2, 3))

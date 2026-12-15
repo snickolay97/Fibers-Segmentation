@@ -576,7 +576,8 @@ class RegionManager(_Q.QDialog):
         destination = _Q.QFileDialog.getExistingDirectory(self, tr('Region measurements'))
         if destination and self.report:
             try:
-                target = _task(self, lambda stop: sets.export_csv(destination, *self.report, cancelled=stop))
+                target = _task(self, lambda stop: sets.export_csv(
+                    destination, *self.report, cancelled=stop, project=self.project))
                 if target:
                     self.status.setText(tr('Saved {name}', name=str(target)))
             except _ERRORS as error:

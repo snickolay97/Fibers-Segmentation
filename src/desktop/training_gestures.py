@@ -11,7 +11,19 @@ from .qt import QtCore, QtGui, QtWidgets
 SAM_PROPOSAL_RGB = (0, 205, 255)
 
 
-def annotation_overlay(session, proposal, bounds=None, *, preview_tool=None, hidden=()):
+# Stable display colors keyed by the persisted annotation class IDs.
+ANNOTATION_CLASS_COLORS = {
+    0: (69, 164, 255),  # Particle
+    1: (112, 223, 81),  # Fiber
+    2: (250, 135, 42),  # Self-crossed tube
+    3: (230, 220, 86),  # Crossed tubes
+    4: (127, 145, 255),  # Agglomeration
+    5: (231, 125, 188),  # Adhered objects
+}
+
+
+def annotation_overlay(session, proposal, bounds=None, *, preview_tool=None, hidden=(),
+                       proposal_opacity=ANNOTATION_DEFAULTS['sam_mask_opacity']):
     """Compose annotation layers in display order, optionally after a brush passes."""
     if bounds is None:
         h, w = session.image.shape
@@ -28,9 +40,12 @@ def annotation_overlay(session, proposal, bounds=None, *, preview_tool=None, hid
         color = (64, 208, 185, 125) if obj['reviewed'] else (180, 130, 255, 125)
         if selected:
             color = selected_color
+        class_color = ANNOTATION_CLASS_COLORS.get(obj['class_id'])
+        if class_color is not None:
+            color = (*class_color, 180 if selected else 125)
         if selected and proposal is None and preview_tool in ('paint', 'erase'):
             if preview_tool == 'paint':
-                rgba[:] = selected_color
+                rgba[:] = color
         else:
             rgba[obj['mask'][crop]] = color
     if session.selected_id is None and proposal is None and preview_tool == 'paint':
@@ -39,11 +54,12 @@ def annotation_overlay(session, proposal, bounds=None, *, preview_tool=None, hid
         rgba[:] = (245, 80, 80, 160)
     elif preview_tool != 'unignore':
         rgba[session.ignore[crop]] = (245, 80, 80, 160)
-    if proposal is not None:
+    if proposal is not None and proposal_opacity:
+        color = (*SAM_PROPOSAL_RGB, (255 * proposal_opacity + 50) // 100)
         if preview_tool == 'paint':
-            rgba[:] = (*SAM_PROPOSAL_RGB, 180)
+            rgba[:] = color
         elif preview_tool != 'erase':
-            rgba[proposal[crop]] = (*SAM_PROPOSAL_RGB, 180)
+            rgba[proposal[crop]] = color
     return rgba
 
 
@@ -138,7 +154,8 @@ class TrainingGestures(QtCore.QObject):
         if not covered.any():
             return
         w, h = x1-x0, y1-y0
-        rgba = annotation_overlay(e.session, e._proposal, bounds, preview_tool=tool, hidden=e.pair.edit_masks.hidden)
+        rgba = annotation_overlay(e.session, e._proposal, bounds, preview_tool=tool, hidden=e.pair.edit_masks.hidden,
+                                  proposal_opacity=e._sam_mask_opacity())
         layer = QtGui.QImage(rgba.tobytes(), w, h, w*4, QtGui.QImage.Format.Format_RGBA8888).copy()
         current = e.viewer._pixmap_item.pixmap().copy(x0, y0, w, h).toImage()
         current = current.convertToFormat(QtGui.QImage.Format.Format_ARGB32_Premultiplied)

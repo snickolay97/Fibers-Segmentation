@@ -10,6 +10,7 @@ import uuid
 
 from src.mask_metrics import INTENSITY_FIELDS, METHODS, METRIC_FIELDS
 from src.tile_edits import file_sha256
+from .export_safety import publish_new, require_export_folder
 from . import service
 from .i18n import register_translations, tr
 from .mask_measurement_inputs import inputs_are_current, iter_measurements
@@ -193,7 +194,7 @@ def measure_masks(project, dataset_id, expected_signature, fields, object_keys=N
 def _export_directory(project, destination):
     if not destination:
         raise ValueError(tr(_OUTPUT))
-    folder = Path(destination).resolve()
+    folder = require_export_folder(destination, project=project)
     root = Path(project.workspace).resolve()
     if not folder.is_dir() or (folder.is_relative_to(root) and folder != root and
             folder.relative_to(root).parts[0].casefold() in {
@@ -257,5 +258,5 @@ def export_measurements(project, dataset_id, report_id, destination, object_keys
         if not current(project, dataset, report):
             raise ValueError(tr(_CHANGED))
         service._check_cancel(cancelled)
-        bundle.rename(target)
+        publish_new(bundle, target, project=project)
     return dict(status='completed', path=str(target), count=len(rows))

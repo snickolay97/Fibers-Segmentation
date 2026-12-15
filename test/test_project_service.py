@@ -87,9 +87,12 @@ class ProjectServiceTests(unittest.TestCase):
         for rec in service.tile_records(dataset):
             (labels / (Path(rec['filename']).stem + '.txt')).write_text('')
         service.import_labels(self.project, dataset['id'], str(labels))
-        self.assertIsNone(dataset['last_csv'])
+        self.assertEqual(Path(dataset['last_csv']), initial_csv)
+        self.assertTrue(service.results_are_current(dataset))
+        self.assertIn('pending_labels', dataset)
         empty = service.extract(self.project, dataset['id'], labels_mode='require_annotations')
         self.assertEqual(empty['objects'], 0)
+        self.assertNotIn('pending_labels', dataset)
         columns, rows = service.read_results(dataset)
         self.assertIn('Aspect_Ratio', columns)
         self.assertEqual(rows, [])
@@ -109,7 +112,7 @@ class ProjectServiceTests(unittest.TestCase):
         rec = service.tile_records(dataset)[0]
         (labels / (Path(rec['filename']).stem + '.txt')).write_text('1 0.5 0.5 0.1 0.2\n')
         with self.assertRaises(ValueError):
-            service.import_labels(self.project, dataset['id'], str(labels))
+            service.import_labels(self.project, dataset['id'], str(labels), polygon_profile='pixel_edges')
         self.assertIsNone(dataset['labels_dir'])
 
     def test_external_annotation_change_invalidates_table(self):
@@ -118,7 +121,7 @@ class ProjectServiceTests(unittest.TestCase):
         labels.mkdir()
         for rec in service.tile_records(dataset):
             (labels/(Path(rec['filename']).stem+'.txt')).write_text('1 0 0 1 0 1 1 0 1\n')
-        service.import_labels(self.project, dataset['id'], str(labels))
+        service.import_labels(self.project, dataset['id'], str(labels), polygon_profile='pixel_edges')
         service.extract(self.project, dataset['id'], labels_mode='require_annotations')
         self.assertTrue(service.results_are_current(dataset))
         next(Path(dataset['labels_dir']).glob('*.txt')).write_text('')

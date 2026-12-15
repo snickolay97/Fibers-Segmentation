@@ -134,7 +134,12 @@ class TileEditor(QtWidgets.QWidget):
 
     def __init__(self, dialog, viewer, context):
         super().__init__(dialog)
+        if context.session is not None:
+            from dataclasses import replace
+            context = replace(context, session=context.session.fork())
         self.viewer, self.context = viewer, context
+        self._pending_directory = None
+        self._save_loop = None
         defaults = getattr(context, 'editor_defaults', None) or EDITOR_DEFAULTS
         self.edit = None
         self._task = self._on_done = None
@@ -356,6 +361,8 @@ class TileEditor(QtWidgets.QWidget):
 
     def _close(self, *_):
         self._closing = True
+        if self.context.session:
+            self.context.session.active = False
         if self._comparison is not None:
             self._comparison.close()
         self._gamma_timer.stop()
@@ -376,6 +383,8 @@ class TileEditor(QtWidgets.QWidget):
             return
         done(value)
         self._sync()
+        if self._save_loop is not None:
+            self._save_loop.quit()
 
     def _failed(self, error):
         self._task = self._on_done = None
@@ -386,6 +395,8 @@ class TileEditor(QtWidgets.QWidget):
             self._render()
         self._status('Tile editor: {error}', error=error)
         self._sync()
+        if self._save_loop is not None:
+            self._save_loop.quit()
 
     def _status(self, message, **kwargs):
         self.status.setText(self._text(message, **kwargs))
@@ -415,10 +426,11 @@ class TileEditor(QtWidgets.QWidget):
         self.start.setEnabled(self._available and not busy)
         has_edits = bool(self.edit and self.edit.operations)
         comparing = self.original.isChecked()
-        self._controls.setEnabled(not busy and not comparing)
+        self._controls.setEnabled(not busy and not comparing and self._pending_directory is None)
         self.original.setEnabled(not busy and (has_edits or pending))
         self.compare_button.setEnabled(not busy and has_edits)
-        self.undo_button.setEnabled(not busy and not pending and not comparing and has_edits and self.edit.can_undo)
+        self.undo_button.setEnabled(not busy and not pending and not comparing and has_edits
+                                    and self.edit.can_undo and self._pending_directory is None)
         self.save_button.setEnabled(not busy and not pending and not comparing and has_edits
                                     and self.edit.operations != self._saved_operations)
         self.smaller_button.setVisible(mode == 'cut')
@@ -556,11 +568,48 @@ class TileEditor(QtWidgets.QWidget):
             image = self._original
         self.viewer.replace_display_pixels(image)
 
-    def _save(self):
-        if self.save_button.isEnabled():
+    def has_pending_changes(self):
+        if self.edit is None:
+            return False
+        return bool(self._pending_directory or self._points or self._cut_line or self._gamma_pending()
+                    or self._gamma_rectangle or self.edit.operations != (self._saved_operations or []))
+
+    def save_for_transition(self):
+        """Wait for the same asynchronous writer while Qt continues painting."""
+        if self._points or self._cut_line or self._gamma_pending() or self._gamma_rectangle:
+            self._status('Apply or cancel the preview before saving.')
+            return False
+        if self._task is not None or not self.isEnabled():
+            return False
+        self._save_loop = QtCore.QEventLoop()
+        try:
+            self._start_save()
+            if self._task is not None:
+                self._save_loop.exec(QtCore.QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+            return not self.has_pending_changes()
+        finally:
+            self._save_loop = None
+
+    def _start_save(self):
+        if self._pending_directory:
+            self._saved(self._pending_directory)
+            self._sync()
+        else:
             self._run(self.edit.save, self._saved)
 
+    def _save(self):
+        if self.save_button.isEnabled():
+            self._start_save()
+
     def _saved(self, directory):
+        if self.context.session:
+            self._pending_directory = directory
+            try:
+                self.context.session.confirm(self.context, directory)
+            except Exception as error:
+                self._status('Tile editor: {error}', error=error)
+                return
+            self._pending_directory = None
         self._saved_operations = list(self.edit.operations)
         self._saved_directory = directory
         native = directory / 'native.png'
@@ -835,7 +884,8 @@ class TileEditor(QtWidgets.QWidget):
     def eventFilter(self, watched, event):
         if self.viewer.measurement_active:
             return False
-        if self._closing or self.edit is None or self._task is not None or self.original.isChecked():
+        if (self._closing or self.edit is None or self._task is not None
+                or self._pending_directory is not None or self.original.isChecked()):
             return False
         mode = self.mode.currentData()
         if mode == 'pan' or mode == 'gamma' and not self._gamma_manual():

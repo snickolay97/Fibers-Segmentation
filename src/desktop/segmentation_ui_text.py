@@ -16,6 +16,28 @@ Second object|Второй объект|עצם שני
 Mark as a missed object|Отметить как пропуск модели|סימון עצם שהמודל החמיץ
 Import measurement masks|Импортировать маски измерения|ייבוא מסכות ממדידה
 Train segmentation model…|Обучить модель сегментации…|אימון מודל פילוח…
+View training snapshot…|Просмотр снимка для дообучения…|צפייה בתמונת מצב לכוונון…
+Browse saved examples and compare the original SAM and reviewed masks.|Просмотреть сохранённые примеры и сравнить маски SAM с проверенными.|עיון בדוגמאות השמורות והשוואת מסכות SAM למסכות שנבדקו.
+Training snapshot viewer|Просмотр снимка для дообучения|מציג תמונת מצב לכוונון
+Snapshot source|Исходник|מקור
+Snapshot split|Часть набора|חלוקת המערך
+Sample ID|ID примера|מזהה דוגמה
+Training examples|Обучение|דוגמאות אימון
+Validation|Валидация|אימות
+Final test|Итоговый тест|מבחן סופי
+Retired final test|Использованный итоговый тест|מבחן סופי שכבר נוצל
+Unassigned|Без разбиения|ללא שיוך
+Original SAM mask|Исходная маска SAM|מסכת SAM מקורית
+Reviewed mask|Подтверждённая маска|מסכה מאושרת
+Select an example to view its masks.|Выберите пример, чтобы посмотреть его маски.|בחרו דוגמה לצפייה במסכות שלה.
+Create a snapshot in Dataset → Train segmentation model… to view examples.|Чтобы увидеть примеры, создайте снимок через «Датасет → Обучить модель сегментации…».|לצפייה בדוגמאות צרו תמונת מצב דרך מערך נתונים ← אימון מודל פילוח…
+Could not read the training snapshot.|Не удалось прочитать снимок для дообучения.|קריאת תמונת המצב לכוונון נכשלה.
+This snapshot contains no examples.|В этом снимке нет примеров.|תמונת מצב זו אינה כוללת דוגמאות.
+Final-test masks are hidden in this viewer.|Маски итогового теста скрыты в этом просмотрщике.|מסכות המבחן הסופי מוסתרות במציג זה.
+Could not read this saved example.|Не удалось прочитать сохранённый пример.|קריאת הדוגמה השמורה נכשלה.
+No original SAM mask was saved for this example.|Для этого примера исходная маска SAM не сохранена.|לא נשמרה מסכת SAM מקורית לדוגמה זו.
+Reviewed pixels: {known} · Target pixels: {target}|Проверено пикселей: {known} · В подтверждённой маске: {target}|פיקסלים שנבדקו: {known} · פיקסלים במסכה המאושרת: {target}
+Added: {added} · Removed: {removed}|Добавлено: {added} · Удалено: {removed}|נוספו: {added} · הוסרו: {removed}
 Select an object before drawing its separator.|Сначала выберите объект, который нужно разделить.|בחרו עצם לפני ציור קו מפריד.
 Draw a line across one connected object.|Проведите линию через один связный объект.|ציירו קו החוצה עצם מחובר אחד.
 Extend or redraw the line until it separates the mask into two parts.|Продлите или перерисуйте линию, чтобы она разделила маску на две части.|האריכו או ציירו שוב את הקו כדי לחלק את המסכה לשני חלקים.

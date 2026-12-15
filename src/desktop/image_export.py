@@ -1,6 +1,5 @@
 """Export a separate image file from saved pixels or a display frame."""
 
-import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -8,6 +7,7 @@ import tempfile
 import numpy as np
 from PIL import Image
 
+from .export_safety import publish_new, require_new_export
 from .i18n import register_translations
 from .image_levels import image_samples
 from .qt import QtCore, QtGui, QtWidgets, Signal
@@ -18,7 +18,6 @@ _LABELS = {
     'Save displayed image…': ('Сохранить видимое изображение…', 'שמירת התמונה המוצגת…'),
     'Export saved file…': ('Экспортировать сохранённый файл…', 'ייצוא קובץ שמור…'),
     'Select a different file for the export.': ('Выберите другой файл для экспорта.', 'בחרו קובץ אחר לייצוא.'),
-    'Replace the existing file {path}?': ('Заменить существующий файл {path}?', 'להחליף את הקובץ הקיים {path}?'),
     'Image files': ('Изображения', 'קובצי תמונה'),
     'All files': ('Все файлы', 'כל הקבצים'),
     'Could not save image: {message}': ('Не удалось сохранить изображение: {message}', 'לא ניתן לשמור את התמונה: {message}'),
@@ -34,7 +33,7 @@ _FORMATS = {'TIFF (*.tif *.tiff)': ('.tif', 'TIFF'), 'PNG (*.png)': ('.png', 'PN
 _SUFFIXES = {'.tif': 'TIFF', '.tiff': 'TIFF', '.png': 'PNG', '.jpg': 'JPEG', '.jpeg': 'JPEG'}
 
 
-def write_image_copy(destination, *, source=None, frame=None, translate=lambda message: message):
+def write_image_copy(destination, *, source=None, frame=None, project=None, translate=lambda message: message):
     """Write atomically. For a same-format file export preserve all original bytes."""
     destination = Path(destination)
     format_name = _SUFFIXES[destination.suffix.lower()]
@@ -42,6 +41,7 @@ def write_image_copy(destination, *, source=None, frame=None, translate=lambda m
     if source is not None and (destination.resolve() == source.resolve()
             or (destination.exists() and destination.samefile(source))):
         raise ValueError(translate('Select a different file for the export.'))
+    destination = require_new_export(destination, project=project)
     with tempfile.NamedTemporaryFile(dir=destination.parent, suffix=destination.suffix, delete=False) as temporary:
         staged = Path(temporary.name)
     try:
@@ -57,7 +57,10 @@ def write_image_copy(destination, *, source=None, frame=None, translate=lambda m
                                       formats.Format_RGB888, formats.Format_RGBA8888):
                 frame = frame.convertToFormat(formats.Format_RGBA8888)
             _save_frame(Image.fromarray(image_samples(frame)), staged, format_name, translate)
-        os.replace(staged, destination)
+        if project is None:
+            # A standalone viewer has no authority to write into a project.
+            require_new_export(destination)
+        publish_new(staged, destination, project=project)
     finally:
         staged.unlink(missing_ok=True)
 
@@ -86,14 +89,16 @@ class _ExportTask(QtCore.QRunnable):
     class Signals(QtCore.QObject):
         done = Signal(str)
 
-    def __init__(self, destination, source, frame, translate):
+    def __init__(self, destination, source, frame, translate, project):
         super().__init__()
         self.signals = self.Signals()
+        self.project = project
         self.destination, self.source, self.frame, self.translate = destination, source, frame, translate
 
     def run(self):
         try:
-            write_image_copy(self.destination, source=self.source, frame=self.frame, translate=self.translate)
+            write_image_copy(self.destination, source=self.source, frame=self.frame,
+                             translate=self.translate, project=self.project)
         except Exception as error:
             self.signals.done.emit(str(error))
         else:
@@ -118,18 +123,20 @@ def export_from_viewer(viewer, parent, *, saved_file):
     destination = Path(filename)
     if destination.suffix.lower() not in _SUFFIXES:
         destination = destination.with_name(destination.name + _FORMATS[selected or 'PNG (*.png)'][0])
-    # The native dialog checks its chosen name. Check the actual path as well
-    # when we appended an extension to the user's input.
-    if destination != Path(filename) and destination.exists():
-        answer = QtWidgets.QMessageBox.question(parent, title, viewer._text(
-            'Replace the existing file {path}?', path=str(destination)))
-        if answer != QtWidgets.QMessageBox.StandardButton.Yes:
-            return
+    owner = parent
+    while owner is not None and not hasattr(owner, 'project'):
+        owner = owner.parentWidget()
+    project = getattr(owner, 'project', None)
+    try:
+        destination = require_new_export(destination, project=project)
+    except (ValueError, OSError) as error:
+        QtWidgets.QMessageBox.warning(parent, title, str(error))
+        return
     if destination.resolve() in protected:
         QtWidgets.QMessageBox.warning(parent, title, viewer._text('Select a different file for the export.'))
         return
     language = viewer.language
-    task = _ExportTask(destination, source, frame, lambda key: tr(key, language=language))
+    task = _ExportTask(destination, source, frame, lambda key: tr(key, language=language), project)
     # Keep the completion connected to a living QObject when the dialog closes.
     task.signals.done.connect(viewer.image_export_finished)
     viewer._exports[task.signals] = (task, destination)

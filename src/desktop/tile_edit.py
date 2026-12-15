@@ -58,6 +58,7 @@ class TileEditContext:
     space: str
     expected_revision: str = None
     editor_defaults: dict | None = None
+    session: object | None = None
 
 
 def _read_png(path):
@@ -306,6 +307,8 @@ class TileEdit:
             return target
         tile = readable_name(Path(self.context.record['filename']).stem)
         parent = dataset_path(self.context.workspace, f'tile_edits/{tile}')
+        if self.context.session:
+            self.context.session.check(self.context, parent)
         parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(prefix='.edit-', dir=parent) as temporary:
             staged = Path(temporary)
@@ -326,6 +329,8 @@ class TileEdit:
             # save can win the name, in which case this copy takes the next version.
             while True:
                 target = version_path(parent, 'Edit')
+                if self.context.session:
+                    self.context.session.check(self.context, target)
                 try:
                     os.rename(staged, target)
                     return target
@@ -347,6 +352,8 @@ def activate_tile_version(context, version):
     """Compare and switch one pointer under a short lock after all files exist."""
     from .qt import QtCore
     base = _owned_dataset(context)
+    if context.session:
+        context.session.check(context)
     lock = QtCore.QLockFile(str(base / '.tile_edits.lock'))
     if not lock.tryLock(0):
         raise ValueError(tr('Another tile edit is being saved. Try again.'))
@@ -365,7 +372,14 @@ def activate_tile_version(context, version):
         registry = base / ACTIVE_EDITS_FILE
         old = json.loads(registry.read_text(encoding='utf-8')) if registry.exists() else {}
         history = old.get('history', []) + [dict(time=timestamp(), tile_id=context.record['id'], version=version)]
-        atomic_json(registry, dict(schema_version=1, tiles=active, history=history))
+        document = dict(schema_version=1, tiles=active, history=history)
+        verify = (lambda: context.session.check(context, registry)) if context.session else None
+        try:
+            atomic_json(registry, document, check=verify)
+        except OSError:
+            # A writer can lose the acknowledgement after the replace has succeeded.
+            if not registry.exists() or json.loads(registry.read_bytes()) != document:
+                raise
     finally:
         lock.unlock()
 
@@ -384,6 +398,8 @@ def publish_active_tile(context, pixels, valid, metadata):
     pixels = pixels.copy()
     pixels[~valid] = 0
     parent = dataset_path(base, 'tile_edits/' + readable_name(Path(context.record['filename']).stem))
+    if context.session:
+        context.session.check(context, parent)
     parent.mkdir(parents=True, exist_ok=True)
     previous = {}
     if context.expected_revision:
@@ -409,6 +425,8 @@ def publish_active_tile(context, pixels, valid, metadata):
         atomic_json(staged / 'edit.json', metadata)
         while True:
             target = version_path(parent, 'Edit')
+            if context.session:
+                context.session.check(context, target)
             try:
                 os.rename(staged, target)
                 break
@@ -416,7 +434,16 @@ def publish_active_tile(context, pixels, valid, metadata):
                 if staged.exists() and target.exists():
                     continue
                 raise
-    activate_tile_version(context, target.relative_to(base).as_posix())
+        version = target.relative_to(base).as_posix()
+        try:
+            activate_tile_version(context, version)
+        except Exception:
+            # Only roll back this operation's private bundle when the registry
+            # still proves it was not published. Preserve uncertain outcomes.
+            if context.session:
+                context.session.check(context, target)
+                os.rename(target, staged)
+            raise
     return target
 
 
