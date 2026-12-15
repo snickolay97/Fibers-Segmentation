@@ -8,9 +8,9 @@ _TILE_MAP_SIDE = TIFF_VIEW_DEFAULTS['preview_side']
 _TILE_NATIVE_MP = TILE_VIEW_DEFAULTS['native_pixels'] // 1_000_000
 
 IMAGE_VIEW_READOUT_HELP = (
-    'Below the image, the status shows the dimensions of the displayed frame and its zoom. At 100%, one displayed image pixel occupies one physical screen pixel. A reduced frame is labeled Preview and may represent several source pixels per displayed pixel. For source detail use the original-resolution view when available.',
-    'Под изображением указаны размеры отображаемого кадра и его масштаб. При 100% один пиксель кадра занимает один физический пиксель экрана. Уменьшенный кадр помечен как «Предпросмотр»: одному пикселю кадра могут соответствовать несколько пикселей источника. Для проверки деталей используйте просмотр в исходном разрешении, если он доступен.',
-    'מתחת לתמונה מופיעים ממדי המסגרת המוצגת ומידת התקריב שלה. בתקריב של 100 אחוז כל פיקסל מוצג תופס פיקסל פיזי אחד במסך. מסגרת מוקטנת מסומנת כתצוגה מקדימה, ובכל פיקסל מוצג עשויים להיכלל כמה פיקסלי מקור. לבדיקת הפרטים השתמשו בתצוגה ברזולוציית המקור כשהיא זמינה.',
+    'Below the image, the status shows the dimensions of the displayed frame and its zoom. Fit to window adjusts the image to the available space when the panel changes size. At 100%, one displayed image pixel occupies one physical screen pixel. A reduced frame is labeled Preview and may represent several source pixels per displayed pixel. For source detail use the original-resolution view when available.',
+    'Под изображением указаны размеры отображаемого кадра и его масштаб. В режиме «По размеру окна» изображение подстраивается под доступное место при изменении размера панели. При 100% один пиксель кадра занимает один физический пиксель экрана. Уменьшенный кадр помечен как «Предпросмотр»: одному пикселю кадра могут соответствовать несколько пикселей источника. Для проверки деталей используйте просмотр в исходном разрешении, если он доступен.',
+    'מתחת לתמונה מופיעים ממדי המסגרת המוצגת ומידת התקריב שלה. במצב ״התאמה לחלון״ התמונה מותאמת לשטח הזמין בעת שינוי גודל הלוח. בתקריב של 100 אחוז כל פיקסל מוצג תופס פיקסל פיזי אחד במסך. מסגרת מוקטנת מסומנת כתצוגה מקדימה, ובכל פיקסל מוצג עשויים להיכלל כמה פיקסלי מקור. לבדיקת הפרטים השתמשו בתצוגה ברזולוציית המקור כשהיא זמינה.',
 )
 
 

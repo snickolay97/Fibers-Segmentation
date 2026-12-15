@@ -200,6 +200,30 @@ class _ImageDialog(QtWidgets.QDialog):
         super().reject()
 
 
+class _ImageViewReadout(QtWidgets.QLabel):
+    """Keep zoom changes from rewrapping the caption and triggering another fit."""
+
+    _width_key = None
+    _reserved = 0
+
+    def set_frame(self, text, percent):
+        # Only retain the widest percentage for this frame description and font.
+        key = (text.replace(percent, ''), self.font().key(), self.devicePixelRatioF())
+        if self._width_key != key:
+            self._width_key = key
+            self._reserved = 0
+        if self.text() != text:
+            self.setText(text)
+        self._reserved = max(self._reserved, super().sizeHint().width())
+
+    def sizeHint(self):
+        # Use hints rather than a fixed minimum so compact tabs can still shrink.
+        return super().sizeHint().expandedTo(QtCore.QSize(self._reserved, 0))
+
+    def minimumSizeHint(self):
+        return super().minimumSizeHint().expandedTo(QtCore.QSize(self._reserved, 0))
+
+
 class ImageViewer(QtWidgets.QWidget):
     """Pan/zoom preview; clicked coordinates refer to the original image."""
 
@@ -308,7 +332,7 @@ class ImageViewer(QtWidgets.QWidget):
 
     @staticmethod
     def _make_view_readout(parent):
-        readout = QtWidgets.QLabel(parent)
+        readout = _ImageViewReadout(parent)
         readout.setObjectName('imageViewReadout')
         readout.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         readout.setAlignment(QtCore.Qt.AlignmentFlag.AlignTrailing | QtCore.Qt.AlignmentFlag.AlignVCenter)
@@ -330,8 +354,7 @@ class ImageViewer(QtWidgets.QWidget):
             frame = '\u2066' + frame + '\u2069'
         if (pixmap.width(), pixmap.height()) != self._original_size:
             frame = self._text('Preview {frame}', frame=frame)
-        if readout.text() != frame:
-            readout.setText(frame)
+        readout.set_frame(frame, percent)
         readout.setToolTip(self._text(_READOUT_HELP))
         readout.show()
 

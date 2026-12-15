@@ -55,6 +55,53 @@ class ImageViewReadoutTests(unittest.TestCase):
         self.viewer.clear()
         self.assertFalse(readout.isVisible())
 
+    def test_wrapped_overview_caption_cannot_alternate_between_nine_and_ten_percent(self):
+        viewer = self.viewer
+        viewer.retranslate('ru')
+        viewer.setStyleSheet('QWidget { font-size: 17px; }')
+        caption = ('Обзорная карта · нажмите на область для выбора тайла\n'
+                   'EXCLUDED отмечает исключённые тайлы; «Вернуть» снова включает выбранный тайл в измерения.\n'
+                   'Карта создана до изменения исключений. Нажмите «Обновить карту».')
+        frame = QtGui.QImage(5000, 5600, QtGui.QImage.Format.Format_Grayscale8)
+        frame.fill(0)
+        viewer.resize(3000, 720)
+        viewer.set_image_frame(frame, caption, original_size=(10000, 11200))
+
+        def settle():
+            for _ in range(20):
+                self.app.processEvents()
+
+        settle()
+        # Find the wrap boundary using the actual platform font and layout margins.
+        label = viewer.caption
+        shortest = label.heightForWidth(3000)
+        wrap = next(w for w in range(300, 3000) if label.heightForWidth(w) == shortest)
+        viewer.resize(viewer.width() - label.width() + wrap - 3, 720)
+        settle()
+        height = viewer.height() - viewer.view.viewport().height()
+        threshold = round(frame.height() * .095 / viewer.view.devicePixelRatioF()) + 4
+        line = label.fontMetrics().lineSpacing()
+        for offset in (-line // 2, line // 2):
+            viewer.resize(viewer.width(), height + threshold + offset)
+            settle()
+            states = set()
+            for _ in range(24):
+                self.app.processEvents()
+                states.add((viewer.view.height(), viewer.view.transform().m11(), viewer.view_readout.text()))
+            self.assertEqual(len(states), 1, states)
+            self.assertFalse(viewer._fit_timer.isActive())
+            self.assertTrue(viewer.caption.wordWrap())
+
+        fitted = viewer.view.transform().m11()
+        viewer.resize(viewer.width(), viewer.height() + 120)
+        settle()
+        self.assertGreater(viewer.view.transform().m11(), fitted)
+        viewer.zoom_in_button.click()
+        manual = viewer.view.transform().m11()
+        viewer.resize(viewer.width(), viewer.height() - 120)
+        settle()
+        self.assertEqual(viewer.view.transform().m11(), manual)
+
     def test_full_screen_and_embedded_zoom_are_independent(self):
         self.viewer.set_image_frame(self.frame, 'Specimen')
         self.viewer.original_button.click()
