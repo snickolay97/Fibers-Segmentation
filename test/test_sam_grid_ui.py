@@ -176,9 +176,24 @@ class SamGridUiTests(unittest.TestCase):
             self.assertIsNone(self.app.activeModalWidget())
         self.assertEqual(e.points, [])
         self.assertEqual(e._prompt_items, [])
+        self.assertEqual(e.status.text(), 'Точка удалена.')
         e._poll_sam()
         self.assertIsNone(e._proposal)
         self.assertFalse(e.session.pending_proposals)
+
+    def test_switching_to_automatic_hides_interactive_prompts_and_resets_the_hint(self):
+        e = self.editor
+        e.points = [(24, 12, 0)]
+        e.prompt_changed()
+        self.assertIn('положительную', e.status.text())
+        e.sam_mode.setCurrentIndex(e.sam_mode.findData('amg'))
+        self.assertNotIn('положительную', e.status.text())
+        self.assertFalse(e._prompt_items)
+        self.assertFalse(e.clear_prompts_button.isVisible())
+        self.assertFalse(e._sam_request().points)
+        e.sam_mode.setCurrentIndex(e.sam_mode.findData('interactive'))
+        self.assertEqual(e._sam_request().points, [(16, 8, 0)])
+        self.assertTrue(e._prompt_items)
 
     def test_explanations_follow_mode_and_fallback_after_decoder_change(self):
         e = self.editor

@@ -297,7 +297,7 @@ class TrainingGestures(QtCore.QObject):
         if action != kind.MouseMove and event.button() == QtCore.Qt.MouseButton.RightButton:
             prompt_tool = tool in ('positive', 'negative', 'box')
             if (action == kind.MouseButtonPress and not self.points
-                    and (prompt_tool or (tool == 'select' and e.points and e.annotation_mode != 'manual'))):
+                    and (prompt_tool or (tool == 'select' and e.points and e._prompt_items))):
                 self._prompt_click = self._remove_prompt_at(event.position()) or prompt_tool
             if self._prompt_click or prompt_tool:
                 QtWidgets.QToolTip.hideText()

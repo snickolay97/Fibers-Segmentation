@@ -18,6 +18,7 @@ _MODEL = 'Model grid · {w} × {h}'
 _CAPTION = 'Model grid · masks saved in native pixels'
 _DETAIL = 'Select the image sent to SAM. Gray padding is excluded. Use Native to check fine details and compare tiles.'
 register_translations({
+    'Point removed.': 'Точка удалена.',
     _HINTS['interactive']: 'Отметьте один объект. Поставьте «+» внутри, «−» на фоне или обведите объект рамкой.',
     _HINTS['amg']: 'AMG расставляет точки по сетке и ищет сразу несколько объектов. Плотность точек задаётся на вкладке «Модель».',
     _HINTS['ais']: 'AIS автоматически разделяет объекты с помощью декодера μSAM. Точки и рамки не нужны.',
@@ -31,6 +32,7 @@ register_translations({
     _CAPTION: 'Сетка модели · маски сохраняются в исходных пикселях',
     _DETAIL: 'Выберите изображение для SAM. Серые поля исключены. Для проверки тонких деталей и сравнения тайлов вернитесь к исходной сетке.',
 }, hebrew={
+    'Point removed.': 'הנקודה הוסרה.',
     _HINTS['interactive']: 'סמנו עצם אחד בעזרת + בתוכו ו־− ברקע, או ציירו מלבן סביבו.',
     _HINTS['amg']: 'AMG מציב נקודות ברשת ומאתר כמה עצמים. אפשר לשנות את צפיפות הנקודות בלשונית המודל.',
     _HINTS['ais']: 'AIS מפריד עצמים אוטומטית בעזרת המפענח של μSAM. אין צורך בנקודות או במלבנים.',

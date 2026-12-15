@@ -173,8 +173,8 @@ class MaskGuide(QtWidgets.QWidget):
         self.show_button.setIcon(tool_icon(editor, 'pointer'))
         self.show_button.setToolTip(tr('Highlight the suggested control without running it.'))
         if editor.embedded:
-            # Task follows the active tool. The host chooses manual or deep
-            # learning and the SAM mode field chooses interactive or automatic.
+            # The workspace chooses manual or SAM. The SAM mode field then
+            # chooses between interactive and automatic proposals.
             self.task.setParent(self)
             self.task.hide()
             column = QtWidgets.QVBoxLayout(self)
@@ -337,7 +337,7 @@ class MaskGuide(QtWidgets.QWidget):
             interactive = e.sam_mode.currentData() == 'interactive'
             e._draft_tools.show_prompts(deep and interactive)
             e.auto_preview.setVisible(interactive)
-            e.clear_prompts_button.setVisible(interactive or bool(e.points or e.box))
+            e.clear_prompts_button.setVisible(interactive)
             e.sam_panel.setTitle('SAM' if interactive else tr('Automatic masks'))
             e.sam_panel.setVisible(deep)
         else:

@@ -2241,7 +2241,8 @@ class TrainingEditor(QtWidgets.QDialog):
             self.prompt_hint.setVisible(self.sam_mode.currentData() == 'interactive')
             self.sam_run.setEnabled(limit is None or count <= limit)
             self._sync_accept_button()
-        if not self.session or self.viewer._pixmap_item is None: return
+        if not self.session or self.viewer._pixmap_item is None or self.sam_mode.currentData() != 'interactive':
+            return
         scale = self.annotation_scale
         for x,y,label in self.points:
             color=QtGui.QColor('#4eeb79' if label else '#ef576a')
@@ -2447,6 +2448,8 @@ class TrainingEditor(QtWidgets.QDialog):
         self._release_sam_worker()
         for row in self._amg_rows: row.setVisible(self.sam_mode.currentData() == 'amg')
         self._sync_tools()
+        if self.session is not None and not self.history_pending:
+            self.status.setText(self._draft_hint())
 
     def _sam_parameters(self):
         if self.sam_mode.currentData() == 'amg':
@@ -2579,7 +2582,8 @@ class TrainingEditor(QtWidgets.QDialog):
             self.status.setText(tr('Accept or reject the edited proposal before generating another mask.'))
             return
         if not self.box and not any(point[2] for point in self.points):
-            self.status.setText(tr('Add a positive point or a rectangle before requesting SAM.'))
+            self.status.setText(tr('Add a positive point or a rectangle before requesting SAM.')
+                                if self.points else tr('Point removed.'))
             return
         limit = self._point_limit()
         if limit is not None and len(self.points) > limit:
@@ -2635,10 +2639,11 @@ class TrainingEditor(QtWidgets.QDialog):
     def _sam_request(self):
         from .sam_backend import SamRequest
         mode, parameters = self.sam_mode.currentData(), self._sam_parameters()
+        points, box = (self.points, self.box) if mode == 'interactive' else ([], None)
         if self._grid is not None:
-            return self._grid.request(self.session, self.points, self.box, mode, parameters)
+            return self._grid.request(self.session, points, box, mode, parameters)
         return SamRequest(image=self.session.image, valid=self.session.valid & ~self.session.ignore,
-                          context=self._annotation_sam_context(), points=deepcopy(self.points), box=deepcopy(self.box),
+                          context=self._annotation_sam_context(), points=deepcopy(points), box=deepcopy(box),
                           mode=mode, parameters=parameters)
 
     def run_sam(self, *, automatic=False):
@@ -2663,7 +2668,9 @@ class TrainingEditor(QtWidgets.QDialog):
             request = self._sam_request()
             request.validate()
             folder = new_version(Path(self.project.workspace) / 'jobs', 'SAM')
-            metadata = dict(model.identity(),points=deepcopy(self.points),box=deepcopy(self.box), mode=request.mode,
+            metadata = dict(model.identity(), mode=request.mode,
+                            points=deepcopy(self.points) if request.mode == 'interactive' else [],
+                            box=deepcopy(self.box) if request.mode == 'interactive' else None,
                             job=folder.relative_to(self.project.workspace).as_posix(), effort_id=self._prompt_effort())
             if self._grid is not None:
                 metadata.update(sam_input_grid=request.context['sam_input_grid'], model_points=request.points,
