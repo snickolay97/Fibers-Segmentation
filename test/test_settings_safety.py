@@ -41,7 +41,8 @@ class SettingsSafetyTests(unittest.TestCase):
     def test_factory_defaults_are_immutable_complete_and_independent_copies(self):
         self.assertEqual(set(FACTORY_DEFAULTS),{field.name for field in fields(PipelineSettings)})
         self.assertEqual(factory_defaults(),PipelineSettings().to_dict())
-        self.assertEqual(DEFAULTS_VERSION,3)
+        self.assertEqual(DEFAULTS_VERSION,4)
+        self.assertFalse(FACTORY_DEFAULTS['auto_protection'])
         self.assertEqual(FACTORY_DEFAULTS['gamma'],1.2)
         self.assertEqual(FACTORY_DEFAULTS['buffer_kernel_size'],5)
         self.assertIsNone(FACTORY_DEFAULTS['straight_shift_left'])

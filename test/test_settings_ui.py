@@ -50,6 +50,19 @@ class SettingsUiTests(unittest.TestCase):
         QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
         self.temporary.cleanup()
 
+    def test_auto_protection_retains_manual_factor_across_languages(self):
+        window = self.window()
+        window._settings_fields['otsu_safety_factor'].setValue(.32)
+        window._settings_fields['auto_protection'].setChecked(True)
+        for language in ('en', 'ru', 'he'):
+            window.set_language(language)
+            self.assertTrue(window.collect_settings()['auto_protection'])
+            self.assertFalse(window._settings_fields['otsu_safety_factor'].isEnabled())
+            self.assertTrue(window._settings_fields['auto_protection'].toolTip())
+        window._settings_fields['auto_protection'].setChecked(False)
+        self.assertTrue(window._settings_fields['otsu_safety_factor'].isEnabled())
+        self.assertAlmostEqual(window.collect_settings()['otsu_safety_factor'], .32)
+
     def test_actual_even_kernel_reopens_with_exact_backup_and_other_values_preserved(self):
         original = self.project.to_dict()
         original['settings'].update(buffer_kernel_size=6, gamma=1.6)

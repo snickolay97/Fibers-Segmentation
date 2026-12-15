@@ -209,6 +209,16 @@ def _boolean(key, title, group, purpose, example, safety=NEW_RUN, output=False):
 
 
 _PARAMETERS += (
+    _boolean('auto_protection', _t('Automatic tube protection', 'Автозащита трубочек', 'הגנה אוטומטית על צינוריות'), MASK,
+        _t('Locally lower the protective threshold at tile boundaries. The manual factor is retained for use when this is off.',
+           'Локально снижает защитный порог у границ тайлов. Ручной коэффициент сохраняется и применяется при выключении режима.',
+           'הורדת סף ההגנה מקומית בגבולות האריחים. המקדם הידני נשמר וחוזר לשימוש בכיבוי האפשרות.'),
+        _t('For Otsu 99 the search starts at 24 and can descend to 19. Two regions can use different thresholds.',
+           'При Otsu 99 поиск начинается с 24 и может дойти до 19. Для двух участков порог может различаться.',
+           'עבור Otsu של 99 החיפוש מתחיל ב־24 ויכול לרדת עד 19. באזורים שונים ייתכנו ספים שונים.'),
+        _t('Nearby structures can share a tile. A faint tube can still be split. Check the mask and the new tile map.',
+           'Соседние структуры могут попасть в один тайл. Слабая трубочка всё ещё может разделиться. Проверьте маску и новую карту тайлов.',
+           'מבנים סמוכים עשויים להיכלל באותו אריח. צינורית חלשה עדיין עלולה להתפצל. בדקו את המסכה ואת מפת האריחים החדשה.')),
     _boolean('save_raw_tiles', _t('Save raw tiles', 'Сохранять raw-тайлы', 'שמירת אריחי מקור'), TILING,
         _t('Also export the unfiltered selected channel with the same ownership; raw native uint16 retains its depth.', 'Дополнительно сохранить нефильтрованный канал с той же принадлежностью; raw native uint16 сохраняет разрядность.', 'לייצא גם את הערוץ הלא־מסונן באותו שיוך פיקסלים; מקור uint16 נשמר בעומק המקורי.'),
         _t('Enable to compare filtered and unfiltered crops.', 'Включить для сравнения фильтрованных и исходных фрагментов.', 'להפעיל כדי להשוות פרגמנטים מסוננים ולא־מסוננים.'), output=True),

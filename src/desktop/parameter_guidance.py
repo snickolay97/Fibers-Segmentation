@@ -122,6 +122,10 @@ GUIDANCE = {
         'Switch gamma off to compare the result of the preceding filters with the brightness remapping. Check whether faint structures become easier to see and whether more background enters Protective mask.',
         'Выключите гамму, чтобы сравнить результат предыдущих фильтров с преобразованием яркости. Проверьте, стали ли заметнее слабые структуры и не попало ли больше фона в защитную маску.',
         'כבו גאמה כדי להשוות את תוצאת המסננים הקודמים למיפוי הבהירות. בדקו אם קל יותר לראות מבנים חלשים ואם יותר רקע נכנס למסכת ההגנה.'),
+    'auto_protection': (
+        'Recalculate the preview and inspect Protective mask at full resolution. The initial and lower thresholds use 0.25 and 0.20 of Otsu, rounded down with a minimum of 10. Preview also calculates provisional tiles and may take longer. Check for background connections before preparing a new version.',
+        'Пересчитайте предпросмотр и откройте защитную маску в полном разрешении. Начальный и нижний пороги равны 0,25 и 0,20 от Otsu с округлением вниз и минимумом 10. Предпросмотр рассчитывает предварительную нарезку и может занять больше времени. Перед новой подготовкой проверьте, нет ли соединений через фон.',
+        'חשבו מחדש את התצוגה המקדימה ובדקו את מסכת ההגנה ברזולוציה מלאה. הסף ההתחלתי והתחתון הם 0.25 ו־0.20 מסף Otsu בעיגול כלפי מטה ועם מינימום 10. התצוגה מחשבת חלוקה ראשונית ועשויה לקחת יותר זמן. בדקו חיבורים דרך הרקע לפני הכנת גרסה חדשה.'),
     'enable_closing': (
         'Compare a visibly broken protected structure with closing off and on. Also inspect gaps between separate structures. If closing connects nearby objects across the background, compare a smaller closing kernel.',
         'Сравните защищённую структуру с заметным разрывом при выключенном и включённом замыкании. Посмотрите и на промежутки между отдельными структурами. Если замыкание соединяет соседние объекты через фон, сравните ядро меньшего размера.',

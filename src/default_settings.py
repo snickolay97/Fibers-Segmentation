@@ -6,7 +6,14 @@ Values are immutable; callers receive a separate dict for editable state.
 from types import MappingProxyType
 
 
-DEFAULTS_VERSION = 3
+DEFAULTS_VERSION = 4
+AUTO_PROTECTION = MappingProxyType({
+    'version': 1,
+    'high_factor': 0.25,
+    'low_factor': 0.20,
+    'anchor_area': 100,
+    'aspect': 3.0,
+})
 EDITOR_DEFAULTS_VERSION = 3
 EDITOR_DEFAULTS = MappingProxyType({
     'erase_radius': 60,
@@ -121,6 +128,7 @@ FACTORY_DEFAULTS = MappingProxyType({
     'tophat_radius': 85,
     'gamma': 1.2,
     'otsu_safety_factor': 0.25,
+    'auto_protection': False,
     'bridge_kernel_size': 17,
     'buffer_kernel_size': 5,
     'tier2_threshold_factor': 0.70,

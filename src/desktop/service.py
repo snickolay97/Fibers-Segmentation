@@ -332,18 +332,18 @@ def fingerprint(value):
 
 def _settings_fingerprints(source, settings, **extra):
     """Reuse older runs only where omitted tiling fields have equivalent defaults."""
-    payload = dict(source=source, settings=settings, **extra)
-    key = fingerprint(payload)
-    compatible = {key}
+    key = fingerprint(dict(source=source, settings=settings, **extra))
+    omissions = [()]
     if settings['search_window_end'] is None:
-        payload['settings'] = {field: value for field, value in settings.items()
-                               if field != 'search_window_end'}
-        compatible.add(fingerprint(payload))
-    if settings['search_window_end'] is None and all(
-            settings[field] == FACTORY_DEFAULTS[field] for field in STRAIGHT_SHIFT_FIELDS):
-        payload['settings'] = {field: value for field, value in settings.items()
-                               if field not in ('search_window_end', *STRAIGHT_SHIFT_FIELDS)}
-        compatible.add(fingerprint(payload))
+        omissions.append(('search_window_end',))
+        if all(settings[field] == FACTORY_DEFAULTS[field] for field in STRAIGHT_SHIFT_FIELDS):
+            omissions.append(('search_window_end', *STRAIGHT_SHIFT_FIELDS))
+    if not settings.get('auto_protection', False):
+        omissions += [(*fields, 'auto_protection') for fields in omissions]
+    compatible = {key}
+    for fields in omissions[1:]:
+        previous = {field: value for field, value in settings.items() if field not in fields}
+        compatible.add(fingerprint(dict(source=source, settings=previous, **extra)))
     return key, compatible
 
 
@@ -941,6 +941,13 @@ def preview(project, source_id=None, source_ids=None, settings=None, progress=No
         del _raw
         filtered, mask = (native_layers or
                           GlobalPreprocessor(settings=options, progress=progress, cancelled=cancelled).process(image))
+        if options.auto_protection:
+            if native_layers:
+                protection = cached['auto_protection']
+            else:
+                from src.block2_slicer import SmartSlicer
+                slicer = SmartSlicer(settings=options, progress=progress, cancelled=cancelled)
+                mask, protection = slicer.preview_protection(filtered, mask, staged)
         _check_cancel(cancelled)
         # Filter on the source grid before resizing any display layer.
         for name, array in [('before_filters', image), ('after_filters', filtered), ('protective_mask', mask)]:
@@ -953,6 +960,8 @@ def preview(project, source_id=None, source_ids=None, settings=None, progress=No
                       mask_path=str(folder/'protective_mask.png'), approximate=False,
                       settings=options.to_dict(), calibration=calibration)
         report.update(native_paths)
+        if options.auto_protection:
+            report['auto_protection'] = protection
         if native_resolution and not native_paths:
             # Keep native products mappable so opening a region does not decode
             # the entire processed image again.

@@ -8,6 +8,7 @@ import json
 import os
 import tempfile
 import time
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import cv2
 import numpy as np
@@ -296,6 +297,41 @@ class SmartSlicer:
                     oversized_crops=oversized, split_protected_components=0,
                     covered_pixels=covered, total_pixels=h*w)
 
+    @contextmanager
+    def _partition(self, filtered, mask, directory, traces=None):
+        """Share the exact pre-export partition with the native preview."""
+        with tempfile.TemporaryDirectory(prefix='.partition_', dir=directory) as work, ExitStack() as stack:
+            def workspace(name):
+                array = np.memmap(os.path.join(work, name), dtype=np.int32, mode='w+', shape=mask.shape)
+                stack.callback(array._mmap.close)
+                return array
+
+            owners, labels = workspace('owners.dat'), workspace('labels.dat')
+            records = self._proposal_partition(mask, owners, traces)
+            self._checkpoint('Labelling protective components')
+            stats = connected_components_striped(mask, labels)
+            self._checkpoint()
+            checks = self._allocate_components(labels, stats, owners, records)
+            if self.settings and self.settings.auto_protection:
+                from src.auto_protection import refine_protection
+                self._checkpoint('Checking faint structures at tile boundaries')
+                mask, report = refine_protection(filtered, mask, self.settings, owners, labels,
+                                                 stats, self._checkpoint)
+                if report['regions']:
+                    self._checkpoint()
+                    stats = connected_components_striped(mask, labels)
+                    final = self._allocate_components(labels, stats, owners, records)
+                    report['initial_reassigned_components'] = checks['reassigned_components']
+                    final['oversized_crops'] += checks['oversized_crops']
+                    checks = final
+                checks['auto_protection'] = report
+            self._checkpoint()
+            yield owners, records, checks, mask
+
+    def preview_protection(self, filtered, mask, directory):
+        with self._partition(filtered, mask, directory) as (_, _, checks, refined):
+            return refined, checks['auto_protection']
+
     def slice(self, filtered_img, raw_img, mask, base_name, output_dir, raw_output_dir=None, run_info=None):
         """Write v3 tiles with native pixels, model canvases and exact ownership masks."""
         self._checkpoint('Preparing tile export')
@@ -317,91 +353,76 @@ class SmartSlicer:
         h, w = mask.shape
         # Keep the two full-image label maps on disk. Process local rectangles
         # or strips so their working arrays stay bounded on large TIFFs.
-        with tempfile.TemporaryDirectory(prefix='.partition_', dir=str(out)) as work:
-            owners = np.memmap(os.path.join(work, 'owners.dat'), dtype=np.int32, mode='w+', shape=(h,w))
-            labels = np.memmap(os.path.join(work, 'labels.dat'), dtype=np.int32, mode='w+', shape=(h,w))
-            try:
-                print('   - Building adaptive proposals...', flush=True)
-                records = self._proposal_partition(mask, owners, animation_traces)
-                print('   - Labelling protected components in strips...', flush=True)
-                self._checkpoint('Labelling protective components')
-                stats = connected_components_striped(mask, labels)
-                self._checkpoint()
-                print('   - Assigning {} complete components...'.format(len(stats)-1), flush=True)
-                checks = self._allocate_components(labels, stats, owners, records)
-                counts = np.zeros(len(records)+1, np.int64)
-                for y in range(0,h,256):
-                    counts += np.bincount(owners[y:y+256].ravel(), minlength=len(counts))
-                records = [r for r in records if counts[r['id']]]
-                for folder in [out] + ([raw_out] if raw_out else []):
-                    (folder/'valid_masks').mkdir(exist_ok=True)
-                    (folder/'overview').mkdir(exist_ok=True)
-                    (folder/'native').mkdir(exist_ok=True)
-                    if self.save_coverage_masks:
-                        (folder/'coverage_masks').mkdir(exist_ok=True)
-                for i, rec in enumerate(records):
-                    self._checkpoint('Saving native pixels and model tiles', i, len(records))
-                    # Only exported IDs get GIFs. Component repair can remove a
-                    # provisional tile, so defer rendering until ownership is final.
-                    if animation_traces is not None:
-                        animation_count += self._save_tile_animations(
-                            base_name, raw_img, rec, animation_traces.pop(rec['id'], ()))
-                    x1,y1,x2,y2 = [rec[k] for k in ('x1','y1','x2','y2')]
-                    valid = owners[y1:y2,x1:x2] == rec['id']
-                    if int(valid.sum()) != counts[rec['id']]:
-                        raise RuntimeError('Tile ownership extends outside its stored crop')
-                    rec['valid_mask'] = 'valid_masks/valid_{:04d}.png'.format(rec['id'])
-                    rec['filename'] = '{}_tile_{:04d}.png'.format(base_name,rec['id'])
-                    rec['valid_pixels'] = int(valid.sum())
-                    rec['canvas_shape'] = [self.target_size,self.target_size]
-                    rec['native_filename'] = 'native/native_{:04d}.png'.format(rec['id'])
-                    if self.save_coverage_masks:
-                        rec['coverage_mask'] = 'coverage_masks/coverage_{:04d}.png'.format(rec['id'])
-                    rec['transform'] = scale_metadata(y2-y1,x2-x1,self.target_size)
-                    coverage = fixed_canvas(valid.astype(np.uint8)*255,rec['transform'],mask=True) if self.save_coverage_masks else None
-                    raw_crop=raw_img[y1:y2,x1:x2]
-                    if raw_crop.ndim == 2 and raw_crop.dtype == np.uint8:
-                        rec['quality']={'raw_fraction_ge_250':float(np.mean(raw_crop[valid]>=250))}
-                        rec['quality']['review_bright_region']=rec['quality']['raw_fraction_ge_250']>.01
-                    for folder,source in [(out,filtered_img)] + ([(raw_out,raw_img)] if raw_out else []):
-                        tile = source[y1:y2,x1:x2].copy()
-                        # Crop rectangles may overlap. Only pixels assigned to
-                        # this tile can contribute to its image and measurements.
-                        tile[~valid] = 0
-                        checked_imwrite(folder/rec['native_filename'],tile)
-                        checked_imwrite(folder/rec['filename'],fixed_canvas(tile,rec['transform']))
-                        checked_imwrite(folder/rec['valid_mask'],valid.astype(np.uint8)*255)
-                        if coverage is not None:
-                            checked_imwrite(folder/rec['coverage_mask'],coverage)
-                    if (i+1)%25==0:
-                        print('   - Saved {}/{} tiles'.format(i+1,len(records)),flush=True)
-                checks.update(tile_count=len(records), search=self.search_stats, search_animations=animation_count,
-                              seconds_before_overview=round(time.perf_counter()-started,3))
-                manifest = dict(schema_version=3, source_name=base_name, image_shape=[h,w],
-                                guarantee='8-connected components of the supplied obstacle mask',
-                                parameters=dict(target_size=self.target_size, margin_start=self.base_step,
-                                                margin_end=self.max_step, dynamic_step=self.dynamic_step,
-                                                min_margin_limit=self.min_margin_limit,
-                                                straight_shift_left=self.straight_shift_left,
-                                                straight_shift_left_automatic=self.straight_shift_left_automatic,
-                                                straight_shift_right=self.straight_shift_right,
-                                                min_corridor_width=self.min_corridor_width,
-                                                oversized_policy=self.oversized_policy),
-                                checks=checks, tiles=records)
-                if run_info is not None:
-                    manifest['run_info'] = run_info
-                self._checkpoint('Writing tile coordinates', len(records), len(records))
-                for folder in [out] + ([raw_out] if raw_out else []):
-                    with open(str(folder/'overview'/(base_name+'_tiles_coords.json')),'w',encoding='utf-8') as handle:
-                        json.dump(manifest,handle,indent=2)
-                print('   - Rendering ownership boundaries...',flush=True)
-                self._checkpoint('Rendering tile overview')
-                overview = render_overview(raw_img,owners,records,self.overview_size)
-                checked_imwrite(out/'overview'/(base_name+'_TILE_INDEX_MAP_{}px.png'.format(self.overview_size)),overview)
-                self._checkpoint('Slicing complete', len(records), len(records))
-                print('   - Validated: {} tiles, {} protected components, zero component splits.'.format(len(records),len(stats)-1),flush=True)
-                return manifest
-            finally:
-                for array in (owners,labels):
-                    array.flush()
-                    array._mmap.close()
+        with self._partition(filtered_img, mask, out, animation_traces) as (owners, records, checks, _):
+            counts = np.zeros(len(records)+1, np.int64)
+            for y in range(0,h,256):
+                counts += np.bincount(owners[y:y+256].ravel(), minlength=len(counts))
+            records = [r for r in records if counts[r['id']]]
+            for folder in [out] + ([raw_out] if raw_out else []):
+                (folder/'valid_masks').mkdir(exist_ok=True)
+                (folder/'overview').mkdir(exist_ok=True)
+                (folder/'native').mkdir(exist_ok=True)
+                if self.save_coverage_masks:
+                    (folder/'coverage_masks').mkdir(exist_ok=True)
+            for i, rec in enumerate(records):
+                self._checkpoint('Saving native pixels and model tiles', i, len(records))
+                # Only exported IDs get GIFs. Component repair can remove a
+                # provisional tile, so defer rendering until ownership is final.
+                if animation_traces is not None:
+                    animation_count += self._save_tile_animations(
+                        base_name, raw_img, rec, animation_traces.pop(rec['id'], ()))
+                x1,y1,x2,y2 = [rec[k] for k in ('x1','y1','x2','y2')]
+                valid = owners[y1:y2,x1:x2] == rec['id']
+                if int(valid.sum()) != counts[rec['id']]:
+                    raise RuntimeError('Tile ownership extends outside its stored crop')
+                rec['valid_mask'] = 'valid_masks/valid_{:04d}.png'.format(rec['id'])
+                rec['filename'] = '{}_tile_{:04d}.png'.format(base_name,rec['id'])
+                rec['valid_pixels'] = int(valid.sum())
+                rec['canvas_shape'] = [self.target_size,self.target_size]
+                rec['native_filename'] = 'native/native_{:04d}.png'.format(rec['id'])
+                if self.save_coverage_masks:
+                    rec['coverage_mask'] = 'coverage_masks/coverage_{:04d}.png'.format(rec['id'])
+                rec['transform'] = scale_metadata(y2-y1,x2-x1,self.target_size)
+                coverage = fixed_canvas(valid.astype(np.uint8)*255,rec['transform'],mask=True) if self.save_coverage_masks else None
+                raw_crop=raw_img[y1:y2,x1:x2]
+                if raw_crop.ndim == 2 and raw_crop.dtype == np.uint8:
+                    rec['quality']={'raw_fraction_ge_250':float(np.mean(raw_crop[valid]>=250))}
+                    rec['quality']['review_bright_region']=rec['quality']['raw_fraction_ge_250']>.01
+                for folder,source in [(out,filtered_img)] + ([(raw_out,raw_img)] if raw_out else []):
+                    tile = source[y1:y2,x1:x2].copy()
+                    # Crop rectangles may overlap. Only pixels assigned to
+                    # this tile can contribute to its image and measurements.
+                    tile[~valid] = 0
+                    checked_imwrite(folder/rec['native_filename'],tile)
+                    checked_imwrite(folder/rec['filename'],fixed_canvas(tile,rec['transform']))
+                    checked_imwrite(folder/rec['valid_mask'],valid.astype(np.uint8)*255)
+                    if coverage is not None:
+                        checked_imwrite(folder/rec['coverage_mask'],coverage)
+                if (i+1)%25==0:
+                    print('   - Saved {}/{} tiles'.format(i+1,len(records)),flush=True)
+            checks.update(tile_count=len(records), search=self.search_stats, search_animations=animation_count,
+                          seconds_before_overview=round(time.perf_counter()-started,3))
+            manifest = dict(schema_version=3, source_name=base_name, image_shape=[h,w],
+                            guarantee='8-connected components of the supplied obstacle mask',
+                            parameters=dict(target_size=self.target_size, margin_start=self.base_step,
+                                            margin_end=self.max_step, dynamic_step=self.dynamic_step,
+                                            min_margin_limit=self.min_margin_limit,
+                                            straight_shift_left=self.straight_shift_left,
+                                            straight_shift_left_automatic=self.straight_shift_left_automatic,
+                                            straight_shift_right=self.straight_shift_right,
+                                            min_corridor_width=self.min_corridor_width,
+                                            oversized_policy=self.oversized_policy),
+                            checks=checks, tiles=records)
+            if run_info is not None:
+                manifest['run_info'] = run_info
+            self._checkpoint('Writing tile coordinates', len(records), len(records))
+            for folder in [out] + ([raw_out] if raw_out else []):
+                with open(str(folder/'overview'/(base_name+'_tiles_coords.json')),'w',encoding='utf-8') as handle:
+                    json.dump(manifest,handle,indent=2)
+            print('   - Rendering ownership boundaries...',flush=True)
+            self._checkpoint('Rendering tile overview')
+            overview = render_overview(raw_img,owners,records,self.overview_size)
+            checked_imwrite(out/'overview'/(base_name+'_TILE_INDEX_MAP_{}px.png'.format(self.overview_size)),overview)
+            self._checkpoint('Slicing complete', len(records), len(records))
+            print('   - Validated: {} tiles, {} protected components, zero component splits.'.format(len(records),checks['protected_components']),flush=True)
+            return manifest

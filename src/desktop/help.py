@@ -8,6 +8,9 @@ from .training_help import TOPIC_TEXT as TRAINING_HELP_TEXT
 
 
 _HELP = {
+    "auto_protection": (
+        "Check faint connections at tile boundaries using local Otsu factors from 0.25 to 0.20. Recalculate the preview and check nearby structures.",
+        "Проверять слабые соединения у границ тайлов с локальным снижением доли Otsu от 0,25 до 0,20. Пересчитайте предпросмотр и проверьте соседние структуры."),
     "enable_bilateral": (
         "Enable or bypass bilateral denoising. When enabled, diameter and intensity/spatial sigmas control smoothing before the next stage. Disabling does not alter saved raw pixels.",
         "Включить или пропустить bilateral-сглаживание. Диаметр и сигмы интенсивности/пространства управляют сглаживанием перед следующей стадией. Отключение не меняет сохраняемые raw-пиксели."),

@@ -4,6 +4,7 @@ import numpy as np
 from typing import Tuple
 
 from src.app_settings import PipelineSettings, PipelineCancelled
+from src.default_settings import AUTO_PROTECTION
 
 class GlobalPreprocessor:
     """
@@ -109,7 +110,8 @@ class GlobalPreprocessor:
         otsu_val = self._compute_fast_otsu(filtered_img)
         # The factor and floor define a permissive routing threshold. They are
         # separate from the local measurement threshold used in Block 3.
-        safety_threshold = max(10, int(otsu_val * self.settings.otsu_safety_factor))
+        factor = AUTO_PROTECTION['high_factor'] if self.settings.auto_protection else self.settings.otsu_safety_factor
+        safety_threshold = max(10, int(otsu_val * factor))
 
         _, raw_binary = cv2.threshold(filtered_img, safety_threshold, 255, cv2.THRESH_BINARY)
 

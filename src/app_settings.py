@@ -147,6 +147,7 @@ class PipelineSettings:
     straight_shift_left: int | None = FACTORY_DEFAULTS['straight_shift_left']
     straight_shift_right: int = FACTORY_DEFAULTS['straight_shift_right']
     search_window_end: int | None = FACTORY_DEFAULTS['search_window_end']
+    auto_protection: bool = FACTORY_DEFAULTS['auto_protection']
 
     @classmethod
     def from_dict(cls, values):

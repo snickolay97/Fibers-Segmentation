@@ -142,7 +142,7 @@ class BiomedicalPipelineManager:
         previous_settings = previous.get('settings')
         if isinstance(previous_settings, dict):
             # Older manifests omit controls that used the current Auto geometry.
-            tiling_fields = ('search_window_end', *STRAIGHT_SHIFT_FIELDS)
+            tiling_fields = ('auto_protection', 'search_window_end', *STRAIGHT_SHIFT_FIELDS)
             previous_settings = {key: FACTORY_DEFAULTS[key] for key in tiling_fields} | previous_settings
         current = self._run_info(path)
         if previous_settings != current['settings'] or previous.get('calibration') != current['calibration']:

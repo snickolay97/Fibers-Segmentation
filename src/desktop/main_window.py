@@ -138,6 +138,7 @@ register_translations({}, hebrew={
 register_translations({
     'Project': 'Проект',
     'No project selected': 'Проект не выбран',
+    'Automatic tube protection · regions: {count}': 'Автозащита трубочек · участков: {count}',
     'Create or open a project to add images or prepared tiles.':
         'Чтобы добавить изображения или готовые тайлы, создайте или откройте проект.',
     'Project saved': 'Проект сохранён',
@@ -148,6 +149,7 @@ register_translations({
 }, hebrew={
     'Project': 'פרויקט',
     'No project selected': 'לא נבחר פרויקט',
+    'Automatic tube protection · regions: {count}': 'הגנה אוטומטית על צינוריות · אזורים: {count}',
     'Create or open a project to add images or prepared tiles.':
         'כדי להוסיף תמונות או אריחים מוכנים, צרו פרויקט או פתחו פרויקט קיים.',
     'Project saved': 'הפרויקט נשמר',
@@ -1318,6 +1320,12 @@ class MainWindow(QtWidgets.QMainWindow):
         routing = QtWidgets.QGroupBox(tr("Protective mask"))
         routing_form = QtWidgets.QFormLayout(routing)
         routing_form.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapLongRows)
+        key = 'auto_protection'
+        protection = QtWidgets.QCheckBox(parameter_entry(key)['title'])
+        self._settings_fields[key] = protection
+        attach_help(protection, key)
+        protection.toggled.connect(self._update_filter_controls)
+        routing_form.addRow(protection, help_label(key))
         for key, title, lo, hi, value, decimal in (
             ("bilateral_d", tr("Bilateral: размер"), 1, 51, 9, False),
             ("bilateral_sigma_color", tr("Bilateral: интенсивность"), 1, 500, 45, True),
@@ -2098,6 +2106,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _update_filter_controls(self, *_):
         busy = self._busy
+        self._settings_fields['otsu_safety_factor'].setEnabled(
+            not busy and not self._settings_fields['auto_protection'].isChecked())
         for toggle_key, parameter_keys in self._filter_parameter_groups.items():
             enabled = self._settings_fields[toggle_key].isChecked() and not busy
             for key in parameter_keys:
@@ -3811,6 +3821,9 @@ class MainWindow(QtWidgets.QMainWindow):
                             ('mask_path', self.protective_preview)):
             filename = result.get(key) or paths.get(key)
             if filename and (str(filename) != viewer.filename or viewer._error):
+                if key == 'mask_path' and caption and isinstance(paths.get('auto_protection'), dict):
+                    caption += ' · ' + tr('Automatic tube protection · regions: {count}',
+                                          count=len(paths['auto_protection'].get('regions', [])))
                 viewer.set_image(filename, caption, ruler_scale=scale, preserve_view=bool(viewer.filename))
         if reveal:
             self.sidebar.setCurrentRow(1)

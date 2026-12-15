@@ -290,6 +290,8 @@ class SettingsDialog(QtWidgets.QDialog):
         values = {kind: {} for kind in self._rows}
         invalid = []
         mode = self._rows['processing']['calibration_mode'][-1].currentData()
+        auto = self._rows['processing']['auto_protection'][-1].isChecked()
+        self._rows['processing']['otsu_safety_factor'][-1].setEnabled(not auto)
         calibration = self._rows['processing']['pixel_size_um'][-1]
         calibration.setEnabled(mode == 'manual')
         calibration.setPlaceholderText(tr('Source pixels' if mode == 'manual' else 'Automatic'))

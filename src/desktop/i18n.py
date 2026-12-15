@@ -178,6 +178,17 @@ def supported_languages():
 
 
 register_translations({
+    'Checking faint structures at tile boundaries': 'Проверка слабых структур у границ тайлов',
+    'Automatic protection requires the matching initial protective mask.':
+        'Для автозащиты нужна исходная защитная маска с теми же настройками.',
+}, hebrew={
+    'Checking faint structures at tile boundaries': 'בדיקת מבנים חלשים בגבולות האריחים',
+    'Automatic protection requires the matching initial protective mask.':
+        'להגנה אוטומטית נדרשת מסכת הגנה ראשונית עם אותן הגדרות.',
+})
+
+
+register_translations({
     "Full screen": "Во весь экран", "Exit full screen": "Выйти из полного экрана",
     "Full screen · double-click or F11; Esc to close": "Во весь экран: двойной щелчок или F11; Esc — закрыть",
     "Bilateral denoising": "Bilateral-сглаживание", "White top-hat": "White top-hat",
