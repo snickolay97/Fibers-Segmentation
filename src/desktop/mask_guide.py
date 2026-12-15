@@ -334,7 +334,11 @@ class MaskGuide(QtWidgets.QWidget):
         automatic = task in ('sam', 'auto') and e.sam_mode.currentData() != 'interactive'
         if e.embedded:
             deep = e.annotation_mode == 'deep'
-            e._draft_tools.show_prompts(deep and e.sam_mode.currentData() == 'interactive')
+            interactive = e.sam_mode.currentData() == 'interactive'
+            e._draft_tools.show_prompts(deep and interactive)
+            e.auto_preview.setVisible(interactive)
+            e.clear_prompts_button.setVisible(interactive or bool(e.points or e.box))
+            e.sam_panel.setTitle('SAM' if interactive else tr('Automatic masks'))
             e.sam_panel.setVisible(deep)
         else:
             e.sam_panel.setVisible(bool(e._proposals) or prompts or automatic or bool(e.points or e.box))

@@ -147,7 +147,12 @@ class EmbeddedEditorTests(unittest.TestCase):
                 e.sam_mode.setCurrentIndex(e.sam_mode.findData('amg'))
                 self.assertEqual(e.guide.task.currentData(), 'auto')
                 self.assertFalse(e.guide.tools['positive'].isVisible())
+                self.assertFalse(e.auto_preview.isVisible())
+                self.assertFalse(e.clear_prompts_button.isVisible())
                 self.assertTrue(e.sam_run.isVisible())
+                e.sam_mode.setCurrentIndex(e.sam_mode.findData('interactive'))
+                self.assertTrue(e.auto_preview.isVisible())
+                self.assertTrue(e.clear_prompts_button.isVisible())
                 self.assertTrue(e.set_annotation_mode('manual'))
                 self.assertFalse(e.sam_panel.isVisible())
                 for key in (QtCore.Qt.Key.Key_Escape, QtCore.Qt.Key.Key_Return):

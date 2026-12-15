@@ -447,7 +447,7 @@ class TrainingEditor(QtWidgets.QDialog):
         splitter.addWidget(views)
         self.tabs = QtWidgets.QTabWidget()
         self.tabs.setDocumentMode(True)
-        self.tabs.setMinimumWidth(round((270 if embedded else 360) * self._interface_scale))
+        self.tabs.setMinimumWidth(round((314 if embedded else 360) * self._interface_scale))
         controls = tab_page(self.tabs, 'Annotate')
         settings = tab_page(self.tabs, 'Model')
         exports = tab_page(self.tabs, '2D Microscopy' if microscopy else 'Dataset')
@@ -644,6 +644,7 @@ class TrainingEditor(QtWidgets.QDialog):
         sidebar_layout.addLayout(footer)
         splitter.addWidget(sidebar)
         if embedded:
+            self._mask_splitter = splitter
             splitter.setChildrenCollapsible(False)
             splitter.setStretchFactor(0, 1)
             splitter.setStretchFactor(1, 0)
@@ -741,6 +742,20 @@ class TrainingEditor(QtWidgets.QDialog):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self._fit_tool_labels()
+
+    def update_embedded_scale(self, scale):
+        """Keep the user's panel width in proportion when the host font changes."""
+        if not self.embedded or self._interface_scale == scale:
+            return
+        splitter = self._mask_splitter
+        canvas, panel = splitter.sizes()
+        width = round((panel / self._interface_scale if panel else 342) * scale)
+        self._interface_scale = scale
+        self.tabs.setMinimumWidth(round(314 * scale))
+        for spin in self.findChildren(QtWidgets.QSpinBox):
+            spin.setMinimumWidth(round((72 if spin in self.region_fields else 90) * scale))
+        splitter.setSizes([max(1, canvas + panel - width), width])
         self._fit_tool_labels()
 
     def event(self, event):
@@ -2245,7 +2260,8 @@ class TrainingEditor(QtWidgets.QDialog):
         row=QtWidgets.QHBoxLayout()
         self.sam_run=self._button('Generate mask',self.run_sam)
         row.addWidget(self.sam_run)
-        row.addWidget(self._button('Clear prompts',self.clear_prompts))
+        self.clear_prompts_button = self._button('Clear prompts', self.clear_prompts)
+        row.addWidget(self.clear_prompts_button)
         prompt_layout.addLayout(row)
         self.prompt_hint = QtWidgets.QLabel()
         self.prompt_hint.setWordWrap(True)

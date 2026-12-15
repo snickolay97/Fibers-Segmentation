@@ -1961,6 +1961,9 @@ class MainWindow(QtWidgets.QMainWindow):
             factor = scale / self._ui_scale
             self._ui_scale = scale
             self._apply_theme()
+            editor = self.objects_page.masks.editor
+            if editor is not None:
+                editor.update_embedded_scale(scale)
             self._resize_tile_actions(factor)
 
     def _resize_tile_actions(self, factor):

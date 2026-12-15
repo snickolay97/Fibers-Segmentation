@@ -169,6 +169,22 @@ class MaskWorkspaceTests(unittest.TestCase):
         self.assertEqual(len(e.session.objects), 1, e.status.text())
         self.assertFalse(next(iter(e.session.objects.values()))['reviewed'])
 
+    def test_panel_buttons_fit_when_host_scale_changes_with_editor_open(self):
+        w = self.window
+        e = self.wait_for_editor()
+        w.show_log.setChecked(False)
+        for percentage, width, height in ((150, 1600, 1100), (200, 2120, 1450), (100, 1050, 710)):
+            with self.subTest(percentage=percentage):
+                w.preferences.setValue('appearance/scale', str(percentage))
+                w.resize(width, height)
+                w._update_interface_scale()
+                QTest.qWait(80)
+                self.assertEqual(w._ui_scale, percentage / 100)
+                self.assertIs(w.objects_page.masks.editor, e)
+                self.assertGreater(e.viewer.view.width(), e.tabs.width())
+                for button in (e.draw_button, e.new_button, e.guide.show_button, e.save_button):
+                    self.assertTrue(button.visibleRegion().contains(button.rect()), button.text())
+
     def test_save_project_includes_draft_and_failed_job_preparation_keeps_editor(self):
         w = self.window
         m = w.objects_page.masks
