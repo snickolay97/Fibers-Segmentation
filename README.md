@@ -16,6 +16,8 @@ In **Objects → Masks**, choose **Trace new object**, close the contour with En
 
 Double-click **launch_app.cmd**. The launcher checks the configured interpreter, the project environment and PATH. Qt uses PyQt6 or PySide6. Processing works offline. The app reopens the last successfully selected project. If that project cannot be opened, the default project opens with an explanation. An explicit `--project` takes precedence.
 
+When the header says **No project selected**, choose **New project** or **Open** in the highlighted bar to enable image and prepared tile imports. This applies on first launch and after automatic fallback. To continue using the default project, open `data/projects/default/project.json` explicitly.
+
 Alternatively, from the project directory:
 
 ```powershell

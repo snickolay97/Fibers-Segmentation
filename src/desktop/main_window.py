@@ -137,6 +137,9 @@ register_translations({}, hebrew={
 
 register_translations({
     'Project': 'Проект',
+    'No project selected': 'Проект не выбран',
+    'Create or open a project to add images or prepared tiles.':
+        'Чтобы добавить изображения или готовые тайлы, создайте или откройте проект.',
     'Project saved': 'Проект сохранён',
     'Edit tile…': 'Править тайл…',
     'Tile mask': 'Маска тайла',
@@ -144,6 +147,9 @@ register_translations({
         'Вернуть скрытые панели или восстановить расположение панелей этого этапа.',
 }, hebrew={
     'Project': 'פרויקט',
+    'No project selected': 'לא נבחר פרויקט',
+    'Create or open a project to add images or prepared tiles.':
+        'כדי להוסיף תמונות או אריחים מוכנים, צרו פרויקט או פתחו פרויקט קיים.',
     'Project saved': 'הפרויקט נשמר',
     'Edit tile…': 'עריכת אריח…',
     'Tile mask': 'מסכת אריח',
@@ -250,7 +256,7 @@ class ProjectLockError(RuntimeError):
 class MainWindow(QtWidgets.QMainWindow):
     """Coordinate stage views, project settings and one active worker job."""
 
-    def __init__(self, project, parent=None, *, language=None, preferences=None):
+    def __init__(self, project, parent=None, *, language=None, preferences=None, project_selected=True):
         super().__init__(parent)
         self.setWindowIcon(app_icon())
         install_parameter_wheel_guard(self)
@@ -265,6 +271,7 @@ class MainWindow(QtWidgets.QMainWindow):
         from .project import Project, ProjectRevisionError
         from . import service
         self.Project, self.service, self.project = Project, service, project
+        self._project_selected = project_selected
         self._project_lock = self._lock_project(project)
         self._training_dialog = None
         self._transitioning = False
@@ -563,6 +570,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if not same:
             self._project_lock.unlock()
         self.project, self._project_lock = project, candidate_lock
+        self._project_selected = True
         self._editor_session = EditorSession(self)
         self._reload_required = False
         self.pages.setEnabled(True)
@@ -671,6 +679,17 @@ class MainWindow(QtWidgets.QMainWindow):
         top.addWidget(self.language_combo)
         top.addWidget(help_label("language"))
         outer.addWidget(header)
+
+        self.project_prompt = QtWidgets.QFrame()
+        self.project_prompt.setObjectName('projectPrompt')
+        prompt = QtWidgets.QHBoxLayout(self.project_prompt)
+        prompt.setContentsMargins(12, 6, 12, 6)
+        message = QtWidgets.QLabel(tr('Create or open a project to add images or prepared tiles.'))
+        message.setWordWrap(True)
+        prompt.addWidget(message, 1)
+        prompt.addWidget(self._button(tr('Новый проект'), self.new_project, True))
+        prompt.addWidget(self._button(tr('Открыть') + '…', self.open_project))
+        outer.addWidget(self.project_prompt)
 
         self.settings_feedback = QtWidgets.QFrame()
         feedback_layout = QtWidgets.QHBoxLayout(self.settings_feedback)
@@ -1122,10 +1141,11 @@ class MainWindow(QtWidgets.QMainWindow):
         layout.setContentsMargins(0, 8, 0, 0)
         layout.addWidget(self._note(tr("Исходные изображения остаются на диске. Выберите изображения для подготовки или подключите существующий набор v3.")))
         actions = QtWidgets.QHBoxLayout()
-        actions.addWidget(self._button(tr("Добавить изображения"), self.add_sources, True))
-        open_tiles = self._button(tr("Открыть подготовленные тайлы"), self.connect_dataset)
-        attach_help(open_tiles, "open_tiles")
-        actions.addWidget(open_tiles)
+        self.add_images_button = self._button(tr("Добавить изображения"), self.add_sources, True)
+        actions.addWidget(self.add_images_button)
+        self.open_tiles_button = self._button(tr("Открыть подготовленные тайлы"), self.connect_dataset)
+        attach_help(self.open_tiles_button, "open_tiles")
+        actions.addWidget(self.open_tiles_button)
         actions.addStretch()
         actions.addWidget(self._button(tr("К подготовке →"), lambda: self.sidebar.setCurrentRow(1)))
         layout.addLayout(actions)
@@ -1807,6 +1827,8 @@ class MainWindow(QtWidgets.QMainWindow):
         stylesheet = f"""
             QWidget {{ background: {bg}; color: {text}; font-family: '{self._font_family}'; font-size: 13px; }}
             QFrame#workspaceHeader {{ border-bottom: 1px solid {border}; }}
+            QFrame#projectPrompt {{ background: {selected_nav}; border: 2px solid {accent}; border-radius: 6px; }}
+            QFrame#projectPrompt QLabel {{ background: transparent; color: {accent}; font-weight: 600; }}
             QFrame#workspaceFooter {{ border-top: 1px solid {border}; }}
             QLabel#brand {{ font-size: 20px; font-weight: 700; }}
             QLabel#projectName, QLabel#imageViewReadout, QLabel#muted {{ color: {muted}; }}
@@ -1966,6 +1988,11 @@ class MainWindow(QtWidgets.QMainWindow):
             return None
         return dataset
 
+    def _update_import_buttons(self):
+        enabled = self._project_selected and not self._busy and not self._reload_required
+        for button in (self.add_images_button, self.open_tiles_button, self.open_tiles_in_header):
+            button.setEnabled(enabled)
+
     def refresh_project(self):
         """Rebuild selectors from persisted state while retaining source checks by ID."""
         self._refreshing = True
@@ -1975,9 +2002,12 @@ class MainWindow(QtWidgets.QMainWindow):
             for row in range(self.source_table.rowCount())
             if self.source_table.item(row, 0) is not None
         }
-        self.setWindowTitle(f"{tr(self.project.name)} — SoLoData")
-        self.project_name.setText(tr(self.project.name))
-        self.project_name.setToolTip(f"{tr(self.project.name)}\n{self.project.path}")
+        title = tr(self.project.name) if self._project_selected else tr('No project selected')
+        self.setWindowTitle(f"{title} — SoLoData")
+        self.project_name.setText(title)
+        self.project_name.setToolTip(f"{title}\n{self.project.path}")
+        self.project_prompt.setVisible(not self._project_selected)
+        self._update_import_buttons()
         self.source_table.setRowCount(len(self.project.sources))
         for row, source in enumerate(self.project.sources):
             checked = QtWidgets.QTableWidgetItem()
@@ -2214,6 +2244,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._error(exc)
 
     def add_sources(self):
+        if not self._project_selected:
+            return
         patterns = ' '.join('*' + suffix for ext in SOURCE_SUFFIXES for suffix in (ext, ext.upper()))
         paths, _ = QtWidgets.QFileDialog.getOpenFileNames(
             self, tr("Добавить изображения"), "", f"{tr('Изображение')} ({patterns})")
@@ -2509,6 +2541,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.start_job("prepare", source_ids=ids, settings=self.collect_settings())
 
     def connect_dataset(self):
+        if not self._project_selected:
+            return
         existing_tiles = Path(__file__).resolve().parents[2] / "data" / "2_sliced_tiles_1500"
         initial = existing_tiles if existing_tiles.is_dir() else Path(self.project.workspace)
         path = QtWidgets.QFileDialog.getExistingDirectory(self,
@@ -3563,6 +3597,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def start_job(self, action, **kwargs):
         """Save a worker request and suspend conflicting edits while it runs."""
+        if action in ('add_sources', 'connect') and not self._project_selected:
+            return False
         if self._archiving or self._transitioning or self._reload_required or not self._project_lock.isLocked():
             return False
         from .tile_editor import TileEditor
@@ -3642,6 +3678,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.model_evaluation.set_busy(busy)
         for button in self._job_buttons:
             button.setEnabled(not busy)
+        self._update_import_buttons()
         self._update_analysis_target()
         self.project_menu_button.setEnabled(not busy)
         self.preparation_resolution.setEnabled(not busy and self._preview_source_id is not None)

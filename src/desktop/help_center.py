@@ -83,8 +83,14 @@ _t('Reference version {version}. Help is read-only; factory defaults are indepen
    'גרסת מדריך {version}. העזרה מיועדת לקריאה בלבד; ברירות המחדל המקוריות אינן תלויות בפרויקט הנוכחי.')
 
 
+_PROJECT_SELECTION = _t(
+    'If the header says “No project selected”, Add images and Open prepared tiles are disabled. Choose New project or Open in the highlighted bar. This also applies when SoLoData falls back to the default project. To keep working there, open data/projects/default/project.json explicitly.',
+    'Если вверху написано «Проект не выбран», кнопки «Добавить изображения» и «Открыть подготовленные тайлы» недоступны. Нажмите «Новый проект» или «Открыть» на выделенной панели. Это правило действует и при автоматическом переходе к проекту по умолчанию. Чтобы продолжить работу в нём, откройте data/projects/default/project.json вручную.',
+    'אם בכותרת כתוב ״לא נבחר פרויקט״, הכפתורים ״הוספת תמונות״ ו״פתיחת אריחים מוכנים״ אינם זמינים. בחרו ״פרויקט חדש״ או ״פתיחה״ בסרגל המודגש. הדבר חל גם במעבר אוטומטי לפרויקט ברירת המחדל. כדי להמשיך לעבוד בו, פתחו ידנית את data/projects/default/project.json.')
+
 TOPICS = {
     'getting_started': dict(title=_t('Getting started', 'Начало работы', 'צעדים ראשונים'), paragraphs=(
+        _PROJECT_SELECTION,
         _t('SoLoData reopens the last project that was opened successfully. If it is missing, unreadable or locked, the application opens the default project and reports the reason. The launcher argument --project takes precedence.',
            'SoLoData открывает последний успешно открытый проект. Если файл недоступен или проект занят другим окном, приложение открывает проект по умолчанию и сообщает причину. Аргумент запуска --project имеет приоритет.',
            'SoLoData פותח את הפרויקט האחרון שנפתח בהצלחה. אם הקובץ חסר, אינו קריא או נעול, היישום פותח את פרויקט ברירת המחדל ומציג את הסיבה. לארגומנט ההפעלה --project יש עדיפות.'),
@@ -102,6 +108,7 @@ TOPICS = {
            'בורר מערך הנתונים מכיל ריצות מוכנות, לא קובצי TIFF גולמיים. הוא נשאר ריק עד סיום ההכנה או פתיחת תיקייה של מערך v3 קיים.'),
     ), parameters=('channel', 'target_size', 'pixel_size_um')),
     'sources': dict(title=_t('Data and projects', 'Данные и проекты', 'נתונים ופרויקטים'), paragraphs=(
+        _PROJECT_SELECTION,
         _t('Each prepared version retains its channel, plane and calibration. Changing the TIFF or a setting does not rescale its tiles. Prepare a new version to change these choices. Importing files leaves unsaved settings in the form. Save the mode and value together to apply them.',
            'У каждой версии подготовки сохраняются канал, плоскость и масштаб. Замена TIFF или изменение настроек не меняет масштаб старых тайлов. Для других параметров подготовьте новую версию. При импорте файлов несохранённые настройки остаются в форме. Сохраните режим и значение вместе.',
            'גרסת ההכנה שומרת את הערוץ, המישור והכיול. החלפת TIFF או שינוי הגדרות אינם משנים את כיול האריחים הקיימים. כדי להחליף אותם הכינו גרסה חדשה. בעת ייבוא קבצים השינויים שלא נשמרו נשארים בטופס. שמרו את המצב ואת הערך יחד.'),
@@ -145,6 +152,7 @@ TOPICS = {
            'תצוגה מקדימה מלאה עשויה להימשך כמו סינון בהכנה ופועלת בעובד שניתן לביטול. תוצאה מוכנה משמשת שוב רק כשגודל/זמן המקור, הערוץ, החתך וכל ההגדרות שנפתרו תואמים. שינוי יוצר גרסת Preview נוספת; האריחים והמדידות הקודמים נשמרים. גרסאות קודמות הציגו רק פרגמנט מרכזי של 1200×1200, שלא היה אריח חלוקה.'),
     ), parameters=('enable_bilateral', 'enable_tophat', 'enable_gamma', 'gamma', 'otsu_safety_factor', 'bridge_kernel_size', 'buffer_kernel_size')),
     'tiles': dict(title=_t('Tiles, native scale and review', 'Тайлы, native-масштаб и проверка', 'אריחים, קנה מידה מקורי ובדיקה'), paragraphs=(
+        _PROJECT_SELECTION,
         _t('Each v3 tile has a fixed square model PNG, a native crop, an exact valid ownership mask and scale metadata. Large complete crops can be reduced into the model canvas while retaining native pixels for measurement. Padding is added on the right and bottom.',
            'У v3-тайла есть квадратный модельный PNG, native-фрагмент, точная маска принадлежности и масштаб. Большой целый фрагмент может уменьшаться в модельное поле; измерения сохраняют native-пиксели. Поля добавляются справа и снизу.',
            'לכל אריח v3 יש PNG ריבועי קבוע למודל, פרגמנט מקור, מסכת שיוך מדויקת ומטא־נתוני קנה מידה. פרגמנטים גדולים ושלמים יכולים להיות מוקטנים לתמונת המודל תוך שמירת פיקסלי המקור למדידה. ריפוד נוסף מימין ומלמטה.'),

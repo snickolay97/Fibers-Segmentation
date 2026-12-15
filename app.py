@@ -37,7 +37,9 @@ def _open_startup_window(default_path, preferences, *, explicit_path=None, langu
         project = Project.create(path, name=tr('Fiber study'), settings=profile['processing'],
                                  calibration_mode=profile['calibration_mode'])
     report(85, tr('Building workspace…'))
-    window = MainWindow(project, language=language, preferences=preferences)
+    # The automatic fallback provides storage, but is not an import destination.
+    window = MainWindow(project, language=language, preferences=preferences,
+                        project_selected=bool(explicit_path))
     if explicit_path and not smoke_test:
         preferences.setValue(LAST_PROJECT_KEY, project.path)
     if notice:

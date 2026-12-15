@@ -41,13 +41,65 @@ class DesktopStartupTests(unittest.TestCase):
             window.deleteLater()
             QtCore.QCoreApplication.sendPostedEvents(window, QtCore.QEvent.Type.DeferredDelete)
 
+    def test_first_launch_blocks_import_until_a_project_is_opened(self):
+        with self.open_window() as window:
+            with patch.object(QtWidgets.QFileDialog, 'getOpenFileNames', return_value=(['synthetic.png'], '')) as files, \
+                    patch.object(QtWidgets.QFileDialog, 'getExistingDirectory', return_value='tiles') as folder, \
+                    patch.object(window, 'start_job') as job:
+                for button in window.findChildren(QtWidgets.QPushButton):
+                    if button.text() in ('Add images', 'Open prepared tiles', 'Open tiles…'):
+                        button.click()
+                window.add_sources()
+                window.connect_dataset()
+                files.assert_not_called()
+                folder.assert_not_called()
+                job.assert_not_called()
+            self.assertFalse(window.start_job('add_sources', paths=['synthetic.png']))
+            self.assertFalse(window.start_job('connect', dataset_path='tiles'))
+            self.assertFalse((self.default.parent / 'jobs').exists())
+            with patch.object(QtWidgets.QFileDialog, 'getOpenFileName', return_value=('', '')):
+                window.open_project()
+            self.assertFalse(window.add_images_button.isEnabled())
+            with patch.object(QtWidgets.QFileDialog, 'getOpenFileName', return_value=(self.study.path, '')):
+                window.open_project()
+            self.assertTrue(window.project_prompt.isHidden())
+            self.assertEqual(window.project_name.text(), 'Study')
+            with patch.object(QtWidgets.QFileDialog, 'getOpenFileNames', return_value=(['synthetic.png'], '')), \
+                    patch.object(window, 'start_job') as job:
+                window.add_images_button.click()
+                job.assert_called_once_with('add_sources', paths=['synthetic.png'])
+
+    def test_project_prompt_survives_ui_refresh_until_creation(self):
+        with self.open_window() as window:
+            for language, title in [('en', 'No project selected'), ('ru', 'Проект не выбран'),
+                                    ('he', 'לא נבחר פרויקט')]:
+                window.set_language(language)
+                window._set_busy(True)
+                window._set_busy(False)
+                self.assertFalse(window.project_prompt.isHidden())
+                self.assertEqual(window.project_name.text(), title)
+                self.assertTrue(window.project_menu_button.isEnabled())
+                for button in (window.add_images_button, window.open_tiles_button, window.open_tiles_in_header):
+                    self.assertFalse(button.isEnabled())
+            with patch.object(QtWidgets.QInputDialog, 'getText', return_value=('Study B', True)), \
+                    patch.object(QtWidgets.QFileDialog, 'getExistingDirectory', return_value=str(self.root)):
+                window.new_project()
+            self.assertTrue(window.project_prompt.isHidden())
+            self.assertEqual(window.project_name.text(), 'Study B')
+            for busy in (True, False):
+                window._set_busy(busy)
+                for button in (window.add_images_button, window.open_tiles_button, window.open_tiles_in_header):
+                    self.assertEqual(button.isEnabled(), not busy)
+
     def test_explicit_project_takes_precedence_then_last_selection_is_restored(self):
         other = Project.create(self.root / 'other' / 'project.json', name='Other')
         self.preferences.setValue(LAST_PROJECT_KEY, other.path)
         with self.open_window(explicit_path=self.study.path) as window:
             self.assertEqual(window.project.path, self.study.path)
+            self.assertTrue(window.add_images_button.isEnabled())
         with self.open_window() as window:
             self.assertEqual(window.project.path, self.study.path)
+            self.assertTrue(window.add_images_button.isEnabled())
             window._switch_project(other)
             self.assertEqual(self.preferences.value(LAST_PROJECT_KEY), other.path)
         with self.open_window() as window:
@@ -66,6 +118,8 @@ class DesktopStartupTests(unittest.TestCase):
                     self.preferences.setValue(LAST_PROJECT_KEY, str(path))
                     with self.open_window() as window:
                         self.assertEqual(Path(window.project.path), self.default)
+                        self.assertFalse(window.add_images_button.isEnabled())
+                        self.assertFalse(window.project_prompt.isHidden())
                         self.assertIn('Opened the default project', window.statusBar().currentMessage())
                     self.assertEqual(self.preferences.value(LAST_PROJECT_KEY), str(path))
         finally:
