@@ -19,6 +19,7 @@ from .annotation_effort_capture import AnnotationEffort
 from .training_annotations import MICROSCOPY_WORKFLOW
 from .training_publication import measurement_ready
 from .training_controls import action_button, action_help, tab_page
+from .mask_guide import MaskGuide, disclosure
 from .image_controls import tool_icon
 from .training_navigation import RegionNavigation, restored_region
 from .training_pair_view import TilePairView
@@ -224,7 +225,7 @@ class TrainingEditor(QtWidgets.QDialog):
         self.project = project
         self.microscopy = microscopy
         self.microscopy_contrast = None
-        self._help_topic = 'microscopy_2d' if microscopy else 'training_annotations'
+        self._help_topic = 'microscopy_2d' if microscopy else 'mask_start'
         self.request = None
         self._publication_task = None
         self.session = None
@@ -278,10 +279,8 @@ class TrainingEditor(QtWidgets.QDialog):
         self.resize(size)
         outer = QtWidgets.QVBoxLayout(self)
         row = QtWidgets.QHBoxLayout()
-        self.sam_heading = QtWidgets.QLabel('SAM')
-        self.sam_heading.setObjectName('sectionTitle')
+        self.sam_heading = disclosure('SAM', 'local_sam')
         self.sam_heading.setHidden(microscopy)
-        attach_help(self.sam_heading, 'local_sam')
         rtl = self.layoutDirection() == QtCore.Qt.LayoutDirection.RightToLeft
         if rtl:
             row.addWidget(self.sam_heading)
@@ -327,6 +326,7 @@ class TrainingEditor(QtWidgets.QDialog):
         self.region_toggle.toggled.connect(region_options.setVisible)
         row = QtWidgets.QHBoxLayout()
         pixel_label = QtWidgets.QLabel(tr('Tile pixels'))
+        self.pixel_label = pixel_label
         row.addWidget(pixel_label)
         self.tile_pixels = QtWidgets.QComboBox()
         self.tile_pixels.addItem(tr('Processed / active tile'), 'active')
@@ -355,6 +355,10 @@ class TrainingEditor(QtWidgets.QDialog):
         row.addWidget(self.back_button)
         options.addLayout(row)
         self._draft_tools = self._annotation_toolbar()
+        self.guide = None
+        if not microscopy:
+            self.guide = MaskGuide(self)
+            outer.addWidget(self.guide)
         outer.addWidget(self._draft_tools)
         splitter = QtWidgets.QSplitter()
         views = QtWidgets.QSplitter()
@@ -389,6 +393,7 @@ class TrainingEditor(QtWidgets.QDialog):
         exports = tab_page(self.tabs, '2D Microscopy' if microscopy else 'Dataset')
         self.brush = self._spin(1, 101, DEFAULTS['brush_width'])
         self.brush.setSingleStep(2)
+        action_help(self.brush, self._help_topic, 'Brush diameter in original image pixels. Use a smaller value near narrow edges.')
         self.brush.valueChanged.connect(lambda value:self.brush.setValue(min(101,value+1)) if value%2 == 0 else None)
         self.brush_controls = QtWidgets.QWidget()
         brush_row = QtWidgets.QHBoxLayout(self.brush_controls)
@@ -396,10 +401,16 @@ class TrainingEditor(QtWidgets.QDialog):
         brush_row.addWidget(QtWidgets.QLabel(tr('Width (native px)'))); brush_row.addWidget(self.brush)
         controls.addWidget(self.brush_controls)
         self._build_sam(settings, controls)
+        if self.guide:
+            self.guide.add_intro(controls)
         row = QtWidgets.QHBoxLayout()
-        row.addWidget(self._button('New object', self.new_object))
-        row.addWidget(self._button('Draw contour', self.start_contour))
+        self.new_button = self._button('New object', self.new_object)
+        self.draw_button = self._button('Draw contour', self.start_contour)
+        row.addWidget(self.new_button)
+        row.addWidget(self.draw_button)
         self.contour_button = self._button('Use contour', self._contour)
+        row.setStretch(0, 1)
+        row.setStretch(1, 1)
         controls.addLayout(row)
         controls.addWidget(self.contour_button)
         comparison_row = QtWidgets.QHBoxLayout()
@@ -411,8 +422,10 @@ class TrainingEditor(QtWidgets.QDialog):
                     'Use the same comparison key for separate attempts on the same object.')
         comparison_row.addWidget(comparison_label)
         comparison_row.addWidget(self.comparison_key, 1)
-        controls.addLayout(comparison_row)
+        if microscopy:
+            controls.addLayout(comparison_row)
         heading = QtWidgets.QLabel(tr('Objects'))
+        self.object_heading = heading
         heading.setObjectName('sectionTitle')
         controls.addWidget(heading)
         self.undo_button = self._button('Undo', self.undo)
@@ -450,9 +463,19 @@ class TrainingEditor(QtWidgets.QDialog):
         self.apply_split = self._button('Confirm separation', self._commit_split)
         controls.addWidget(self.apply_split)
         self.merge_button = self._button('Merge marked objects', self._merge_objects)
-        controls.addWidget(self.merge_button)
+        extra = controls
+        if not microscopy:
+            self.extra_toggle = disclosure(tr('More editing options'), 'training_annotations')
+            controls.addWidget(self.extra_toggle)
+            panel = QtWidgets.QWidget()
+            extra = QtWidgets.QVBoxLayout(panel)
+            extra.setContentsMargins(0, 0, 0, 0)
+            controls.addWidget(panel)
+            panel.hide()
+            self.extra_toggle.toggled.connect(panel.setVisible)
+        extra.addWidget(self.merge_button)
         self.missed_button = self._button('Mark as a missed object', self._mark_missed)
-        controls.addWidget(self.missed_button)
+        extra.addWidget(self.missed_button)
         self.ambiguous = QtWidgets.QCheckBox(tr('Exclude uncertain shape' if microscopy else 'Unresolved crossing'))
         if microscopy:
             action_help(self.ambiguous, self._help_topic,
@@ -460,14 +483,17 @@ class TrainingEditor(QtWidgets.QDialog):
         else:
             action_help(self.ambiguous, 'training_annotations', 'Exclude this unresolved shape from segmentation supervision.')
         self.ambiguous.toggled.connect(self._mark_ambiguous)
-        controls.addWidget(self.ambiguous)
+        extra.addWidget(self.ambiguous)
+        if not microscopy:
+            extra.addLayout(comparison_row)
         if microscopy:
             self._build_microscopy_controls(exports)
         else:
             measurement_heading = QtWidgets.QLabel(tr('Measurement masks'))
             measurement_heading.setObjectName('sectionTitle')
             exports.addWidget(measurement_heading)
-            exports.addWidget(self._button('Import measurement masks', self._import_measurements))
+            self.import_button = self._button('Import measurement masks', self._import_measurements)
+            exports.addWidget(self.import_button)
         self.publication_status = QtWidgets.QLabel()
         self.publication_status.setWordWrap(True)
         exports.addWidget(self.publication_status)
@@ -524,8 +550,12 @@ class TrainingEditor(QtWidgets.QDialog):
         model_controls.setFieldGrowthPolicy(QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         model_controls.addRow(tr('Model'), self.sam_profile)
         model_controls.addRow(tr('SAM mode'), self.sam_mode)
-        sidebar_layout.addLayout(model_controls)
-        sidebar_layout.addWidget(self.use_installed_weights)
+        self.model_options = QtWidgets.QWidget()
+        model_box = QtWidgets.QVBoxLayout(self.model_options)
+        model_box.setContentsMargins(0, 0, 0, 0)
+        model_box.addLayout(model_controls)
+        model_box.addWidget(self.use_installed_weights)
+        sidebar_layout.addWidget(self.model_options)
         sidebar_layout.addWidget(self.tabs)
         footer = QtWidgets.QHBoxLayout()
         for button in (self.undo_button, self.redo_button):
@@ -585,6 +615,8 @@ class TrainingEditor(QtWidgets.QDialog):
             field.valueChanged.connect(self._region_geometry_changed)
         from .input_safety import install_parameter_wheel_guard
         install_parameter_wheel_guard(self)
+        if self.guide:
+            self.guide.connect_editor()
         self._target_changed()
         try:
             if not microscopy:
@@ -707,6 +739,8 @@ class TrainingEditor(QtWidgets.QDialog):
             button.setVisible(is_tile)
             button.setEnabled(self._adjacent_tile(step) is not None)
         self.tile_pixels.setEnabled(is_tile)
+        self.pixel_label.setVisible(is_tile)
+        self.tile_pixels.setVisible(is_tile)
         self.show_reference.setVisible(is_tile)
         self.pair.set_tile(is_tile)
 
@@ -1097,6 +1131,8 @@ class TrainingEditor(QtWidgets.QDialog):
         if blocked:
             self.continue_button.setVisible(self.session is not None)
             self.status.setText(self._recovery_error or self.session.recovery_warning)
+        if self.guide:
+            self.guide.refresh()
 
     def retry_recovery(self):
         if self.recovery_pending:
@@ -1303,6 +1339,8 @@ class TrainingEditor(QtWidgets.QDialog):
     def start_contour(self):
         if self.session is None:
             return
+        if self.guide:
+            self.guide.select('manual')
         self._set_tool('select')
         self.viewer.polygon.start('path')
         self._contour_effort = self._mask_effort()
@@ -1385,6 +1423,8 @@ class TrainingEditor(QtWidgets.QDialog):
         self._discard_split()
         self.viewer.polygon.set_active(False); self.viewer.ruler.set_active(False)
         self.gestures.cancel()
+        if self.guide:
+            self.guide.follow_tool(self.tools.currentData())
         self._sync_tools()
         tool = self.tools.currentData()
         sam_hint = tr('Add a point inside one object or drag a box around it.')
@@ -1419,12 +1459,15 @@ class TrainingEditor(QtWidgets.QDialog):
         self._more_tools.setToolTip(name)
         self._more_tools.setAccessibleDescription(name)
         self.brush_controls.setVisible(tool in ('paint', 'erase', 'ignore', 'unignore', 'trace_fiber'))
-        self.sam_panel.setVisible(tool in ('positive', 'negative', 'box')
-                                  or bool(self._proposals) or self.sam_mode.currentData() != 'interactive')
+        if self.microscopy:
+            self.sam_panel.setVisible(tool in ('positive', 'negative', 'box')
+                                      or bool(self._proposals) or self.sam_mode.currentData() != 'interactive')
         self.contour_button.setVisible(self.viewer.polygon.active or self.viewer.polygon.closed)
         self.contour_button.setEnabled(bool(self.session and self.viewer.polygon.closed))
         self.apply_split.setVisible(tool in ('split_line', 'trace_fiber'))
         self.apply_split.setEnabled(self._split_preview is not None)
+        if self.guide:
+            self.guide.refresh()
         for shortcut in getattr(self, '_shortcuts', ())[:3]:
             shortcut.setEnabled(not measuring)
         drawing = tool != 'select' and not measuring
@@ -1513,6 +1556,8 @@ class TrainingEditor(QtWidgets.QDialog):
         if item and self.session:
             self._discard_split()
             self.proposal_list.setCurrentIndex(-1)
+            if self.guide and self.guide.task.currentData() in ('sam', 'auto'):
+                self.guide.select('review')
             self.session.select(item.data(QtCore.Qt.ItemDataRole.UserRole)); self._refresh()
 
     def _rename_object(self, *_):
@@ -1554,6 +1599,8 @@ class TrainingEditor(QtWidgets.QDialog):
             path = self.session.save(self.project)
             self._dirty = False
             self.status.setText(tr('Annotations saved: {path}', path=str(path)))
+            if self.guide:
+                self.guide.refresh()
             return path
         except Exception as error:
             if self.history_pending:
@@ -1798,6 +1845,15 @@ class TrainingEditor(QtWidgets.QDialog):
         for control in (self.shape_button,self.ambiguous,self.missed_button):
             control.setEnabled(obj is not None)
         self.merge_button.setEnabled(bool(obj and len(self.session.objects)>1))
+        if self.guide:
+            for control in (self.object_heading, self.objects, self.rename_button, self.delete_button,
+                            self.shape_button, self.classes, self.confirm_button):
+                control.setVisible(bool(self.objects.count()))
+            self.new_button.setEnabled(self.session is not None)
+            self.draw_button.setEnabled(self.session is not None)
+            self.guide.update_object(obj)
+            if obj and obj.get('ambiguous_crossing'):
+                self.extra_toggle.setChecked(True)
         with QtCore.QSignalBlocker(self.ambiguous):
             self.ambiguous.setChecked(bool(obj and obj.get('ambiguous_crossing')))
         with QtCore.QSignalBlocker(self.shape_complete):
@@ -1856,6 +1912,9 @@ class TrainingEditor(QtWidgets.QDialog):
         has_proposal = self._proposal is not None
         self.sam_mask_visibility.setEnabled(has_proposal)
         self.sam_mask_opacity.setEnabled(has_proposal and not self.sam_mask_visibility.isChecked())
+        if self.guide:
+            self.proposal_actions.setVisible(has_proposal)
+            self.guide.refresh()
         if not self.session or self.viewer._pixmap_item is None: return
         h,w=self.session.image.shape
         from .training_gestures import annotation_overlay
@@ -1944,7 +2003,10 @@ class TrainingEditor(QtWidgets.QDialog):
             row.addWidget(QtWidgets.QLabel(tr(title)),1); row.addWidget(spin); form.addWidget(container)
             self._amg_rows.append(container)
             spin.valueChanged.connect(self._invalidate)
-            attach_help(spin,'local_sam')
+            action_help(spin, 'local_sam',
+                        'More points sample the region more densely. Doubling the grid side gives four times as many points.'
+                        if spin is self.amg_grid else
+                        'How many points to process at once. Reduce this if memory runs out. The grid stays the same.')
         self.auto_preview = QtWidgets.QCheckBox(tr('Preview after each prompt'))
         action_help(self.auto_preview, 'local_sam', 'Update the proposed mask after each point or completed box. Turn this off to use Generate mask manually.')
         self.auto_preview.setChecked(DEFAULTS['sam_auto_preview'])
@@ -1960,6 +2022,10 @@ class TrainingEditor(QtWidgets.QDialog):
         prompt_layout.addWidget(self.prompt_hint)
         self.proposal_list=QtWidgets.QComboBox(); self.proposal_list.currentIndexChanged.connect(self._proposal_selected)
         prompt_layout.addWidget(self.proposal_list)
+        self.proposal_actions = QtWidgets.QWidget()
+        prompt_layout.addWidget(self.proposal_actions)
+        prompt_layout = QtWidgets.QVBoxLayout(self.proposal_actions)
+        prompt_layout.setContentsMargins(0, 0, 0, 0)
         self.sam_mask_visibility = self._button('Hide SAM mask', self._set_sam_mask_hidden)
         self.sam_mask_visibility.setCheckable(True)
         self.sam_mask_visibility.setChecked(not DEFAULTS['sam_mask_visible'])
@@ -1991,7 +2057,8 @@ class TrainingEditor(QtWidgets.QDialog):
         if self.microscopy:
             self.microscopy_accept = self._button('Accept AIS proposals as drafts', self._accept_microscopy_proposals)
             prompt_layout.addWidget(self.microscopy_accept)
-        form.addWidget(self._button('Cancel SAM',self.cancel_request))
+        self.cancel_button = self._button('Cancel SAM', self.cancel_request)
+        form.addWidget(self.cancel_button)
         self.download_weights = self._button('Download official weights…', self._download_weights)
         form.addWidget(self.download_weights)
         self.download_decoder=self._button('Download official decoder…',lambda:self._download_weights(decoder=True))
@@ -2001,6 +2068,8 @@ class TrainingEditor(QtWidgets.QDialog):
         for widget in (self.sam_python,self.sam_checkpoint,self.sam_decoder,self.sam_profile,self.device,self.sam_mode):
             attach_help(widget,'local_sam')
         action_help(self.sam_profile, 'local_sam', 'To compare models, keep the points and box, switch models, then choose Generate mask.')
+        action_help(self.sam_mode, 'local_sam', 'Interactive prompts mark one object. AMG and AIS search the region automatically when supported by the model.')
+        action_help(self.device, 'local_sam', 'CPU uses the processor. CUDA uses a compatible GPU and requires a GPU worker.')
         for field in (self.sam_python,self.sam_checkpoint,self.sam_decoder):
             field.textChanged.connect(self._sam_changed)
         self.sam_profile.currentIndexChanged.connect(self._sam_profile_changed)
@@ -2191,6 +2260,8 @@ class TrainingEditor(QtWidgets.QDialog):
             self._sync_accept_button()
 
     def prompt_changed(self):
+        if self.guide and (self.points or self.box):
+            self.guide.select('sam')
         if self._job is not None:
             self._job_generation = None
         self._draw_prompts()
@@ -2441,6 +2512,8 @@ class TrainingEditor(QtWidgets.QDialog):
         if hasattr(self, 'accept_button'):
             can_keep = self.sam_run.isEnabled() or self._proposal_provenance.get('manually_modified')
             self.accept_button.setEnabled(bool(can_keep and self._proposal is not None and self._job is None and not self._preview_queued))
+        if self.guide:
+            self.guide.refresh()
         if self.microscopy and hasattr(self, 'microscopy_accept'):
             pending = self.session.pending_proposals if self.session is not None else []
             self.microscopy_accept.setEnabled(bool(pending and self._job is None and not self._preview_queued
@@ -2476,6 +2549,10 @@ class TrainingEditor(QtWidgets.QDialog):
             self.effort.record(effort, 'accept', object_id=ident, proposal_id=proposal['id'])
             self._end_effort_prompt('different_proposal_accepted', accepted_effort=effort)
             self.points, self.box = [], None
+            if self.guide:
+                if self.tools.currentData() in ('positive', 'negative', 'box') and not self.viewer.measurement_active:
+                    self._set_tool('select')
+                self.guide.select('review')
             self._restore_proposals(); self._changed(); self.save_annotations()
         except Exception as error: self._error(error)
 

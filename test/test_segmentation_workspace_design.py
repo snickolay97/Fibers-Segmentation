@@ -51,6 +51,10 @@ class SegmentationWorkspaceDesignTests(unittest.TestCase):
                                        if button.text() == text]
                             self.assertEqual(len(buttons), 1)
                             self.assertTrue(buttons[0].visibleRegion().contains(buttons[0].rect()))
+                            if row in (0, 3):
+                                self.assertTrue(buttons[0].property('primary'))
+                                self.assertFalse(buttons[0].icon().isNull())
+                                self.assertEqual(buttons[0].property('helpKey'), 'mask_start')
                             if row == 5 and language == 'en':
                                 with patch.object(window, '_run_training_editor') as run:
                                     buttons[0].click()

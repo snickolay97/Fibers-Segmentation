@@ -1109,6 +1109,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self._update_interface_scale()
         self._log(tr("Проект сохранён: ") + str(self.project.path))
 
+    def mask_editor_button(self, callback):
+        button = self._button(tr('Mask editor…'), callback, primary=True)
+        button.setProperty('workflowIcon', 'contour')
+        button.setIcon(tool_icon(button, 'contour'))
+        size_action(button, self.width())
+        return attach_help(button, 'mask_start')
+
     def _sources_page(self):
         page = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(page)
@@ -1123,8 +1130,8 @@ class MainWindow(QtWidgets.QMainWindow):
         actions.addWidget(self._button(tr("К подготовке →"), lambda: self.sidebar.setCurrentRow(1)))
         layout.addLayout(actions)
         editors = QtWidgets.QHBoxLayout()
-        sam = self._button(tr('Mask editor…'), lambda: self.open_training_editor(source_id=self._selected_source_id()))
-        editors.addWidget(attach_help(sam, 'local_sam'))
+        sam = self.mask_editor_button(lambda: self.open_training_editor(source_id=self._selected_source_id()))
+        editors.addWidget(sam)
         sam.setToolTip(tr('Manual drawing and SAM on the selected TIFF'))
         microscopy = self._button(tr('2D Microscopy…'), self.open_microscopy)
         editors.addWidget(attach_help(microscopy, 'microscopy_2d'))

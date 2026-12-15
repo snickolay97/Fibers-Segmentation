@@ -1,7 +1,7 @@
 """Action captions, contextual help and layout helpers for the annotation editor."""
 from .help import attach_help
 from . import segmentation_ui_text
-from .i18n import register_translations, tr
+from .i18n import get_language, register_translations, tr
 from .image_controls import tool_icon
 from .qt import QtCore, QtWidgets
 
@@ -137,6 +137,21 @@ _ACTIONS = [
 ]
 
 _UI = [
+    ('Brush diameter in original image pixels. Use a smaller value near narrow edges.',
+     'Диаметр кисти в пикселях исходного снимка. Уменьшите его для тонких деталей.',
+     'קוטר המברשת בפיקסלים של תמונת המקור. הקטינו אותו לפרטים עדינים.'),
+    ('More points sample the region more densely. Doubling the grid side gives four times as many points.',
+     'Чем больше точек, тем плотнее поиск. Если увеличить число точек на стороне вдвое, их общее число вырастет вчетверо.',
+     'ככל שיש יותר נקודות הדגימה צפופה יותר. הכפלת מספר הנקודות בצלע מגדילה פי ארבעה את מספר הנקודות הכולל.'),
+    ('How many points to process at once. Reduce this if memory runs out. The grid stays the same.',
+     'Сколько точек обрабатывать одновременно. Если не хватает памяти, уменьшите пакет. Сетка останется прежней.',
+     'כמה נקודות לעבד בו־זמנית. הקטינו את האצווה אם הזיכרון נגמר. הרשת תישאר זהה.'),
+    ('Interactive prompts mark one object. AMG and AIS search the region automatically when supported by the model.',
+     'Интерактивные подсказки указывают один объект. AMG и AIS ищут объекты по всей области, если модель это поддерживает.',
+     'הנחיות אינטראקטיביות מסמנות עצם אחד. AMG ו־AIS מחפשים עצמים בכל האזור אם המודל תומך בכך.'),
+    ('CPU uses the processor. CUDA uses a compatible GPU and requires a GPU worker.',
+     'CPU использует процессор. Для CUDA нужны совместимая видеокарта и GPU-окружение.',
+     'CPU משתמש במעבד. ל־CUDA דרושים כרטיס גרפי תואם וסביבת GPU.'),
     ('Mask editor', 'Редактор масок', 'עורך המסכות'),
     ('Confirm mask', 'Подтвердить маску', 'אישור מסכה'),
     ('Measurement masks', 'Маски для измерений', 'מסכות למדידה'),
@@ -301,5 +316,9 @@ def tab_page(tabs, title):
     layout = QtWidgets.QVBoxLayout(panel)
     layout.setAlignment(QtCore.Qt.AlignmentFlag.AlignTop)
     scroll.setWidget(panel)
-    tabs.addTab(scroll, tr(title))
+    # The project-wide Dataset label also names a different selector in the main window.
+    caption = tr(title)
+    if title == 'Dataset' and get_language() == 'ru':
+        caption = next(row[1] for row in _UI if row[0] == title)
+    tabs.addTab(scroll, caption)
     return layout

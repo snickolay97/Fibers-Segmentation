@@ -932,7 +932,7 @@ _HELP_FOLDERS = (
     (_t('04 · Objects', '04 · Объекты', '04 · עצמים'),
      ('object_workspace', 'segmentation', 'segmentation_review', 'manual_object', 'merge_objects',
       'mask_correction', 'delete_masks', 'manual_types', 'object_prediction_review', 'object_features',
-      'training_annotations', 'local_sam', 'save_sam_masks_for_training', 'sam_accept_as_object',
+      'mask_start', 'training_annotations', 'local_sam', 'save_sam_masks_for_training', 'sam_accept_as_object',
       'sam_confirm_shape', 'view_training_snapshot')),
     (_t('05 · Results', '05 · Результаты', '05 · תוצאות'), ('results', 'mask_measurements', 'roi_manager', 'fiber_analysis', 'export')),
     (_t('06 · Models', '06 · Модели', '06 · מודלים'),
@@ -1287,7 +1287,7 @@ class HelpCenter(QtWidgets.QDialog):
             title = TOPICS[destination]['title'] if destination in TOPICS else 'Parameters and factory defaults'
             related.append('<a href="topic:' + destination + '">' + escape(self._text(title)) + '</a>')
         related_html = '<p><b>' + escape(self._text('Related guides')) + '</b><br>' + ' · '.join(related) + '</p>'
-        if related and key != 'getting_started':
+        if related and key not in ('getting_started', 'mask_start'):
             body += related_html
         sections = _GUIDED.get(key, ())
         for index, (heading, paragraph) in enumerate(sections):
@@ -1315,7 +1315,17 @@ class HelpCenter(QtWidgets.QDialog):
             body += '<h3>' + escape(self._text('Related parameters')) + '</h3><p>' + ' · '.join(links) + '</p>'
         if sections and topic['paragraphs']:
             body += '<h2>' + escape(self._text('Details and reference')) + '</h2>'
-        body += ''.join('<p>' + self._inline(self._text(paragraph)) + '</p>' for paragraph in topic['paragraphs'])
+        for paragraph in topic['paragraphs']:
+            text = self._text(paragraph)
+            if key == 'mask_start':
+                # Keep each step's short instruction visible when scanning the article.
+                lead = re.match(r'^(?:\d+\. )?[^.?]+[.?](?= )', text)
+                if lead:
+                    body += '<p><b>' + self._inline(lead.group()) + '</b>' + self._inline(text[lead.end():]) + '</p>'
+                    continue
+            body += '<p>' + self._inline(text) + '</p>'
+        if key == 'mask_start':
+            body += related_html
         return self._html(body)
 
     def open_parameter(self, key):
