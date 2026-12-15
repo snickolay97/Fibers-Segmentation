@@ -1,29 +1,34 @@
 """Equivalent instructions for reviewing masks, union corrections and analysis."""
 
 WORKSPACE = (
-    'Objects → Masks opens the active tile for editing in the main window. Start in Manual. Choose Automatic to inspect measured masks or search the dataset. Choose Deep learning for SAM, including its automatic proposals.',
-    'В разделе «Объекты → Маски» активный тайл открывается прямо в главном окне. Сначала выбран режим «Ручной». Для просмотра измеренных масок или поиска по набору выберите «Автоматический». Для работы с SAM, в том числе для автоматической разметки моделью, выберите «Глубокое обучение».',
-    'בעצמים ← מסכות האריח הפעיל נפתח לעריכה בחלון הראשי במצב ידני. בחרו אוטומטי לצפייה במסכות שנמדדו או לחיפוש במערך. לעבודה עם SAM, כולל הצעות אוטומטיות של המודל, בחרו למידה עמוקה.',
+    'Objects → Masks opens the active tile for editing in the main window. Start in Manual. Choose Automatic to inspect measured masks or search the dataset. Choose SAM to mark an object with points or a box, or to generate proposals automatically.',
+    'В разделе «Объекты → Маски» активный тайл открывается прямо в главном окне. Сначала выбран режим «Ручной». Для просмотра измеренных масок или поиска по набору выберите «Автоматический». В режиме «SAM» можно указать объект точками или прямоугольником либо автоматически получить предложения модели.',
+    'בעצמים ← מסכות האריח הפעיל נפתח לעריכה בחלון הראשי במצב ידני. בחרו אוטומטי לצפייה במסכות שנמדדו או לחיפוש במערך. במצב SAM אפשר לסמן עצם בנקודות או במלבן או לקבל הצעות אוטומטיות מהמודל.',
 )
 MANUAL = (
-    'In Manual, select Draw contour, click around the edge and press Enter, then select Use contour. To paint instead, choose New object and use Brush. Save the draft with Ctrl+S. For more room in Manual or Deep learning, choose Open in separate window. Return to workspace brings the same draft back to the main window.',
-    'В режиме «Ручной» нажмите «Нарисовать контур», поставьте точки по краю объекта, нажмите Enter и «Применить контур». Чтобы рисовать кистью, выберите «Новый объект». Сохраните черновик сочетанием Ctrl+S. Если нужно больше места, в режимах «Ручной» и «Глубокое обучение» нажмите «В отдельном окне». Кнопка «Вернуть на страницу» откроет тот же черновик в главном окне.',
-    'במצב ידני בחרו ציור קו מתאר, סמנו נקודות לאורך הגבול, לחצו Enter והחילו את המתאר. לציור במברשת בחרו עצם חדש. שמרו את הטיוטה ב־Ctrl+S. אם דרוש יותר מקום במצב ידני או למידה עמוקה, בחרו פתיחה בחלון נפרד. חזרה לסביבת העבודה תחזיר את אותה טיוטה לחלון הראשי.',
+    'In Manual, select Draw contour, click around the edge and press Enter, then select Use contour. To paint instead, choose New object and use Brush. Save the draft with Ctrl+S. For more room in Manual or SAM, choose Open in separate window. Return to workspace brings the same draft back to the main window.',
+    'В режиме «Ручной» нажмите «Нарисовать контур», поставьте точки по краю объекта, нажмите Enter и «Применить контур». Чтобы рисовать кистью, выберите «Новый объект». Сохраните черновик сочетанием Ctrl+S. Если нужно больше места, в режимах «Ручной» и «SAM» нажмите «В отдельном окне». Кнопка «Вернуть на страницу» откроет тот же черновик в главном окне.',
+    'במצב ידני בחרו ציור קו מתאר, סמנו נקודות לאורך הגבול, לחצו Enter והחילו את המתאר. לציור במברשת בחרו עצם חדש. שמרו את הטיוטה ב־Ctrl+S. אם דרוש יותר מקום במצב ידני או SAM, בחרו פתיחה בחלון נפרד. חזרה לסביבת העבודה תחזיר את אותה טיוטה לחלון הראשי.',
 )
 SEGMENT = (
-    'Objects → Masks → Automatic shows existing measurements without starting a search. To load existing polygons, select Import YOLO… For classical segmentation, check Search settings and click Find and measure objects. Find and measure again processes every active tile and creates a new measurement version. Corrections and manual classes stay in the previous version.',
-    'В разделе «Объекты → Маски → Автоматический» можно просматривать готовые измерения без запуска поиска. Для загрузки готовых полигонов нажмите «Импорт YOLO…». Для классической сегментации проверьте «Настройки поиска» и нажмите «Найти и измерить объекты». «Найти и измерить заново» обрабатывает все активные тайлы и создаёт новую версию измерений. Исправления и ручные классы остаются в предыдущей версии.',
-    'בעצמים ← מסכות ← אוטומטי מוצגות מדידות קיימות בלי להפעיל חיפוש. לטעינת מצולעים קיימים בחרו ייבוא YOLO… לפילוח קלאסי בדקו את הגדרות החיפוש ולחצו על חיפוש ומדידת עצמים. חיפוש ומדידה מחדש מעבד את כל האריחים הפעילים ויוצר גרסת מדידות חדשה. התיקונים והמחלקות הידניות נשמרים בגרסה הקודמת.',
+    'Objects → Masks → Automatic shows existing measurements without starting a search. To load existing polygons, select Search settings → Import YOLO… For classical segmentation, check Search settings and click Find and measure objects. Find and measure again processes every active tile and creates a new measurement version. Corrections and manual classes stay in the previous version.',
+    'В разделе «Объекты → Маски → Автоматический» можно просматривать готовые измерения без запуска поиска. Для загрузки готовых полигонов выберите «Настройки поиска → Импорт YOLO…». Для классической сегментации проверьте «Настройки поиска» и нажмите «Найти и измерить объекты». «Найти и измерить заново» обрабатывает все активные тайлы и создаёт новую версию измерений. Исправления и ручные классы остаются в предыдущей версии.',
+    'בעצמים ← מסכות ← אוטומטי מוצגות מדידות קיימות בלי להפעיל חיפוש. לטעינת מצולעים קיימים בחרו הגדרות חיפוש ← ייבוא YOLO… לפילוח קלאסי בדקו את הגדרות החיפוש ולחצו על חיפוש ומדידת עצמים. חיפוש ומדידה מחדש מעבד את כל האריחים הפעילים ויוצר גרסת מדידות חדשה. התיקונים והמחלקות הידניות נשמרים בגרסה הקודמת.',
 )
 SAM_MASKS = (
-    'In Deep learning, choose a model and installed weights. In SAM mode, use Interactive prompts for one object, or AMG or AIS for automatic proposals in the open region when the model supports them. Inspect each proposal and add it to the draft or reject it.',
-    'В режиме «Глубокое обучение» выберите модель и установленные веса. В поле «Режим SAM» выберите «Интерактивные подсказки» для одного объекта. Для автоматического поиска в открытой области выберите AMG или AIS, если модель их поддерживает. Проверьте каждое предложение и добавьте его в черновик или отклоните.',
-    'במצב למידה עמוקה בחרו מודל ומשקולות מותקנות. בשדה מצב SAM בחרו הנחיות אינטראקטיביות לעצם אחד. לקבלת הצעות אוטומטיות באזור הפתוח בחרו AMG או AIS אם המודל תומך בהם. בדקו כל הצעה והוסיפו אותה לטיוטה או דחו אותה.',
+    'Choose a model and click Use installed weights. Read the description beside SAM mode. With Interactive prompts, mark one object with points or a box. AMG samples a grid of points to find several objects. Set the point density on Model. AIS uses the μSAM instance decoder to separate objects without clicks. In AMG or AIS, click Generate mask on Annotate. Review each proposal before adding it to the draft.',
+    'Выберите модель и нажмите «Выбрать установленные веса». Рядом с полем «Режим SAM» появится описание. В режиме «Интерактивные подсказки» укажите один объект точками или прямоугольником. AMG расставляет точки по сетке для поиска нескольких объектов. Плотность точек задаётся на вкладке «Модель». AIS разделяет объекты без подсказок с помощью декодера μSAM. Для запуска AMG или AIS нажмите «Разметка → Построить маску». Проверьте каждое предложение перед добавлением в черновик.',
+    'בחרו מודל ומשקולות מותקנות. לצד מצב SAM מופיע הסבר על האפשרות שנבחרה. במצב הנחיות אינטראקטיביות סמנו עצם אחד בנקודות או במלבן. AMG דוגם רשת נקודות לאיתור כמה עצמים. אפשר לשנות את צפיפות הנקודות בלשונית מודל. AIS מפריד עצמים בעזרת המפענח של μSAM ללא סימון ידני. להפעלת AMG או AIS בחרו תיוג ← יצירת מסכה. בדקו כל הצעה לפני הוספתה לטיוטה.',
+)
+SAM_GRID = (
+    'In Objects → Masks → SAM, Annotation grid defaults to Native. For a whole prepared v3 tile, Model grid shows a square image for annotation and SAM. Check thin edges and holes in Native before confirming a mask. Cropped regions, source TIFFs and before/after comparisons use native pixels only.',
+    'В разделе «Объекты → Маски → SAM» в поле «Сетка» по умолчанию выбрана «Исходная». Для целого подготовленного тайла v3 выберите «Сетка модели», чтобы размечать квадратное изображение и передать его в SAM. Перед подтверждением маски проверьте тонкие края и отверстия на исходной сетке. Для фрагмента тайла, исходного TIFF и сравнения до и после фильтров доступна только исходная сетка.',
+    'בעצמים ← מסכות ← SAM ברירת המחדל בשדה רשת היא מקורית. לאריח מוכן שלם בגרסה v3 בחרו רשת המודל כדי לסמן את התמונה הריבועית ולהעביר אותה ל־SAM. לפני אישור המסכה בדקו קצוות דקים וחורים ברשת המקורית. לחלק מאריח, לקובץ TIFF מקורי ולתצוגת השוואה לפני ואחרי סינון זמינה רק הרשת המקורית.',
 )
 MEASUREMENTS_TO_DRAFT = (
-    'In Automatic, To dataset opens the Dataset tab in Manual on the same tile. This only changes the view. To copy measured masks into a draft, choose Dataset → Import measurement masks in Manual or Deep learning.',
-    'В режиме «Автоматический» нажмите «К датасету». На том же тайле откроется вкладка «Датасет» в режиме «Ручной». Маски автоматически не копируются. Чтобы перенести их в черновик, в режиме «Ручной» или «Глубокое обучение» выберите «Датасет → Импортировать маски измерения».',
-    'במצב אוטומטי בחרו מעבר למערך הנתונים. הלשונית מערך נתונים תיפתח במצב ידני באותו אריח. המסכות אינן מועתקות אוטומטית. להעתקה לטיוטה בחרו מערך נתונים ← ייבוא מסכות ממדידה במצב ידני או למידה עמוקה.',
+    'In Automatic, To dataset opens the Dataset tab in Manual on the same tile. This only changes the view. To copy measured masks into a draft, choose Dataset → Import measurement masks in Manual or SAM.',
+    'В режиме «Автоматический» нажмите «К датасету». На том же тайле откроется вкладка «Датасет» в режиме «Ручной». Маски автоматически не копируются. Чтобы перенести их в черновик, в режиме «Ручной» или «SAM» выберите «Датасет → Импортировать маски измерения».',
+    'במצב אוטומטי בחרו מעבר למערך הנתונים. הלשונית מערך נתונים תיפתח במצב ידני באותו אריח. המסכות אינן מועתקות אוטומטית. להעתקה לטיוטה בחרו מערך נתונים ← ייבוא מסכות ממדידה במצב ידני או SAM.',
 )
 DRAFT = (
     'Check each outline and click Confirm mask for binary training. To publish a tile object to measurements, assign a class, click Confirm mask and class, then Dataset → Publish reviewed objects. Saving a draft alone leaves measurements unchanged. For a project TIFF, use Data → Mask editor…',
@@ -83,7 +88,7 @@ def install(topics, register):
     """Add workflow instructions alongside the measurement reference."""
     topics['object_workspace'] = dict(
         title=register('Objects', 'Объекты', 'עצמים'),
-        paragraphs=tuple(register(*p) for p in (WORKSPACE, MANUAL, SEGMENT, SAM_MASKS, MEASUREMENTS_TO_DRAFT, DRAFT, REVIEW_PANEL, LABELING)), parameters=())
+        paragraphs=tuple(register(*p) for p in (WORKSPACE, MANUAL, SEGMENT, SAM_MASKS, SAM_GRID, MEASUREMENTS_TO_DRAFT, DRAFT, REVIEW_PANEL, LABELING)), parameters=())
     topics['object_features'] = dict(
         title=register('Object features', 'Признаки объекта', 'מאפייני העצם'),
         paragraphs=(register(*FEATURES), register(*FINAL)), parameters=())

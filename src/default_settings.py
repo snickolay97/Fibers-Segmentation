@@ -62,6 +62,7 @@ ANNOTATION_DEFAULTS = MappingProxyType({
     'region_size': 2048,
     'max_region_side': 4096,
     'max_sam_pixels': 4_194_304,
+    'max_proposal_pixels': 128 * 1024**2,
     'brush_width': 7,
     'max_undo_bytes': 128 * 1024**2,
     'sam_device': 'cpu',

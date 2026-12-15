@@ -106,10 +106,15 @@ class ContourImportTests(unittest.TestCase):
             window.discard_txt_button.click()
             start.assert_called_with('discard_pending_labels', dataset_id='one')
 
-    def test_toolbar_import_cancel_busy_and_explicit_job(self):
+    def test_search_settings_import_cancel_busy_and_explicit_job(self):
         window = self.open_window()
-        self.assertTrue(window.import_txt_button.isVisible())
+        self.assertFalse(window.import_txt_button.isVisible())
         self.assertFalse(window.measure_txt_button.isVisible())
+        self.assertTrue(window.detect_objects_button.isVisible())
+        window.search_settings_button.click()
+        self.app.processEvents()
+        self.assertTrue(window.objects_page.search_dock.isAncestorOf(window.import_txt_button))
+        self.assertTrue(window.import_txt_button.isVisible())
         window._set_busy(True)
         self.assertFalse(window.import_txt_button.isEnabled())
         window._set_busy(False)
@@ -191,9 +196,20 @@ class ContourImportTests(unittest.TestCase):
         self.assertTrue(dialog.apply_button.isEnabled())
 
     def test_labels_and_counts_localize(self):
-        for language, title in [('en', 'Pixel edges'), ('ru', 'Границы пикселей'), ('he', 'גבולות פיקסלים')]:
+        window = self.open_window()
+        for language, title, action in [('en', 'Pixel edges', 'Import YOLO…'),
+                                        ('ru', 'Границы пикселей', 'Импорт YOLO…'),
+                                        ('he', 'גבולות פיקסלים', 'ייבוא YOLO…')]:
             with self.subTest(language=language):
-                set_language(language)
+                window.set_language(language, persist=False)
+                window.search_settings_button.click()
+                self.app.processEvents()
+                button = window.import_txt_button
+                self.assertEqual(button.text(), action)
+                self.assertTrue(button.visibleRegion().contains(button.rect()))
+                window.search_settings_button.click()
+                self.app.processEvents()
+                self.assertFalse(button.isVisible())
                 dialog = self.dialog()
                 self.assertIn(title, dialog.choices['pixel_edges'].text())
                 self.assertEqual(dialog.counts['pixel_edges'], 256)
@@ -219,11 +235,18 @@ class ContourImportTests(unittest.TestCase):
             self.assertIsNone(window._job_error, window.log.toPlainText())
 
         def draft():
+            window.search_settings_button.click()
+            self.app.processEvents()
+            self.assertTrue(window.import_txt_button.isVisible())
             run('import_labels', labels_source=str(self.source), polygon_profile='pixel_edges',
                 expected_signature=service.content_signature(self.source))
+            self.assertTrue(window.txt_bar.isVisible())
+            window.search_settings_button.click()
+            self.app.processEvents()
             self.assertIn('Черновик', window.txt_status.text())
             self.assertIn('Границы пикселей', window.txt_status.text())
-            for control in (window.measure_txt_button, window.import_txt_button, window.discard_txt_button):
+            self.assertFalse(window.import_txt_button.isVisible())
+            for control in (window.txt_status, window.measure_txt_button, window.discard_txt_button):
                 self.assertTrue(control.isVisible())
                 self.assertEqual(control.visibleRegion().boundingRect(), control.rect())
 

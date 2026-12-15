@@ -10,15 +10,15 @@ from .qt import QtCore, QtWidgets
 _MODES = {
     'manual': dict(en='Manual', ru='Ручной', he='ידני'),
     'auto': dict(en='Automatic', ru='Автоматический', he='אוטומטי'),
-    'deep': dict(en='Deep learning', ru='Глубокое обучение', he='למידה עמוקה'),
+    'deep': dict(en='SAM', ru='SAM', he='SAM'),
 }
 _TEXT = {
     'Mask mode': ('Режим работы с масками', 'מצב עבודה עם מסכות'),
     'Draw contours or paint masks on this tile.': (
         'Обводите контуры или рисуйте маски кистью на этом тайле.', 'סמנו קווי מתאר או ציירו מסכות במברשת באריח זה.'),
-    'Review measured masks, import YOLO or search all active tiles.': (
-        'Проверьте измеренные маски, импортируйте YOLO или запустите поиск по активным тайлам.',
-        'בדקו מסכות שנמדדו, ייבאו YOLO או הפעילו חיפוש בכל האריחים הפעילים.'),
+    'Review measured masks or search all active tiles.': (
+        'Проверьте измеренные маски или запустите поиск по активным тайлам.',
+        'בדקו מסכות שנמדדו או הפעילו חיפוש בכל האריחים הפעילים.'),
     'Use SAM with prompts or generate proposals automatically.': (
         'Используйте SAM с подсказками или получите предложения автоматически.',
         'השתמשו ב־SAM עם הנחיות או הפיקו הצעות באופן אוטומטי.'),
@@ -61,7 +61,7 @@ class MaskWorkspace(QtWidgets.QWidget):
         row.setSpacing(4)
         self.buttons = {}
         tips = ('Draw contours or paint masks on this tile.',
-                'Review measured masks, import YOLO or search all active tiles.',
+                'Review measured masks or search all active tiles.',
                 'Use SAM with prompts or generate proposals automatically.')
         for (key, labels), tip in zip(_MODES.items(), tips):
             button = QtWidgets.QToolButton()

@@ -196,6 +196,15 @@ class TilePairView(QtWidgets.QWidget):
         self.peer_masks.bind(None)
         self.peer_masks.hide()
         self.swap.hide()
+        native = e._grid is None
+        self.compare.setEnabled(native)
+        e.show_reference.setEnabled(native)
+        if not native:
+            for viewer in (e.viewer, view):
+                viewer.set_comparison_pan(False)
+            view.hide()
+            view.clear()
+            return
         compare = e._tile_frame is not None and self.compare.isChecked()
         for viewer in (e.viewer, view):
             viewer.set_comparison_pan(compare)
@@ -277,7 +286,7 @@ class TilePairView(QtWidgets.QWidget):
                 e._dirty = True
             e._error(tr('Editing draft saved. Check the other tile and retry. {reason}', reason=str(error)))
             return
-        if self.compare.isChecked():
+        if self.compare.isChecked() and e._grid is None:
             self._generation += 1
             self._display(peer)
         e.status.setText(tr('Selected mask saved on both tiles.'))

@@ -76,6 +76,7 @@ class TrainingGestures(QtCore.QObject):
         self.box_text = None
         self.cursor = None
         self.line_item = None
+        self._prompt_click = False
         editor.viewer.view.viewport().installEventFilter(self)
         editor.viewer.view.installEventFilter(self)
 
@@ -125,6 +126,7 @@ class TrainingGestures(QtCore.QObject):
             pen = QtGui.QPen(QtGui.QColor('#4ec7df'))
             pen.setCosmetic(True)
             self.box_item = scene.addRect(QtCore.QRectF(), pen)
+            self.box_item.setScale(self.editor.annotation_scale)
             self.box_item.setZValue(4)
             self.box_text = scene.addSimpleText('')
             self.box_text.setFlag(QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
@@ -132,13 +134,15 @@ class TrainingGestures(QtCore.QObject):
             self.box_text.setZValue(5)
         self.box_item.setRect(x0, y0, x1-x0, y1-y0)
         self.box_text.setText(tr('{w} × {h} px', w=x1-x0, h=y1-y0))
-        self.box_text.setPos(x0, y0)
+        scale = self.editor.annotation_scale
+        self.box_text.setPos(x0*scale, y0*scale)
 
     def _cursor_at(self, point, width):
         if self.cursor is None:
             pen = QtGui.QPen(QtGui.QColor('#63d9fa'))
             pen.setCosmetic(True)
             self.cursor = self.editor.viewer.scene.addEllipse(QtCore.QRectF(), pen)
+            self.cursor.setScale(self.editor.annotation_scale)
             self.cursor.setZValue(5)
         radius = (width-1)//2
         self.cursor.setRect(point[0]-radius, point[1]-radius, width, width)
@@ -157,7 +161,9 @@ class TrainingGestures(QtCore.QObject):
         rgba = annotation_overlay(e.session, e._proposal, bounds, preview_tool=tool, hidden=e.pair.edit_masks.hidden,
                                   proposal_opacity=e._sam_mask_opacity())
         layer = QtGui.QImage(rgba.tobytes(), w, h, w*4, QtGui.QImage.Format.Format_RGBA8888).copy()
-        current = e.viewer._pixmap_item.pixmap().copy(x0, y0, w, h).toImage()
+        scale = e.annotation_scale
+        current = (e._tile_frame.copy(x0, y0, w, h) if scale != 1 else
+                   e.viewer._pixmap_item.pixmap().copy(x0, y0, w, h).toImage())
         current = current.convertToFormat(QtGui.QImage.Format.Format_ARGB32_Premultiplied)
         painter = QtGui.QPainter(current)
         painter.drawImage(0, 0, layer)
@@ -166,7 +172,8 @@ class TrainingGestures(QtCore.QObject):
         painter.drawImage(0, 0, alpha)
         painter.end()
         item = e.viewer.scene.addPixmap(QtGui.QPixmap.fromImage(current))
-        item.setPos(x0, y0)
+        item.setScale(scale)
+        item.setPos(x0*scale, y0*scale)
         item.setZValue(2)
         self.patches.append(item)
 
@@ -215,10 +222,11 @@ class TrainingGestures(QtCore.QObject):
         # Prompt markers keep their screen size while the native image zooms.
         e = self.editor
         transform = e.viewer.view.viewportTransform()
+        scale = e.annotation_scale
         nearest = None
         distance_limit = 8**2
         for i, (x, y, _) in enumerate(e.points):
-            delta = transform.map(QtCore.QPointF(x+.5, y+.5)) - viewport_position
+            delta = transform.map(QtCore.QPointF((x+.5)*scale, (y+.5)*scale)) - viewport_position
             distance = delta.x()**2 + delta.y()**2
             # Equidistant markers are drawn in insertion order, newest on top.
             if distance <= distance_limit:
@@ -270,15 +278,33 @@ class TrainingGestures(QtCore.QObject):
             self._remove(self.cursor)
             self.cursor = None
             return False
-        if action not in (kind.MouseButtonPress, kind.MouseMove, kind.MouseButtonRelease):
+        # On Windows the context-menu event arrives separately after the release.
+        # Consume it even if removing the last point changed the active tool.
+        if action == kind.ContextMenu and event.reason() == QtGui.QContextMenuEvent.Reason.Mouse:
+            if self._prompt_click or (e.session is not None and not e.viewer.measurement_active
+                                      and e.tools.currentData() in ('positive', 'negative', 'box')):
+                self._prompt_click = False
+                event.accept()
+                return True
+        if action not in (kind.MouseButtonPress, kind.MouseButtonDblClick, kind.MouseMove, kind.MouseButtonRelease):
             return False
+        if action == kind.MouseButtonPress:
+            self._prompt_click = False
         if (watched is not e.viewer.view.viewport() or e.session is None
                 or e.viewer._pixmap_item is None or e.viewer.measurement_active):
             return False
         tool = e.tools.currentData()
-        if (action == kind.MouseButtonPress and event.button() == QtCore.Qt.MouseButton.RightButton
-                and tool in ('positive', 'negative', 'box') and not self.points):
-            return self._remove_prompt_at(event.position())
+        if action != kind.MouseMove and event.button() == QtCore.Qt.MouseButton.RightButton:
+            prompt_tool = tool in ('positive', 'negative', 'box')
+            if (action == kind.MouseButtonPress and not self.points
+                    and (prompt_tool or (tool == 'select' and e.points and e.annotation_mode != 'manual'))):
+                self._prompt_click = self._remove_prompt_at(event.position()) or prompt_tool
+            if self._prompt_click or prompt_tool:
+                QtWidgets.QToolTip.hideText()
+                event.accept()
+                return True
+        if action == kind.MouseButtonDblClick:
+            return False
         p = e.native_point(event.position().toPoint())
         h, w = e.session.image.shape
         inside = 0 <= p[0] < w and 0 <= p[1] < h
@@ -334,6 +360,7 @@ class TrainingGestures(QtCore.QObject):
                     pen.setJoinStyle(QtCore.Qt.PenJoinStyle.RoundJoin)
                     path = QtGui.QPainterPath(QtCore.QPointF(p[0]+.5, p[1]+.5))
                     self.line_item = e.viewer.scene.addPath(path, pen)
+                    self.line_item.setScale(e.annotation_scale)
                     self.line_item.setZValue(6)
                 elif brush:
                     e.cancel_sam()

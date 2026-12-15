@@ -13,6 +13,7 @@ from zipfile import BadZipFile
 
 import numpy as np
 
+from src.default_settings import ANNOTATION_DEFAULTS
 from .sam_backend import (EFFICIENT_SAM_POINT_LIMIT, EFFICIENT_SAM_REVISION, OFFICIAL_WEIGHTS, SAM_PROFILES,
                           SamError, SamModel, SamRequest, SamResult, array_hash, digest,
                           prepare_image, read_protocol_json, supported_modes)
@@ -132,7 +133,7 @@ def _automatic_rgb(rgb):
 
 
 def _automatic_limit(maximum, image_size):
-    return min(maximum, max(1, (128 * 1024**2) // image_size))
+    return min(maximum, max(1, ANNOTATION_DEFAULTS['max_proposal_pixels'] // image_size))
 
 
 def _sam1_amg(model, request, rgb):

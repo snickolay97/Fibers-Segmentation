@@ -132,6 +132,23 @@ class TrainingHelpTests(unittest.TestCase):
                         'Show all masks', 'Hide all masks'):
                 self.assertIn(tr(key, language=language).lower(), text.lower())
 
+    def test_sam_grid_example_and_training_scope_in_each_language(self):
+        for lang, grid, native, prompts, training in (
+            ('en', 'Model grid', 'Native', 'Interactive prompts', 'known native pixels'),
+            ('ru', 'Сетка модели', 'Исходная', 'Интерактивные подсказки', 'размеченных исходных пикселях'),
+            ('he', 'רשת המודל', 'מקורית', 'הנחיות אינטראקטיביות', 'בפיקסלים המקוריים שסומנו'),
+        ):
+            with self.subTest(language=lang):
+                self.help.retranslate(lang)
+                self.help.open_topic('local_sam')
+                text = self.help.browser.toPlainText()
+                for term in (grid, native, prompts, 'AMG', 'AIS', '1024 × 768', '512 × 384', training):
+                    self.assertIn(term, text)
+                self.help.open_topic('training_annotations')
+                self.assertIn(grid, self.help.browser.toPlainText())
+                self.help.open_topic('segmentation_feedback_training')
+                self.assertIn(training, self.help.browser.toPlainText())
+
     def test_factory_help_uses_annotation_catalog_not_current_form(self):
         self.help.open_topic('training_annotations')
         text = self.help.browser.toPlainText()
@@ -146,7 +163,8 @@ class TrainingHelpTests(unittest.TestCase):
         sam_text = self.help.browser.toPlainText()
         self.assertIn(f'factory {ANNOTATION_DEFAULTS["amg_points_per_side"]}', sam_text)
         self.assertIn(f'factory {ANNOTATION_DEFAULTS["amg_points_per_batch"]}', sam_text)
-        self.assertIn(f'min({ANNOTATION_DEFAULTS["max_proposals"]}, floor(128 MiB', sam_text)
+        budget = ANNOTATION_DEFAULTS['max_proposal_pixels'] // (1024 ** 2)
+        self.assertIn(f'min({ANNOTATION_DEFAULTS["max_proposals"]}, floor({budget} MiB / N))', sam_text)
 
     def test_saving_sam_masks_guide_links_to_each_command(self):
         from src.desktop.training_controls import action_button
@@ -188,8 +206,11 @@ class TrainingHelpTests(unittest.TestCase):
                     self.assertIn(('topic', topic), self.help._nav_items, (language, query))
 
     def test_exclusion_tools_and_point_removal_are_documented(self):
-        for language, right_click in (('en', 'right-click'), ('ru', 'правой кнопкой'),
-                                      ('he', 'בלחצן העכבר הימני')):
+        for language, right_click, nearest in (
+            ('en', 'right-click', 'only the nearest point'),
+            ('ru', 'правой кнопкой', 'только ближайшая точка'),
+            ('he', 'בלחצן העכבר הימני', 'רק את הנקודה הקרובה ביותר'),
+        ):
             index = ('en', 'ru', 'he').index(language)
             masks = ' '.join(row[index] for row in TOPIC_TEXT['training_annotations'])
             sam = ' '.join(row[index] for row in TOPIC_TEXT['local_sam'])
@@ -199,6 +220,7 @@ class TrainingHelpTests(unittest.TestCase):
                 if language != 'en':
                     self.assertNotEqual(label, action)
             self.assertIn(right_click, sam.lower())
+            self.assertIn(nearest, sam)
             self.assertIn(tr('Clear prompts', language=language), sam)
 
 

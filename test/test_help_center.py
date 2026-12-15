@@ -82,6 +82,10 @@ class HelpCenterTests(unittest.TestCase):
     def nav_payloads(self):
         return list(self.help._nav_items)
 
+    def article_text(self):
+        """Ignore bidi isolation around Latin names in Hebrew navigation paths."""
+        return self.help.browser.toPlainText().replace('\u2066', '').replace('\u2069', '')
+
     def test_factory_and_current_are_separate_and_refresh_is_read_only(self):
         self.help.open_topic('parameters')
         table = self.help.parameter_table
@@ -172,7 +176,7 @@ class HelpCenterTests(unittest.TestCase):
                 for topic in ('evaluation_gallery', 'object_prediction_review'):
                     self.assertIn(f'href="topic:{topic}"', self.help.browser.toHtml())
                 self.help.open_topic('object_prediction_review')
-                plain = self.help.browser.toPlainText().replace('\u2066', '').replace('\u2069', '')
+                plain = self.article_text()
                 self.assertIn(example, plain)
                 self.help.open_parameter('enable_animations')
                 for axis in ('right', 'bottom'):
@@ -240,30 +244,47 @@ class HelpCenterTests(unittest.TestCase):
                     self.help.search.clear()
 
     def test_inline_mask_modes_and_editor_links_in_each_language(self):
-        for lang, path, manual, automatic, deep, detach, dataset, transfer in (
-            ('en', 'Objects → Masks', 'Manual', 'Automatic', 'Deep learning', 'Open in separate window',
+        for lang, path, manual, automatic, grid, detach, dataset, transfer in (
+            ('en', 'Objects → Masks', 'Manual', 'Automatic', 'Model grid', 'Open in separate window',
              'To dataset', 'Import measurement masks'),
-            ('ru', 'Объекты → Маски', 'Ручной', 'Автоматический', 'Глубокое обучение', 'В отдельном окне',
+            ('ru', 'Объекты → Маски', 'Ручной', 'Автоматический', 'Сетка модели', 'В отдельном окне',
              'К датасету', 'Импортировать маски измерения'),
-            ('he', 'עצמים ← מסכות', 'ידני', 'אוטומטי', 'למידה עמוקה', 'פתיחה בחלון נפרד',
+            ('he', 'עצמים ← מסכות', 'ידני', 'אוטומטי', 'רשת המודל', 'פתיחה בחלון נפרד',
              'מעבר למערך הנתונים', 'ייבוא מסכות ממדידה'),
         ):
             with self.subTest(language=lang):
                 self.help.retranslate(lang)
                 self.help.open_topic('object_workspace')
-                text = self.help.browser.toPlainText()
-                for label in (path, manual, automatic, deep, detach, dataset, transfer, 'AMG', 'AIS', 'Ctrl+S'):
+                text = self.article_text()
+                sam_path = path + (' ← SAM' if lang == 'he' else ' → SAM')
+                for label in (sam_path, manual, automatic, grid, detach, dataset, transfer, 'AMG', 'AIS', 'Ctrl+S'):
                     self.assertIn(label, text)
                 self.assertLess(text.index(manual), text.index(automatic))
                 for topic in ('mask_start', 'training_annotations', 'local_sam', 'segmentation'):
                     self.assertIn('topic:' + topic, self.help.browser.toHtml())
                 self.help._follow_link(QtCore.QUrl('topic:mask_start'))
                 self.assertEqual(self.help._current_topic, 'mask_start')
-                for label in (path, manual, deep, detach, dataset, transfer):
-                    self.assertIn(label, self.help.browser.toPlainText())
-                self.help.search.setText(deep)
+                for label in (sam_path, manual, grid, detach, dataset, transfer):
+                    self.assertIn(label, self.article_text())
+                self.help.search.setText(grid)
                 self.assertIn(('topic', 'object_workspace'), self.nav_payloads())
                 self.help.search.clear()
+
+    def test_yolo_import_is_under_automatic_search_settings(self):
+        from src.desktop.help import help_text
+
+        for lang, mode, command in (
+            ('en', 'Automatic → ', 'Search settings → Import YOLO…'),
+            ('ru', 'Автоматический → ', 'Настройки поиска → Импорт YOLO…'),
+            ('he', 'אוטומטי ← ', 'הגדרות חיפוש ← ייבוא YOLO…'),
+        ):
+            with self.subTest(language=lang):
+                self.help.retranslate(lang)
+                self.help.open_topic('segmentation')
+                self.assertIn(mode + command, self.article_text())
+                self.help.open_topic('object_workspace')
+                self.assertIn(command, self.article_text())
+                self.assertIn(command, help_text('measure_objects', lang))
 
     def test_first_run_navigation_and_troubleshooting_search_in_each_language(self):
         for language, heading, query in (

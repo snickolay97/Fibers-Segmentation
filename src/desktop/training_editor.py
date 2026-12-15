@@ -20,6 +20,7 @@ from .training_annotations import MICROSCOPY_WORKFLOW
 from .training_publication import measurement_ready
 from .training_controls import action_button, action_help, tab_page
 from .mask_guide import MaskGuide, disclosure
+from .sam_options import GridSelector, describe_mode, empty_result, mode_label
 from .image_controls import tool_icon
 from .training_navigation import RegionNavigation, restored_region
 from .training_pair_view import TilePairView
@@ -251,6 +252,7 @@ class TrainingEditor(QtWidgets.QDialog):
         self._publication_task = None
         self.session = None
         self._tile_frame = None
+        self._grid = None
         self.effort = None
         self._contour_effort = None
         self._token = 0
@@ -625,6 +627,9 @@ class TrainingEditor(QtWidgets.QDialog):
         self.model_options = QtWidgets.QWidget()
         if embedded:
             self.model_options.hide()
+            self.sam_grid = GridSelector()
+            self.sam_grid.currentIndexChanged.connect(self._grid_changed)
+            model_controls.addRow(self.sam_grid.accessibleName(), self.sam_grid)
             for field in (self.sam_mode, self.sam_profile, self.proposal_list):
                 field.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
                 field.setMinimumContentsLength(6)
@@ -632,6 +637,7 @@ class TrainingEditor(QtWidgets.QDialog):
         model_box = QtWidgets.QVBoxLayout(self.model_options)
         model_box.setContentsMargins(0, 0, 0, 0)
         model_box.addLayout(model_controls)
+        model_box.addWidget(self.sam_mode_hint)
         model_box.addWidget(self.use_installed_weights)
         sidebar_layout.addWidget(self.model_options)
         sidebar_layout.addWidget(self.tabs)
@@ -815,6 +821,9 @@ class TrainingEditor(QtWidgets.QDialog):
         if self.tools.currentData() != 'select':
             self._set_tool('select')
         self.annotation_mode = mode
+        if self._tile_frame is not None and (self._grid is not None or self.sam_grid.prefer_model):
+            self._show_tile_frame()
+            self._update_reference_view()
         if deep and not getattr(self, '_deployment_checked', False):
             self._deployment_checked = True
             try:
@@ -908,6 +917,8 @@ class TrainingEditor(QtWidgets.QDialog):
                 menu.addAction(action)
         self._tool_group.triggered.connect(self._choose_toolbar_tool)
         self.tools.currentIndexChanged.connect(self._tool_changed)
+        from .sam_prompt_style import SamPromptStyle
+        self._sam_prompt_style = SamPromptStyle(prompts)
         return toolbar
 
     def _choose_toolbar_tool(self, action):
@@ -967,6 +978,38 @@ class TrainingEditor(QtWidgets.QDialog):
 
     def _update_reference_view(self):
         self.pair.update_reference()
+
+    @property
+    def annotation_scale(self):
+        """Scene units per native pixel, with both origins at the upper left."""
+        return 1.0 if self._grid is None else self._grid.scale
+
+    def _grid_changed(self):
+        if self.session is None or self.annotation_mode != 'deep' or not self._can_switch_editing():
+            self.sam_grid.reflect(self._grid)
+            return
+        self.sam_grid.prefer_model = self.sam_grid.currentData() == 'model'
+        self._show_tile_frame()
+        self._update_reference_view()
+        self._draw()
+
+    def _show_tile_frame(self):
+        """Replace only the view and SAM input. Keep the same draft and edit history."""
+        self.gestures.cancel()
+        self._grid = None
+        frame, caption = self._tile_frame, tr('Annotated tile')
+        if self.annotation_mode == 'deep' and self.sam_grid.prefer_model and self.sam_grid.count() == 2:
+            from .sam_grid import SamGrid
+            grid = SamGrid(self.session)
+            pixels = self._annotation_display(grid.image, grid.valid).copy()
+            pixels[~grid.valid] = 42
+            frame, caption = grayscale_image(pixels), self.sam_grid.model_caption()
+            self._grid = grid
+        self.sam_grid.reflect(self._grid)
+        self._items.clear()
+        self._prompt_items.clear()
+        step = 1 / self.annotation_scale
+        self.viewer.set_image_frame(frame, caption, ruler_scale=(step, step, None))
 
     def _error(self, error):
         self.status.setText(str(error))
@@ -1206,6 +1249,7 @@ class TrainingEditor(QtWidgets.QDialog):
         rgba[children[1]] = (252,114,55,195)
         image = QtGui.QImage(rgba.tobytes(),w,h,w*4,QtGui.QImage.Format.Format_RGBA8888).copy()
         self._split_overlay = self.viewer.scene.addPixmap(QtGui.QPixmap.fromImage(image))
+        self._split_overlay.setScale(self.annotation_scale)
         self._split_overlay.setZValue(4)
         self.apply_split.setEnabled(True)
         self.status.setText(tr('Check both colored parts. Confirm separation or draw the line again.'))
@@ -1273,6 +1317,9 @@ class TrainingEditor(QtWidgets.QDialog):
         self._region_timer.stop()
         self._region_token = None
         self.session = None
+        self._grid = None
+        if self.embedded:
+            self.sam_grid.bind(None)
         self._recovery_error = ''
         self._show_recovery()
         self.effort = None
@@ -1515,11 +1562,17 @@ class TrainingEditor(QtWidgets.QDialog):
             (tr('Original (no filters)')+' · ' if context.get('pixel_source') == 'original' else '')+
             tr('Native region · {w} × {h} px · {dtype}', w=image.shape[1], h=image.shape[0], dtype=str(image.dtype))+
             f" · C={context.get('channel',0)}, P={context.get('plane',0)} · XY={tuple(context.get('source_offset', context.get('bounds',[0,0])[:2]))}")
-        self.viewer.set_image_frame(frame, tr('Annotated tile') if is_tile else details, ruler_scale=(1, 1, None))
+        self._tile_frame = frame if is_tile else None
+        self._grid = None
+        if self.embedded:
+            self.sam_grid.bind(self.session)
+        if is_tile and self.embedded:
+            self._show_tile_frame()
+        else:
+            self.viewer.set_image_frame(frame, tr('Annotated tile') if is_tile else details, ruler_scale=(1, 1, None))
         self.tile_details.setVisible(is_tile)
         if is_tile:
             self.tile_details.setText(details)
-        self._tile_frame = frame if is_tile else None
         self._update_reference_view()
         self._restore_proposals()
         self._dirty = False
@@ -1592,20 +1645,18 @@ class TrainingEditor(QtWidgets.QDialog):
             polygon = self.viewer.polygon
             if not polygon.closed:
                 raise ValueError(tr('Close a simple contour with Enter or a double-click first.'))
-            bounds = self.viewer._pixmap_item.boundingRect()
-            h, w = self.session.image.shape
-            points = [[p.x()*w/bounds.width(), p.y()*h/bounds.height()] for p in polygon.points]
+            scale = self.annotation_scale
+            points = [[p.x()/scale, p.y()/scale] for p in polygon.points]
             self.create_contour(points)
             polygon.set_active(False)
         except Exception as error:
             self._error(error)
 
     def native_point(self, viewport_point):
-        """Map display zoom to local native XY; no model coordinates enter here."""
+        """Map the scene to native XY without stretching the tile into its padding."""
         p = self.viewer.view.mapToScene(viewport_point)
-        b = self.viewer._pixmap_item.boundingRect()
-        h, w = self.session.image.shape
-        return math.floor(p.x()*w/b.width()), math.floor(p.y()*h/b.height())
+        scale = self.annotation_scale
+        return math.floor(p.x()/scale), math.floor(p.y()/scale)
 
     def source_point(self, local_point):
         origin = self.session.context.get('source_offset', self.session.context.get('bounds', [0, 0])[:2])
@@ -2165,6 +2216,7 @@ class TrainingEditor(QtWidgets.QDialog):
                                   proposal_opacity=self._sam_mask_opacity())
         image=QtGui.QImage(rgba.tobytes(),w,h,w*4,QtGui.QImage.Format.Format_RGBA8888).copy()
         overlay=self.viewer.scene.addPixmap(QtGui.QPixmap.fromImage(image)); overlay.setZValue(1)
+        overlay.setScale(self.annotation_scale)
         self._items.append(overlay)
         self.undo_button.setEnabled(self.session.can_undo if self._proposal is None else
                                     bool(self._proposal_undo or self.session.undo_changes_proposals))
@@ -2190,15 +2242,17 @@ class TrainingEditor(QtWidgets.QDialog):
             self.sam_run.setEnabled(limit is None or count <= limit)
             self._sync_accept_button()
         if not self.session or self.viewer._pixmap_item is None: return
+        scale = self.annotation_scale
         for x,y,label in self.points:
             color=QtGui.QColor('#4eeb79' if label else '#ef576a')
             mark=self.viewer.scene.addEllipse(-4,-4,8,8,QtGui.QPen(color),QtGui.QBrush(color))
             mark.setFlag(QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
-            mark.setPos(x+.5,y+.5); mark.setZValue(3); self._prompt_items.append(mark)
+            mark.setPos((x+.5)*scale,(y+.5)*scale); mark.setZValue(3); self._prompt_items.append(mark)
         if self.box:
             x0,y0,x1,y1=self.box
             pen=QtGui.QPen(QtGui.QColor('#4ec7df'),1); pen.setCosmetic(True)
             rectangle = self.viewer.scene.addRect(x0,y0,x1-x0,y1-y0,pen)
+            rectangle.setScale(scale)
             rectangle.setZValue(3)
             self._prompt_items.append(rectangle)
 
@@ -2240,6 +2294,9 @@ class TrainingEditor(QtWidgets.QDialog):
         self.use_gpu_environment = self._button('Use GPU environment', self._use_gpu_environment)
         form.addWidget(self.use_gpu_environment)
         self.sam_mode=QtWidgets.QComboBox()
+        self.sam_mode_hint = QtWidgets.QLabel()
+        self.sam_mode_hint.setWordWrap(True)
+        self.sam_mode_hint.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
         self.amg_grid=self._spin(1,64,DEFAULTS['amg_points_per_side'])
         self.amg_batch=self._spin(1,64,DEFAULTS['amg_points_per_batch'])
         self._amg_rows=[]
@@ -2368,13 +2425,16 @@ class TrainingEditor(QtWidgets.QDialog):
         backend,profile=self.sam_profile.currentData()
         old=self.sam_mode.currentData()
         with QtCore.QSignalBlocker(self.sam_mode):
-            self.sam_mode.clear(); self.sam_mode.addItem(tr('Interactive prompts'),'interactive')
+            self.sam_mode.clear()
+            self.sam_mode.addItem(mode_label('interactive'), 'interactive')
             active_candidate = getattr(self,'_deployed_candidate',None)
             on_candidate = active_candidate and active_candidate['checkpoint'] == self.sam_checkpoint.text()
             if backend == 'micro_sam' and not on_candidate:
-                self.sam_mode.addItem('AMG','amg')
-                if profile == 'vit_b_lm' and Path(self.sam_decoder.text()).is_file(): self.sam_mode.addItem('AIS','ais')
+                self.sam_mode.addItem(mode_label('amg'), 'amg')
+                if profile == 'vit_b_lm' and Path(self.sam_decoder.text()).is_file():
+                    self.sam_mode.addItem(mode_label('ais'), 'ais')
             self.sam_mode.setCurrentIndex(max(0,self.sam_mode.findData(old)))
+        describe_mode(self.sam_mode, self.sam_mode_hint)
         self.sam_decoder.setEnabled(backend == 'micro_sam' and profile == 'vit_b_lm')
         self.download_decoder.setEnabled(backend == 'micro_sam' and profile == 'vit_b_lm')
         self.download_weights.setVisible(backend != 'sam3')
@@ -2382,6 +2442,7 @@ class TrainingEditor(QtWidgets.QDialog):
         for row in self._amg_rows: row.setVisible(self.sam_mode.currentData() == 'amg')
 
     def _sam_mode_changed(self,*_):
+        describe_mode(self.sam_mode, self.sam_mode_hint)
         self._invalidate()
         self._release_sam_worker()
         for row in self._amg_rows: row.setVisible(self.sam_mode.currentData() == 'amg')
@@ -2563,17 +2624,28 @@ class TrainingEditor(QtWidgets.QDialog):
             record = next(iter(tile_records(dataset, filename=target['tile_name'], manifest=manifest)), None)
             if not record or record['excluded'] or record.get('edit_reference') != context.get('active_edit'):
                 return False
+            if self._grid is not None and record.get('transform') != context.get('transform'):
+                return False
             if context.get('pixel_source') == 'original':
                 from .service import fingerprint
                 if fingerprint(manifest) != context.get('geometry_signature'):
                     return False
         return True
 
+    def _sam_request(self):
+        from .sam_backend import SamRequest
+        mode, parameters = self.sam_mode.currentData(), self._sam_parameters()
+        if self._grid is not None:
+            return self._grid.request(self.session, self.points, self.box, mode, parameters)
+        return SamRequest(image=self.session.image, valid=self.session.valid & ~self.session.ignore,
+                          context=self._annotation_sam_context(), points=deepcopy(self.points), box=deepcopy(self.box),
+                          mode=mode, parameters=parameters)
+
     def run_sam(self, *, automatic=False):
         if self.session is None: return
         trigger = 'auto_preview' if automatic else 'button'
         try:
-            from .sam_backend import SamRequest, SamWorkerSession
+            from .sam_backend import SamWorkerSession
             from .storage_names import new_version
             self.cancel_sam()
             if self._proposal is not None and self._proposal_provenance.get('manually_modified'):
@@ -2588,13 +2660,14 @@ class TrainingEditor(QtWidgets.QDialog):
             if self.microscopy and not self._microscopy_region_matches():
                 raise ValueError(tr('Apply the selected TIFF region before importing, running SAM, or exporting.'))
             model=self._sam_model()
-            request=SamRequest(image=self.session.image,valid=self.session.valid & ~self.session.ignore,
-                               context=self._annotation_sam_context(),points=deepcopy(self.points),box=deepcopy(self.box),
-                               mode=self.sam_mode.currentData(),parameters=self._sam_parameters())
+            request = self._sam_request()
             request.validate()
             folder = new_version(Path(self.project.workspace) / 'jobs', 'SAM')
-            metadata = dict(model.identity(),points=deepcopy(request.points),box=deepcopy(request.box), mode=request.mode,
+            metadata = dict(model.identity(),points=deepcopy(self.points),box=deepcopy(self.box), mode=request.mode,
                             job=folder.relative_to(self.project.workspace).as_posix(), effort_id=self._prompt_effort())
+            if self._grid is not None:
+                metadata.update(sam_input_grid=request.context['sam_input_grid'], model_points=request.points,
+                                model_box=request.box)
             deployed = getattr(self,'_deployed_candidate',None)
             if deployed and model.checkpoint == deployed['checkpoint']:
                 if metadata['checkpoint_sha256'] != deployed['checkpoint_sha256']:
@@ -2660,6 +2733,8 @@ class TrainingEditor(QtWidgets.QDialog):
                 self._save_proposal_changes()
                 if self._preview_queued and not self._preview_timer.isActive(): self._auto_preview()
                 return
+            if self._grid is not None:
+                result = self._grid.restore(result, self.session)
             if attempt and (self._preview_queued or generation != self._token):
                 previous_status = self.status.text()
                 info = {**attempt, 'provenance':{**attempt['provenance'], **result.provenance}}
@@ -2673,10 +2748,7 @@ class TrainingEditor(QtWidgets.QDialog):
                 return
             if generation != self._token:
                 return
-            from .sam_backend import SamRequest
-            current_request=SamRequest(image=self.session.image,valid=self.session.valid & ~self.session.ignore,
-                                       context=self._annotation_sam_context(),points=self.points,box=self.box,
-                                       mode=self.sam_mode.currentData(),parameters=self._sam_parameters())
+            current_request = self._sam_request()
             current=result.is_current(self._sam_model(),current_request)
             if not current:
                 self._finish_attempt('stale')
@@ -2694,7 +2766,7 @@ class TrainingEditor(QtWidgets.QDialog):
             if self._save_proposal_changes() is None:
                 return
             if not self._proposals:
-                self.status.setText(tr('The model returned an empty mask. Try a tighter box or another point inside the object.'))
+                self.status.setText(empty_result(current_request.mode))
                 return
             self.status.setText(tr('Review the cyan proposal before adding it to the draft.')+' '+
                                 tr('Returned: {count} · Omitted by memory limit: {omitted}',
