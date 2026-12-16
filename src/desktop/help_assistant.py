@@ -4,9 +4,11 @@ from queue import Empty, SimpleQueue
 from threading import Thread
 
 from src.default_settings import AI_HELP_DEFAULTS as CONFIG
-from . import help_credentials, help_openai, help_screens, help_tour
+from . import help_chat_store, help_credentials, help_openai, help_screens, help_tour
+from .help_transcript import Transcript
 from .help_ai_text import label
 from .help_session import Exchange, worker
+from .parameter_reference import PARAMETER_REFERENCE
 from .qt import QtCore, QtGui, QtWidgets
 
 
@@ -22,6 +24,30 @@ _GUIDES = {
 }
 
 
+class _Composer(QtWidgets.QPlainTextEdit):
+    """Multiline input. Never send a paste or a modifier-assisted newline."""
+
+    def text(self):
+        return self.toPlainText()
+
+    def setText(self, text):
+        self.setPlainText(text)
+
+    def keyPressEvent(self, event):
+        if event.key() in (QtCore.Qt.Key.Key_Return, QtCore.Qt.Key.Key_Enter):
+            mods = event.modifiers() & ~QtCore.Qt.KeyboardModifier.KeypadModifier
+            if mods == QtCore.Qt.KeyboardModifier.ShiftModifier:
+                self.insertPlainText('\n')
+                event.accept()
+                return
+            if mods == QtCore.Qt.KeyboardModifier.NoModifier:
+                if not event.isAutoRepeat():
+                    self.send_button.click()
+                event.accept()
+                return
+        super().keyPressEvent(event)
+
+
 class Assistant(QtWidgets.QDialog):
     def __init__(self, center):
         super().__init__(center)
@@ -30,6 +56,12 @@ class Assistant(QtWidgets.QDialog):
         self.language = center.language
         self.targets = help_tour.catalog(self.language)
         self.history = []
+        self.previous_parameters = ()
+        self.turns = []
+        self.chat_id = None
+        self.resume_id = None
+        self.floating = None
+        self.selected = -1
         self.image = None
         self.account_id = None
         self.exchange = None
@@ -37,7 +69,11 @@ class Assistant(QtWidgets.QDialog):
         self.busy = self.saved = self.available = False
         self.setWindowTitle(self.text('title') + ' · GPT-5.4')
         self.setLayoutDirection(center.layoutDirection())
-        self.resize(820, 680)
+        self.setWindowFlag(QtCore.Qt.WindowType.WindowMaximizeButtonHint)
+        self.setSizeGripEnabled(True)
+        self.resize(QtCore.QSize(1080, 755).boundedTo(
+            self.screen().availableGeometry().size() - QtCore.QSize(35, 65)))
+        self._fit_controls()
         self.results = SimpleQueue()
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self.poll)
@@ -64,15 +100,21 @@ class Assistant(QtWidgets.QDialog):
 
         header = QtWidgets.QHBoxLayout()
         layout.addLayout(header)
+        self.chats_toggle = button(header, 'chats', self.toggle_chats)
+        self.chats_toggle.setCheckable(True)
+        self.chats_toggle.setChecked(True)
+        self.clear_chat = button(header, 'clear', self.reset_chat)
         self.budget = note(header, bold=True)
-        header.setStretch(0, 1)
-        self.manual = button(header, 'manual', lambda: self.navigate('topic', 'ai_help'))
+        header.setStretch(2, 1)
+        self.manual = button(header, 'help_button', lambda: self.navigate('topic', 'ai_help'))
+        self.manual.setToolTip(self.text('manual'))
         self.settings = button(header, 'settings', self.toggle_account)
         self.settings.setCheckable(True)
         self.meter = QtWidgets.QProgressBar()
         self.meter.setRange(0, CONFIG['budget_usd'] * 100)
         self.meter.setTextVisible(False)
-        self.meter.setFixedHeight(6)
+        self.meter.setMaximumHeight(6)
+        self.meter.setStyleSheet('QProgressBar { min-height: 4px; max-height: 4px; border: none; }')
         layout.addWidget(self.meter)
         self.account = QtWidgets.QGroupBox('OpenAI · GPT-5.4')
         account_layout = QtWidgets.QVBoxLayout(self.account)
@@ -91,57 +133,240 @@ class Assistant(QtWidgets.QDialog):
         self.check = button(keys, 'test', lambda: self.start(check=True))
         self.status = note(account_layout)
         note(account_layout, 'billing')
-        self.context = note(layout, 'context', bold=True)
-        self.answer = QtWidgets.QPlainTextEdit()
-        self.answer.setReadOnly(True)
-        self.answer.setPlaceholderText(self.text('example'))
-        layout.addWidget(self.answer, 1)
-        self.sources = QtWidgets.QComboBox()
-        self.sources.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.sources.activated.connect(self.follow)
-        layout.addWidget(self.sources)
-        guides = QtWidgets.QGroupBox(self.text('guides'))
-        guide_layout = QtWidgets.QHBoxLayout(guides)
-        self.paths = QtWidgets.QComboBox()
-        for name, steps in _GUIDES.items():
-            self.paths.addItem(self.text(name), steps)
-        guide_layout.addWidget(self.paths, 1)
-        self.pictures = button(guide_layout, 'pictures', lambda: self.walk(False))
-        self.live = button(guide_layout, 'live', lambda: self.walk(True))
-        layout.addWidget(guides)
-        guides.setVisible(isinstance(self.main, QtWidgets.QMainWindow))
-        note(layout, 'privacy')
+        self.split = QtWidgets.QSplitter(QtCore.Qt.Orientation.Horizontal)
+        self.split.setChildrenCollapsible(False)
+        layout.addWidget(self.split, 1)
+        self.sidebar = QtWidgets.QWidget()
+        side = QtWidgets.QVBoxLayout(self.sidebar)
+        side.setContentsMargins(0, 0, 5, 0)
+        note(side, 'past', bold=True)
+        self.filter = QtWidgets.QLineEdit()
+        self.filter.setPlaceholderText(self.text('find'))
+        self.filter.setClearButtonEnabled(True)
+        self.filter.textChanged.connect(self.filter_chats)
+        side.addWidget(self.filter)
+        self.chats = QtWidgets.QListWidget()
+        self.chats.setWordWrap(True)
+        self.chats.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.chats.setSpacing(3)
+        self.chats.currentItemChanged.connect(self.choose_chat)
+        side.addWidget(self.chats, 1)
+        self.store_status = note(side, 'local')
+        self.delete_chat = button(side, 'delete_chat', self.remove_chat)
+        self.split.addWidget(self.sidebar)
+        content = QtWidgets.QWidget()
+        panel = QtWidgets.QVBoxLayout(content)
+        panel.setContentsMargins(4, 0, 0, 0)
+        self.split.addWidget(content)
+        self.split.setStretchFactor(1, 1)
+        self.split.setSizes([min(220, self.width() // 4), 820])
+
+        self.conversation = QtWidgets.QSplitter(QtCore.Qt.Orientation.Vertical)
+        self.conversation.setChildrenCollapsible(False)
+        panel.addWidget(self.conversation, 1)
+        form = QtWidgets.QWidget()
+        top = QtWidgets.QVBoxLayout(form)
+        top.setContentsMargins(0, 0, 0, 3)
+        self.context = note(top, 'context', bold=True)
+        self.question = _Composer()
+        self.question.setPlaceholderText(self.text('prompt'))
+        self.question.setMinimumHeight(48)
+        self.question.setTabChangesFocus(True)
+        top.addWidget(self.question, 1)
         options = QtWidgets.QHBoxLayout()
-        layout.addLayout(options)
-        self.hybrid = QtWidgets.QCheckBox(self.text('hybrid'))
+        top.addLayout(options)
+        self.hybrid = QtWidgets.QCheckBox(self.text('hybrid_short'))
         self.hybrid.setChecked(CONFIG['hybrid'])
         self.hybrid.setToolTip(self.text('search_help'))
         options.addWidget(self.hybrid)
         options.addStretch()
         self.attach = button(options, 'attach', self.attach_window)
         self.attach.setVisible(isinstance(self.main, QtWidgets.QMainWindow))
-        self.recent = button(options, 'history', self.show_history)
-        self.clear_chat = button(options, 'clear', self.reset_chat)
-        self.question = QtWidgets.QLineEdit()
-        self.question.setMaxLength(CONFIG['question_length'])
-        self.question.setPlaceholderText(self.text('prompt'))
-        self.question.setMinimumHeight(32)
-        layout.addWidget(self.question)
+        self.preview = button(options, 'preview_short', self.show_preview)
+        self.send = button(options, 'send', lambda: self.start(check=False))
+        self.send.setProperty('primary', True)
+        self.question.send_button = self.send
+        self.conversation.addWidget(form)
+        self.frame = QtWidgets.QWidget()
+        self.reader = QtWidgets.QVBoxLayout(self.frame)
+        self.reader.setContentsMargins(0, 3, 0, 0)
         actions = QtWidgets.QHBoxLayout()
-        layout.addLayout(actions)
+        self.reader.addLayout(actions)
         self.info = note(actions)
         actions.setStretch(0, 1)
-        self.preview = button(actions, 'preview', self.show_preview)
-        self.send = button(actions, 'send', lambda: self.start(check=False))
-        self.send.setMinimumWidth(120)
+        self.recent = button(actions, 'back_to_chat', self.show_history)
+        self.float_button = button(actions, 'detach_window', self.toggle_float)
+        self.answer = Transcript(self.language, self.frame)
+        self.answer.setPlaceholderText(self.text('welcome'))
+        self.answer.sourceRequested.connect(self.open_source)
+        self.answer.stepsRequested.connect(self.open_steps)
+        self.reader.addWidget(self.answer, 1)
+        self.conversation.addWidget(self.frame)
+        self.conversation.setStretchFactor(1, 1)
+        self.conversation.setSizes([125 if self.height() < 670 else 154, 440])
+        self.sources = QtWidgets.QComboBox()
+        self.sources.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.sources.activated.connect(self.follow)
+        panel.addWidget(self.sources)
+        guides = QtWidgets.QWidget()
+        guide_layout = QtWidgets.QHBoxLayout(guides)
+        guide_layout.setContentsMargins(0, 0, 0, 0)
+        self.paths = QtWidgets.QComboBox()
+        self.paths.setToolTip(self.text('guides'))
+        self.paths.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        for name, steps in _GUIDES.items():
+            self.paths.addItem(self.text(name), steps)
+        guide_layout.addWidget(self.paths, 1)
+        self.pictures = button(guide_layout, 'pictures', lambda: self.walk(False))
+        self.live = button(guide_layout, 'live', lambda: self.walk(True))
+        panel.addWidget(guides)
+        guides.setVisible(isinstance(self.main, QtWidgets.QMainWindow))
+        self.privacy = note(layout, 'privacy')
         self.key.textChanged.connect(self.update_buttons)
         self.question.textChanged.connect(self.update_buttons)
         self.hybrid.toggled.connect(self.update_buttons)
+        self.previewing = False
+
+    def _fit_controls(self):
+        # The main window can span a much larger screen than this dialog.
+        scale = getattr(self.main, '_ui_scale', 1.)
+        ceiling = max(15, min(self.width() // 54, self.height() // 43))
+        compact = scale * 13 > ceiling or self.width() < 895 or self.height() < 680
+        pixels = min(ceiling, round(13 * scale))
+        style = (
+            f'QWidget {{ font-size: {pixels}px; }}'
+            'QPlainTextEdit, QTextBrowser, QLineEdit, QComboBox { padding: 4px; }'
+            'QPushButton { padding: 4px 7px; }'
+            'QGroupBox { margin-top: 10px; padding-top: 10px; }'
+        ) if compact else ''
+        if self.styleSheet() != style:
+            self.setStyleSheet(style)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_controls()
+
+    def toggle_chats(self):
+        self.sidebar.setVisible(self.chats_toggle.isChecked())
+
+    def toggle_float(self):
+        if self.floating is not None:
+            self.floating.close()
+            return
+        window = QtWidgets.QDialog(self)
+        window.setWindowFlag(QtCore.Qt.WindowType.WindowMaximizeButtonHint)
+        window.setWindowTitle(self.text('answer_window') + ' · SoLoData')
+        window.setSizeGripEnabled(True)
+        detached = QtWidgets.QVBoxLayout(window)
+        detached.addWidget(self.answer)
+        self._docked_sizes = self.conversation.sizes()
+        self._docked_height = self.height()
+        self.floating = window
+        window.finished.connect(self.dock_answer)
+        window.resize(QtCore.QSize(760, 600).boundedTo(self.screen().availableGeometry().size()
+                                                       - QtCore.QSize(45, 80)))
+        self.float_button.setText(self.text('dock_window'))
+        self.answer.show()
+        if not self.isMaximized():
+            self.resize(self.width(), min(self.height(), 480 if self.account.isHidden() else 645))
+        window.show()
+
+    def dock_answer(self, *_):
+        if self.floating is None:
+            return
+        window, self.floating = self.floating, None
+        self.reader.addWidget(self.answer, 1)
+        self.answer.show()
+        if not self.isMaximized():
+            self.resize(self.width(), self._docked_height)
+        self.conversation.setSizes(self._docked_sizes)
+        self.float_button.setText(self.text('detach_window'))
+        window.deleteLater()
+
+    def filter_chats(self, query):
+        for index in range(self.chats.count()):
+            item = self.chats.item(index)
+            item.setHidden(query.casefold().strip() not in item.text().casefold())
+
+    def reload_chats(self):
+        with QtCore.QSignalBlocker(self.chats):
+            self.chats.clear()
+            try:
+                rows = help_chat_store.list_chats()
+            except help_chat_store.StoreError:
+                self.store_status.setText(self.text('history_error'))
+                return
+            for chat_id, title, date in rows:
+                item = QtWidgets.QListWidgetItem(title + '\n' + date[:10])
+                item.setData(QtCore.Qt.ItemDataRole.UserRole, chat_id)
+                self.chats.addItem(item)
+                if chat_id == self.chat_id:
+                    self.chats.setCurrentItem(item)
+            self.filter_chats(self.filter.text())
+            self.store_status.setText(self.text('local' if rows else 'empty_chats'))
+
+    def choose_chat(self, item, _previous=None):
+        if item is None or self.busy:
+            return
+        chat_id = item.data(QtCore.Qt.ItemDataRole.UserRole)
+        if chat_id == self.chat_id:
+            return
+        try:
+            turns = help_chat_store.load(chat_id)
+        except help_chat_store.StoreError:
+            self.reload_chats()
+            self.store_status.setText(self.text('history_error'))
+            return
+        self.discard()
+        self.chat_id = chat_id
+        self.turns = turns
+        self.history = [(turn['question'], turn['answer']) for turn in turns[-CONFIG['history_turns']:]]
+        self.remember_parameters(turns[-1])
+        self.show_history()
+        self.refresh()
+
+    def remove_chat(self):
+        if not self.chat_id or self.busy:
+            return
+        buttons = QtWidgets.QMessageBox.StandardButton
+        if QtWidgets.QMessageBox.question(self, self.text('delete_chat'), self.text('delete_confirm'),
+                                          buttons.Yes | buttons.No, buttons.No) != buttons.Yes:
+            return
+        try:
+            help_chat_store.delete(self.chat_id)
+        except help_chat_store.StoreError:
+            self.store_status.setText(self.text('history_error'))
+            return
+        self.reset_chat()
+
+    def open_source(self, index, number):
+        if self.busy or not 0 <= index < len(self.turns):
+            return
+        sources = self.turns[index]['sources']
+        if 0 <= number < len(sources):
+            self.navigate(*sources[number][:2])
+
+    def open_steps(self, index):
+        if self.busy or not 0 <= index < len(self.turns):
+            return
+        self.pick_steps(index)
+        if self.paths.count() > len(_GUIDES) and isinstance(self.main, QtWidgets.QMainWindow):
+            self.walk(True)
+
+    def pick_steps(self, index):
+        if self.busy or not 0 <= index < len(self.turns):
+            return
+        self.selected = index
+        turn = self.turns[index]
+        self.set_sources(turn['sources'])
+        self.set_steps([key for key in turn['steps'] if key in self.targets])
+        self.update_buttons()
 
     def text(self, name, **values):
         return label(name, self.language, **values)
 
     def present(self, kind, key, title):
+        self._fit_controls()
         if self.guide is not None:
             self.guide.close()
         self.current = (kind, key)
@@ -152,15 +377,27 @@ class Assistant(QtWidgets.QDialog):
                 break
         self.context.setText(self.text('context') + ' · ' + title)
         self.refresh()
+        self.reload_chats()
+        if self.resume_id:
+            for index in range(self.chats.count()):
+                if self.chats.item(index).data(QtCore.Qt.ItemDataRole.UserRole) == self.resume_id:
+                    self.chats.setCurrentRow(index)
+                    break
+            self.resume_id = None
         self.settings.setChecked(not self.saved)
         self.toggle_account()
+        if self.height() < 670:
+            self.conversation.setSizes([125, 440])
         self.open()
         (self.question if self.saved else self.key).setFocus()
 
     def toggle_account(self):
         self.account.setVisible(self.settings.isChecked())
-        if not self.settings.isChecked():
+        if self.settings.isChecked():
+            self.key.setFocus()
+        else:
             self.key.setText('')
+            self.question.setFocus()
 
     def refresh(self):
         try:
@@ -198,19 +435,26 @@ class Assistant(QtWidgets.QDialog):
     def update_buttons(self):
         pending = bool(self.key.text())
         ready = self.saved and not pending and not self.busy
-        question = bool(self.question.text().strip())
+        length = len(self.question.text().strip())
+        question = 0 < length <= CONFIG['question_length']
         for widget in (self.key, self.question, self.attach, self.hybrid, self.clear_chat,
-                       self.live, self.pictures, self.manual, self.settings, self.sources):
+                       self.live, self.pictures, self.manual, self.settings, self.sources,
+                       self.paths, self.filter, self.chats):
             widget.setEnabled(not self.busy)
         self.attach.setText(self.text('detach' if self.image else 'attach'))
-        self.recent.setEnabled(bool(self.history) and not self.busy)
+        self.recent.setVisible(self.previewing and not self.busy)
+        self.delete_chat.setEnabled(bool(self.chat_id) and not self.busy)
         self.save.setEnabled(pending and not self.busy)
         self.remove.setEnabled(self.saved and not self.busy)
         self.check.setEnabled(ready)
         self.preview.setEnabled(question and not self.busy)
         self.send.setEnabled(question and ready and self.available)
         self.sources.setVisible(self.sources.count() > 1)
-        self.info.setText(self.text('attached') if self.image else '')
+        if not self.busy:
+            if length > CONFIG['question_length']:
+                self.info.setText(f"{self.text('large')} {length}/{CONFIG['question_length']}")
+            else:
+                self.info.setText(self.text('attached' if self.image else 'answer_window'))
 
     def save_key(self):
         value = self.key.text().strip()
@@ -224,6 +468,9 @@ class Assistant(QtWidgets.QDialog):
             self.status.setText(self.text('vault'))
             return
         self.reset_chat()
+        if self.saved:
+            self.settings.setChecked(False)
+            self.toggle_account()
 
     def remove_key(self):
         self.key.setText('')
@@ -237,10 +484,18 @@ class Assistant(QtWidgets.QDialog):
     def reset_chat(self):
         self.discard()
         self.account_id = None
+        self.filter.clear()
         self.refresh()
+        self.reload_chats()
+        self.question.setFocus()
 
     def discard(self):
+        self.chat_id = None
+        self.turns = []
+        self.previewing = False
+        self.selected = -1
         self.history.clear()
+        self.previous_parameters = ()
         self.answer.clear()
         self.question.setText('')
         self.image = None
@@ -248,9 +503,14 @@ class Assistant(QtWidgets.QDialog):
         self.set_steps(())
 
     def show_history(self):
-        self.answer.setPlainText('\n\n'.join(q + '\n' + a for q, a in self.history))
-        self.set_sources([])
-        self.update_buttons()
+        self.previewing = False
+        self.answer.display(self.turns, self.selected)
+        if self.turns:
+            self.pick_steps(self.selected if self.selected >= 0 else len(self.turns) - 1)
+        else:
+            self.set_sources([])
+            self.set_steps(())
+            self.update_buttons()
 
     def set_sources(self, sources):
         self.sources.clear()
@@ -270,6 +530,8 @@ class Assistant(QtWidgets.QDialog):
         if self.busy or self.guide or not ids:
             return
         self.key.setText('')
+        if self.floating:
+            self.floating.close()
         self.hide()
         self.center.hide()
 
@@ -289,7 +551,7 @@ class Assistant(QtWidgets.QDialog):
             try:
                 image = help_screens.capture(self.main)
             except (RuntimeError, ValueError):
-                self.answer.setPlainText(self.text('capture_error'))
+                self.info.setText(self.text('capture_error'))
                 return
             if self.confirm_image(image):
                 self.image = image
@@ -322,12 +584,20 @@ class Assistant(QtWidgets.QDialog):
         review.deleteLater()
         return accepted
 
+    def remember_parameters(self, turn):
+        self.previous_parameters = tuple(help_tour.TARGETS[key].title for key in turn['steps']
+                                         if key in help_tour.TARGETS
+                                         and help_tour.TARGETS[key].title in PARAMETER_REFERENCE)
+
     def request(self):
         return Exchange(self.question.text().strip(), self.language, self.current, self.targets,
-                        tuple(self.history), self.hybrid.isChecked(), self.image, self.account_id)
+                        tuple(self.history), self.hybrid.isChecked(), self.image, self.account_id,
+                        previous_parameters=self.previous_parameters)
 
     def show_preview(self):
+        self.previewing = True
         self.set_sources([])
+        self.set_steps(())
         try:
             body, sources = self.request().build()
             self.set_sources(sources)
@@ -347,13 +617,13 @@ class Assistant(QtWidgets.QDialog):
     def start(self, check):
         if self.busy:
             return
+        if self.previewing:
+            self.show_history()
         self.exchange = None if check else self.request()
-        self.set_sources([])
-        self.set_steps(())
         self.busy = True
         self.update_buttons()
         indexing = self.exchange and self.exchange.hybrid
-        self.answer.setPlainText(self.text('indexing' if indexing else 'busy'))
+        self.info.setText(self.text('indexing' if indexing else 'busy'))
         self.results = SimpleQueue()
         Thread(target=worker, args=(self.exchange, self.results), daemon=True).start()
         self.timer.start(80)
@@ -364,32 +634,52 @@ class Assistant(QtWidgets.QDialog):
         except Empty:
             return
         if status == 'generating':
-            self.answer.setPlainText(self.text('busy'))
+            self.info.setText(self.text('busy'))
             return
         self.timer.stop()
-        if status == 'answer':
-            answer, steps, sources, fallback = data
-            if not self.exchange.image:
-                self.history.append((self.exchange.question, answer))
-                del self.history[:-CONFIG['history_turns']]
-            self.set_steps(steps)
-            self.set_sources(sources)
-            self.answer.setPlainText((self.text('fallback') + '\n\n' if fallback else '') + answer)
-            self.question.setText('')
-        else:
-            self.answer.setPlainText(self.text(data if status == 'error' else 'ok'))
-        if self.exchange:
+        exchange, self.exchange = self.exchange, None
+        if exchange:
             self.image = None
-        self.exchange = None
         self.busy = False
         self.refresh()
+        if exchange is None:
+            self.status.setText(self.text(data if status == 'error' else 'ok'))
+        elif status == 'answer' and self.account_id == exchange.account:
+            self.receive(exchange, *data)
+        elif status == 'error':
+            self.info.setText(self.text(data))
         self.question.setFocus()
+
+    def receive(self, exchange, answer, steps, sources, fallback):
+        mode = 'fallback' if fallback else ('hybrid' if exchange.hybrid else 'lexical')
+        turn = dict(question=exchange.question, answer=answer, steps=list(steps),
+                    sources=[list(source) for source in sources], mode=mode, language=self.language)
+        self.turns.append(turn)
+        self.selected = len(self.turns) - 1
+        self.question.clear()
+        self.show_history()
+        if exchange.image:
+            return
+        self.history.append((exchange.question, answer))
+        self.remember_parameters(turn)
+        del self.history[:-CONFIG['history_turns']]
+        try:
+            self.chat_id = help_chat_store.append(self.chat_id, turn)
+        except help_chat_store.StoreError:
+            self.info.setText(self.text('not_saved'))
+            return
+        self.filter.clear()
+        self.reload_chats()
+        self.update_buttons()
 
     def follow(self, index):
         if index > 0:
             self.navigate(*self.sources.itemData(index))
 
     def navigate(self, kind, key):
+        # Return to the saved conversation after reading a source. Do not
+        # retain unsent text or an attached window when leaving the assistant.
+        self.resume_id = self.chat_id
         self.close()
         if kind == 'parameter':
             self.center.open_parameter(key)
@@ -397,6 +687,8 @@ class Assistant(QtWidgets.QDialog):
             self.center.open_topic(key)
 
     def done(self, result):
+        if self.floating:
+            self.floating.close()
         if self.exchange:
             self.exchange.cancelled.set()
         self.timer.stop()
@@ -405,5 +697,7 @@ class Assistant(QtWidgets.QDialog):
         self.busy = False
         self.key.setText('')
         self.discard()
+        self.filter.clear()
+        self.chats.clear()
         self.account_id = None
         super().done(result)

@@ -10,7 +10,7 @@ KEY = re.compile(rb'sk-[a-zA-Z0-9_-]{16,}')
 
 def unsafe(name, data):
     filename = Path(name).name.lower()
-    return (filename == '.env' or filename.startswith(('.env.', 'usage.sqlite3', 'manual.sqlite3'))
+    return (filename == '.env' or filename.startswith(('.env.', 'usage.sqlite3', 'manual.sqlite3', 'chats.sqlite3'))
             or KEY.search(name.encode()) or KEY.search(data.replace(b'\x00', b'')))
 
 

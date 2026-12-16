@@ -40,14 +40,17 @@ def _records(language):
     yield from help_knowledge.records(language)
 
 
-def _rank(question, language, current, embed=None):
+def _rank(question, language, current, embed=None, previous_parameters=()):
     terms = _words(question)
     terms.difference_update(('how the what is do can my to and for where are vs between difference '
                              'как что мне это такое для где чем или между איך את של מה אני').split())
     for term in tuple(terms):
         if len(term) >= 4 and term[0] in 'הבלמו':
             terms.add(term[1:])
-    if terms.intersection({'גמא', 'גאמא', 'гамма', 'гамму', 'гаммы'}):
+    if (terms.intersection({'גמא', 'גאמא', 'גאמה', 'гамма', 'гамму', 'гаммы', 'гамме'})
+            or any(t.startswith(('степенн', 'חזקה')) for t in terms)
+            and any(t.startswith(('освет', 'ярк', 'коррек', 'крив', 'הבהר', 'בהיר')) for t in terms)
+            or 'power' in terms and terms.intersection({'law', 'brightening', 'curve'})):
         terms.add('gamma')
     # Common user vocabulary differs from the UI labels and technical keys.
     if any(t.startswith(('датасет', 'набор', 'dataset')) for t in terms):
@@ -55,6 +58,11 @@ def _rank(question, language, current, embed=None):
         if any(t.startswith(('удал', 'восстан', 'delet', 'restor', 'trash')) for t in terms):
             terms.update(('корзина', 'trash'))
     preferred = set()
+    if 'gamma' in terms:
+        if any(t.startswith(('редакт', 'edit', 'עורכ', 'עורך')) for t in terms):
+            preferred.add('tile_editor')
+        else:
+            preferred.update(('gamma', 'enable_gamma'))
     if 'native' in terms:
         preferred.add('tile_native')
         if terms.intersection({'model', 'модель', 'מודל'}):
@@ -96,6 +104,13 @@ def _rank(question, language, current, embed=None):
     if focus:
         yield focus[:2]
         seen.add(focus[1])
+    # Resolve follow-ups such as "what value resets it?" against current manual
+    # entries for the preceding walkthrough. Never embed chat history.
+    for key in previous_parameters[-2:]:
+        entry = next((row for row in ranked if row[0][:2] == ('parameter', key)), None)
+        if entry and entry[1] not in seen:
+            yield entry[:2]
+            seen.add(entry[1])
     for source, paragraph in matches:
         if paragraph not in seen:
             seen.add(paragraph)
@@ -126,7 +141,7 @@ def decode_answer(raw, targets):
         raise HelpError('invalid') from None
 
 
-def prepare(question, language, current, *, embed=None, history=(), targets=None):
+def prepare(question, language, current, *, embed=None, history=(), targets=None, previous_parameters=()):
     question = question.strip()
     if not question or len(question) > CONFIG['question_length']:
         raise HelpError('large')
@@ -152,7 +167,7 @@ def prepare(question, language, current, *, embed=None, history=(), targets=None
     excerpts = []
     sources = []
     body = None
-    for source, paragraph in _rank(question, language, current, embed):
+    for source, paragraph in _rank(question, language, current, embed, previous_parameters if history else ()):
         if sum(s[:2] == source[:2] for s in sources) >= 2:
             continue
         label = f'[{len(sources) + 1}] {source[2]} ({source[1]})'

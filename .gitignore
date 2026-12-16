@@ -21,6 +21,9 @@ __pycache__/
 venv/
 .env
 .env.*
+chats.sqlite3*
+usage.sqlite3*
+manual.sqlite3*
 /local_runtime.json
 
 # Local scientific audits, derived examples and transcripts stay on this machine.

@@ -18,10 +18,11 @@ class Exchange:
     image: bytes | None = field(default=None, repr=False)
     account: bytes | None = field(default=None, repr=False)
     cancelled: Event = field(default_factory=Event)
+    previous_parameters: tuple = ()
 
     def build(self, embed=None):
         return prepare(self.question, self.language, self.current, targets=self.targets,
-                       history=self.history, embed=embed)
+                       history=self.history, embed=embed, previous_parameters=self.previous_parameters)
 
     def run(self, results):
         fallback = False

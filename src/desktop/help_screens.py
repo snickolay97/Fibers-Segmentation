@@ -247,6 +247,7 @@ class _Guide(QtWidgets.QDialog):
 
         window = self.parentWidget()
         try:
+            help_tour.scroll_to(self.target)
             rect = help_tour.target_rect(self.target, self.destination)
             visible = _visible_rect(window, self.target, rect)
             if visible.isEmpty():
