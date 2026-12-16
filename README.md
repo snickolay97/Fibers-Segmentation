@@ -1,5 +1,15 @@
 # SoLoData 0.2.0
 
+### Optional AI help in the source tree (Windows)
+
+Open **F1 → Ask AI**. In [OpenAI API keys](https://platform.openai.com/api-keys), create a dedicated personal project key. Set **Monthly spend limit → Set hard limit → $20** before saving it in SoLoData. OpenAI enforcement can lag. The app never configures your account. It uses Windows Credential Manager on this computer only. Remove the key in the same dialog. No shared key, environment variable or configuration file is required.
+
+**Check access** reads GPT-5.4 model metadata and needs model read permission. **Send** requires Responses API write access and incurs API charges. Preview the question and selected manual excerpts first. The app attaches no project files or live values. Avoid sensitive text. Each question is independent, with `store=false`. Check answers against the linked articles. Offline Help is unchanged.
+
+The local estimate uses standard uncached text rates ($2.50 input and $15 output per million tokens) and stops before exceeding $18, leaving $2 for uncertainty. Pending or unconfirmed calls reserve their estimated maximum. Only UTC months and totals are stored in the usage database under Local AppData. This counter covers one Windows user on one PC across key changes. Check actual billing in [OpenAI Usage](https://platform.openai.com/usage). [Spending controls](https://developers.openai.com/api/docs/guides/spend-limits) apply across devices.
+
+Run `python tools/check_openai_secrets.py` for the Git index, `--revision HEAD` for a commit or `--payload PATH` for a staged application directory before distribution.
+
 This release adds SoLoImage layers, TIFF stack viewing and reusable recipes. It also adds a manual mask workspace, SAM prompts on the model grid and a trash folder for prepared datasets. Check the version in the window title or run `python app.py --version`.
 
 Developer and agent guidance is in [AGENTS.md](AGENTS.md). It links to the architecture and scientific conventions, verification commands, and task publication rules.

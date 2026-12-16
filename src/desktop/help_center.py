@@ -8,6 +8,7 @@ from src.default_settings import (DEFAULTS_VERSION, EDITOR_DEFAULTS, EDITOR_DEFA
                                   MODEL_DEFAULTS, MODEL_DEFAULTS_VERSION, TIFF_VIEW_DEFAULTS)
 from .i18n import get_language, register_translations, tr
 from .help_walkthrough import FIRST_RUN, GUIDED_SECTIONS
+from .help_ai_text import ARTICLE, label
 from .parameter_guidance import GUIDANCE
 from .parameter_reference import FILTERS, MASK, MEASURE, SOURCES, TILING, PARAMETER_REFERENCE, parameter_entry, reference_rows
 from .qt import QtCore, QtGui, QtWidgets
@@ -998,6 +999,7 @@ _PARAMETER_STARTERS = {
                 'Эти настройки меняют, какие пиксели попадут в измеряемый объект. После изменения сравните проверочные маски и значения признаков. Порог размера удаляет мелкие компоненты. Проверьте, не исчезли ли вместе с шумом настоящие частицы.',
                 'הגדרות אלו משנות אילו פיקסלים ייחשבו לעצם נמדד. אחרי שינוי השוו את מסכות האימות ואת ערכי התכונות. סף גודל יכול להסיר רכיבים קטנים. בדקו אם חלקיקים אמיתיים נעלמו יחד עם הרעש.'),
 }
+TOPICS['ai_help'] = ARTICLE
 register_translations(_RU, hebrew=_HE)
 
 
@@ -1023,6 +1025,11 @@ class HelpCenter(QtWidgets.QDialog):
         self.home_button.clicked.connect(lambda: self.open_topic('getting_started'))
         toolbar.addWidget(self.home_button)
         toolbar.addWidget(self.search, 1)
+        self.assistant = None
+        self.ai_button = QtWidgets.QPushButton()
+        self.ai_button.setAutoDefault(False)
+        self.ai_button.clicked.connect(self.show_assistant)
+        toolbar.addWidget(self.ai_button)
         layout.addLayout(toolbar)
         self.summary = QtWidgets.QLabel()
         self.summary.setWordWrap(True)
@@ -1071,6 +1078,20 @@ class HelpCenter(QtWidgets.QDialog):
         self.search_shortcut.activated.connect(self.search.setFocus)
         self.retranslate(self.language)
 
+    def show_assistant(self):
+        from .help_assistant import Assistant
+        if self.assistant is None or self.assistant.language != self.language:
+            if self.assistant is not None:
+                self.assistant.deleteLater()
+            self.assistant = Assistant(self)
+        if self._current_parameter:
+            key = self._current_parameter
+            self.assistant.present('parameter', key, parameter_entry(key, self.language)['title'])
+        else:
+            key = self._current_topic
+            title = TOPICS[key]['title'] if key in TOPICS else 'Parameters and factory defaults'
+            self.assistant.present('topic', key, self._text(title))
+
     def _text(self, text, **values):
         return tr(text, language=self.language, **values)
 
@@ -1081,6 +1102,7 @@ class HelpCenter(QtWidgets.QDialog):
         self.setWindowTitle(self._text('SoLoData help'))
         self.search.setPlaceholderText(self._text('Search application help or a parameter key'))
         self.home_button.setText(self._text('Start'))
+        self.ai_button.setText(label('title', self.language))
         self.summary.setText(self._text('Reference version {version}. Help is read-only; factory defaults are independent of the current project.', version=DEFAULTS_VERSION))
         self.close_button.setText(self._text('Close'))
         self._search_changed()
