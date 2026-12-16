@@ -118,12 +118,20 @@ class WallReviewWorkflowTests(unittest.TestCase):
         self.assertTrue(image_pool().waitForDone(5000))
         self.app.processEvents()
 
+    def dispose_window(self, widget):
+        # Release the Qt object tree between tests, before another window is built.
+        from src.desktop.qt import QtCore
+        widget.close()
+        self.drain()
+        widget.deleteLater()
+        QtCore.QCoreApplication.sendPostedEvents(widget, QtCore.QEvent.Type.DeferredDelete)
+
     def open_dialog(self, project=None):
         from src.desktop.wall_review import WallReviewDialog
         project = project or self.project
         dialog = WallReviewDialog(None, project, project.get_dataset('dataset'))
         dialog.show()
-        self.addCleanup(dialog.close)
+        self.addCleanup(self.dispose_window, dialog)
         self.drain()
         self.assertTrue(dialog.draw.isEnabled(), dialog.status.text())
         return dialog
@@ -380,7 +388,7 @@ class WallReviewWorkflowTests(unittest.TestCase):
         settings_path = self.base.parent / 'preferences.ini'
         preferences = QtCore.QSettings(str(settings_path), QtCore.QSettings.Format.IniFormat)
         window = MainWindow(self.project, language='en', preferences=preferences)
-        self.addCleanup(window.close)
+        self.addCleanup(self.dispose_window, window)
         window._black_scan_attempts.add(self.dataset['id'])
         window.show()
         window.sidebar.setCurrentRow(2)

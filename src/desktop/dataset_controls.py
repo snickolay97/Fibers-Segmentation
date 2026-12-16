@@ -5,7 +5,8 @@ import json
 from pathlib import Path
 
 from src.app_settings import PipelineCancelled
-from .dataset_trash import remove_dataset, removed_datasets, restore_dataset
+from .dataset_trash import remove_dataset, removed_datasets, restore_dataset, purge_pending
+from .dataset_purge import plan_purge, purge_dataset
 from .editor_sessions import EditorSession, prepare_transition, retire_editors
 from .i18n import register_translations, tr
 from .project_archive_dialog import ArchiveProgress
@@ -19,7 +20,19 @@ _TEXT = {
     'Dataset actions': ('Действия с набором', 'פעולות במערך הנתונים'),
     'Open dataset folder': ('Открыть папку набора', 'פתיחת תיקיית המערך'),
     'Delete dataset…': ('Удалить набор…', 'הסרת מערך…'),
-    'Restore dataset…': ('Восстановить набор…', 'שחזור מערך…'),
+    'Dataset trash…': ('Корзина наборов…', 'סל המחזור של המערכים…'),
+    'Delete permanently…': ('Удалить навсегда…', 'מחיקה לצמיתות…'),
+    'Delete permanently': ('Удалить навсегда', 'מחיקה לצמיתות'),
+    'Check files for deletion': ('Проверка файлов перед удалением', 'בדיקת קבצים לפני מחיקה'),
+    'Unfinished deletion': ('Удаление не завершено', 'מחיקה שלא הושלמה'),
+    'Permanently delete this dataset and all files in the folders below?': (
+        'Навсегда удалить этот набор и все файлы в указанных ниже папках?',
+        'למחוק לצמיתות את המערך ואת כל הקבצים בתיקיות הבאות?'),
+    'Tile files and edits · {size}': ('Файлы тайлов и их правки · {size}', 'קובצי האריחים ועריכותיהם · {size}'),
+    'This cannot be undone. The source image, separate annotations and measurements stay on disk. Annotations using these tiles may no longer open.': (
+        'Отменить удаление невозможно. Исходный снимок, отдельные файлы разметки и измерения останутся на диске. Разметка, которой нужны эти тайлы, может перестать открываться.',
+        'אין אפשרות לבטל. תמונת המקור, קובצי סימון נפרדים ומדידות יישארו בכונן. ייתכן שלא יהיה אפשר לפתוח סימונים התלויים באריחים האלה.'),
+    'Dataset permanently deleted · {size}': ('Набор удалён навсегда · {size}', 'המערך נמחק לצמיתות · {size}'),
     'Dataset {number}': ('Набор {number}', 'מערך {number}'),
     'Datasets {numbers}': ('Наборы {numbers}', 'מערכים {numbers}'),
     'Auto protection on': ('С автозащитой', 'עם הגנה אוטומטית'),
@@ -33,13 +46,13 @@ _TEXT = {
     'Move this dataset to the project trash?': (
         'Переместить этот набор в корзину проекта?', 'להעביר את המערך הזה לסל המחזור של הפרויקט?'),
     'The source, tiles, annotations and results stay on disk. Use Restore dataset to work with this version again.': (
-        'Исходный снимок, тайлы, разметка и результаты останутся на диске. Чтобы вернуться к этой версии, выберите «Восстановить набор…».',
+        'Исходный снимок, тайлы, разметка и результаты останутся на диске. Чтобы вернуть эту версию, откройте «Корзина наборов…» и нажмите «Восстановить набор».',
         'תמונת המקור, האריחים, הסימונים והתוצאות יישארו בכונן. כדי לעבוד שוב עם הגרסה בחרו בשחזור מערך.'),
     'Move to trash': ('В корзину', 'העברה לסל המחזור'),
     'Project trash': ('Корзина проекта', 'סל המחזור של הפרויקט'),
-    'Select a dataset to restore with its annotations and results.': (
-        'Выберите набор для восстановления вместе с разметкой и результатами.',
-        'בחרו מערך לשחזור עם הסימונים והתוצאות שלו.'),
+    'Select a dataset to restore or permanently delete.': (
+        'Выберите набор для восстановления или окончательного удаления.',
+        'בחרו מערך לשחזור או למחיקה לצמיתות.'),
     'Restore dataset': ('Восстановить набор', 'שחזור מערך'),
     'Dataset moved to the project trash.': ('Набор перемещён в корзину проекта.', 'המערך הועבר לסל המחזור של הפרויקט.'),
     'Dataset restored and selected.': ('Набор восстановлен и выбран.', 'המערך שוחזר ונבחר.'),
@@ -162,6 +175,77 @@ def confirm_removal(host, record):
     return box.clickedButton() is remove
 
 
+def _size(size):
+    return QtCore.QLocale().formattedDataSize(size, 2)
+
+
+class _DeletionProgress(ArchiveProgress):
+    """Do not interrupt a deletion after the user has confirmed it."""
+
+    def reject(self):
+        if not self.task.isRunning():
+            super().reject()
+
+    def closeEvent(self, event):
+        if self.task.isRunning():
+            event.ignore()
+        else:
+            super().closeEvent(event)
+
+
+def _purge_selected(host, dialog, ident):
+    project = host.project
+    title = tr('Check files for deletion')
+
+    def inspect(**kwargs):
+        plan = plan_purge(project, ident, **kwargs)
+        return plan, annotation_count(project, ident, **kwargs)
+
+    check = ArchiveProgress(title, inspect, dialog)
+    check.label.setText(title)
+    try:
+        result = check.run()
+        if not result or check.task.isInterruptionRequested():
+            return False
+        plan, count = result
+    finally:
+        check.deleteLater()
+    box = Q.QMessageBox(dialog)
+    box.setWindowTitle(tr('Delete permanently…'))
+    box.setIcon(Q.QMessageBox.Icon.Warning)
+    box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+    box.setText(tr('Permanently delete this dataset and all files in the folders below?'))
+    paths = [path.relative_to(project.workspace).as_posix() for path in plan.roots]
+    details = [*paths, tr('Tile files and edits · {size}', size=_size(plan.size)),
+               tr('Saved tile annotation versions: {n}', n=count) if count is not None else
+               tr('Some annotation records could not be checked.'),
+               tr('This cannot be undone. The source image, separate annotations and measurements stay on disk. Annotations using these tiles may no longer open.')]
+    box.setInformativeText('\n\n'.join(details))
+    remove = box.addButton(tr('Delete permanently'), Q.QMessageBox.ButtonRole.DestructiveRole)
+    cancel = box.addButton(tr('Cancel'), Q.QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(cancel)
+    box.setEscapeButton(cancel)
+    box.exec()
+    if box.clickedButton() is not remove or not host.dataset_actions._ready() or host.project is not project:
+        return False
+    host._archiving = True
+    try:
+        title = tr('Deleting tile files…')
+        work = _DeletionProgress(title, lambda progress, cancelled: purge_dataset(project, plan, progress=progress), dialog)
+        work.label.setText(title)
+        work.cancel_button.hide()
+        work.setWindowFlag(QtCore.Qt.WindowType.WindowCloseButtonHint, False)
+        try:
+            work.run()
+        finally:
+            work.deleteLater()
+    finally:
+        host._archiving = False
+        host.dataset_actions.sync()
+    host.statusBar().showMessage(tr('Dataset permanently deleted · {size}', size=_size(plan.size)), 10000)
+    return True
+
+
 def choose_removed(host):
     records = removed_datasets(host.project)
     if not records:
@@ -170,7 +254,7 @@ def choose_removed(host):
     dialog.setWindowTitle(tr('Project trash'))
     dialog.resize(650, 340)
     layout = Q.QVBoxLayout(dialog)
-    layout.addWidget(Q.QLabel(tr('Select a dataset to restore with its annotations and results.')))
+    layout.addWidget(Q.QLabel(tr('Select a dataset to restore or permanently delete.')))
     versions = Q.QListWidget()
     layout.addWidget(versions)
     path = Q.QLabel()
@@ -185,10 +269,33 @@ def choose_removed(host):
         item.setToolTip(record.get('path', ''))
         item.setData(QtCore.Qt.ItemDataRole.StatusTipRole, _display_path(host.project, record))
         versions.addItem(item)
-    versions.currentItemChanged.connect(lambda item, _: path.setText(item.statusTip() if item else ''))
-    versions.setCurrentRow(0)
     buttons = Q.QDialogButtonBox()
-    buttons.addButton(tr('Restore dataset'), Q.QDialogButtonBox.ButtonRole.AcceptRole)
+    restore = buttons.addButton(tr('Restore dataset'), Q.QDialogButtonBox.ButtonRole.AcceptRole)
+    purge = buttons.addButton(tr('Delete permanently…'), Q.QDialogButtonBox.ButtonRole.DestructiveRole)
+    purge.setAutoDefault(False)
+    restore.setDefault(True)
+
+    def select(item):
+        pending = bool(item and purge_pending(host.project, item.data(QtCore.Qt.ItemDataRole.UserRole)))
+        restore.setEnabled(bool(item) and not pending)
+        path.setText((tr('Unfinished deletion') + ' · ' if pending else '') + (item.statusTip() if item else ''))
+
+    def delete_selected():
+        item = versions.currentItem()
+        if item is None or not host.dataset_actions._ready():
+            return
+        try:
+            if _purge_selected(host, dialog, item.data(QtCore.Qt.ItemDataRole.UserRole)):
+                versions.takeItem(versions.currentRow())
+                if not versions.count():
+                    dialog.reject()
+        except Exception as error:
+            select(item)
+            host._error(error)
+
+    versions.currentItemChanged.connect(select)
+    versions.setCurrentRow(0)
+    purge.clicked.connect(delete_selected)
     buttons.addButton(tr('Cancel'), Q.QDialogButtonBox.ButtonRole.RejectRole)
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
@@ -216,7 +323,7 @@ class DatasetActions(Q.QToolButton):
         self.open_folder = menu.addAction(tr('Open dataset folder'), self._open)
         menu.addSeparator()
         self.remove = menu.addAction(tr('Delete dataset…'), lambda: self._change(False))
-        self.restore = menu.addAction(tr('Restore dataset…'), lambda: self._change(True))
+        self.restore = menu.addAction(tr('Dataset trash…'), lambda: self._change(True))
         self.setMenu(menu)
 
     def _ready(self):

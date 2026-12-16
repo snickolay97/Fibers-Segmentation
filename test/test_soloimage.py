@@ -165,7 +165,7 @@ class ImageCommandsTests(unittest.TestCase):
             host.find_command()
             self.assertIs(host.pages.currentWidget(), host.objects_page)
 
-    def test_command_columns_drag_and_scroll_at_minimum_size_in_all_languages(self):
+    def test_command_columns_fit_and_scroll_at_minimum_size_in_all_languages(self):
         host = self.window
         button = QtCore.Qt.MouseButton.LeftButton
         self.assertEqual(host.size(), host.minimumSize())
@@ -175,18 +175,8 @@ class ImageCommandsTests(unittest.TestCase):
             page = host.soloimage
             table = page.table
             header = table.horizontalHeader()
-            sign = -1 if header.isRightToLeft() else 1
             for column in (0, 1):
-                before = table.columnWidth(column)
-                self.assertEqual(header.sectionResizeMode(column), Q.QHeaderView.ResizeMode.Interactive)
-                x = header.sectionViewportPosition(column) + (before-1 if sign > 0 else 0)
-                start = QtCore.QPoint(x, header.viewport().height() // 2)
-                end = start + QtCore.QPoint(32*sign, 0)
-                QTest.mouseMove(header.viewport(), start)
-                QTest.mousePress(header.viewport(), button, pos=start)
-                QTest.mouseMove(header.viewport(), end)
-                QTest.mouseRelease(header.viewport(), button, pos=end)
-                self.assertEqual(table.columnWidth(column), before+32)
+                self.assertEqual(header.sectionResizeMode(column), Q.QHeaderView.ResizeMode.ResizeToContents)
             widths = table.columnWidth(0), table.columnWidth(1)
             bar = table.verticalScrollBar()
             self.assertTrue(bar.isVisible())
@@ -215,31 +205,26 @@ class ImageCommandsTests(unittest.TestCase):
             self.assertEqual((table.columnWidth(0), table.columnWidth(1)), widths)
             self.assertTrue(page.rect().contains(page.go.geometry()))
 
-    def test_rebuild_keeps_horizontal_and_vertical_offsets_independent_of_selection(self):
+    def test_rebuild_keeps_vertical_offset_independent_of_selection(self):
         host = self.window
         page = self.select('disk')
         table = page.table
-        table.setColumnWidth(0, 486)
-        table.setColumnWidth(1, 348)
-        self.app.processEvents()
-        table.horizontalScrollBar().setValue(70)
         table.verticalScrollBar().setValue(210)
-        self.assertEqual(page._scroll_position(), (70, 210))
+        self.assertEqual(page._scroll_position(), (0, 210))
         for update in (host.refresh_project, host.toggle_theme, lambda: host.set_language('ru', persist=False),
                        lambda: host.set_language('he', persist=False)):
             update()
             self.app.processEvents()
             page = host.soloimage
-            self.assertEqual(page._scroll_position(), (70, 210))
+            self.assertEqual(page._scroll_position(), (0, 210))
             self.assertEqual(page._command().key, 'disk')
-            self.assertEqual((page.table.columnWidth(0), page.table.columnWidth(1)), (486, 348))
         host.sidebar.setCurrentRow(0)
         host.set_language('en', persist=False)
         self.app.processEvents()
-        self.assertEqual(host.soloimage.capture()[-1], (70, 210))
+        self.assertEqual(host.soloimage.capture()[-1], (0, 210))
         host.find_command()
         self.app.processEvents()
-        self.assertEqual(host.soloimage._scroll_position(), (70, 210))
+        self.assertEqual(host.soloimage._scroll_position(), (0, 210))
 
     def test_browse_from_search_and_table_then_enter_once(self):
         page = self.window.soloimage

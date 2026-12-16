@@ -91,7 +91,9 @@ In **Results → Charts**, drag inside the plot to pan and use the wheel to zoom
 
 The checkboxes in Data select images for the next preparation. One image can have several prepared versions. The Status column links the source to its dataset numbers. The selector distinguishes versions by automatic boundary protection or preparation time. Hover for the full path. The tile picker starts in the selected folder when available, otherwise in the project folder. To browse the files directly, choose **••• → Open dataset folder**.
 
-To remove the selected version, choose **••• → Delete dataset… → Move to trash**. Check the path and the number of saved annotation versions before confirming. The working list is renumbered. Source images, tiles, annotations and results stay on disk, so this does not free space. Use **••• → Restore dataset…** or **Project → Dataset actions → Restore dataset…** to recover the same version with its links, even after removing the last dataset.
+To remove the selected version, choose **••• → Delete dataset… → Move to trash**. Check the path and the number of saved annotation versions before confirming. The working list is renumbered. Files remain on disk until you choose permanent deletion.
+
+Open **••• → Dataset trash…** or **Project → Dataset actions → Dataset trash…** and select a version. **Restore dataset** brings it back with its links. **Delete permanently…** shows the folders and file size before confirmation. It deletes those private tile folders including raw crops and tile edits. Source images, separate annotation files and measurements remain, but annotations that need the deleted tiles may no longer open. To finish interrupted deletion, retry it from the trash.
 
 **Data → Add images** accepts TIFF and single-frame PNG, JPEG (.jpg or .jpeg), BMP and WebP. For non-TIFF images, use plane 0 and set a known calibration manually. Print DPI is ignored. Coordinates follow the stored pixels without EXIF rotation. RGB channels are 0, 1 and 2. PNG retains 16-bit samples. Prefer lossless originals for measurements because JPEG compression can change intensities.
 
@@ -280,12 +282,12 @@ The class catalog is shared with YOLO. IDs 0–4 retain the original numbering: 
 
 Channel and plane indices start at zero. Local choices leave the Preparation parameters and checked batch intact.
 
-Drag a divider in the SoLoImage table header to resize the command or section column. Double-click the divider to fit the contents. Scroll with the wheel or vertical scroll bar. The arrow keys ↑/↓ and Page Up/Page Down also work from the search field. Press Enter to open the selected command.
+SoLoImage sizes the command and workspace columns automatically. Scroll with the wheel or vertical scroll bar. The arrow keys ↑/↓ and Page Up/Page Down also work from the search field. Press Enter to open the selected command.
 
 ### Layers and particles
 
 1. Open **Source layers** or **Preparation → Layers…**. On a whole plane the former compares with factory preparation, the latter uses the current settings. For the active tile, choose **Objects → Masks → Automatic → Layers…**. Tile layers use the Objects selection independently of the source selector.
-2. Shift-drag a rectangle. Choose background correction, a filter and a threshold. A manual threshold uses an inclusive interval in signal units. Dark polarity selects its complement. Otsu, Li, Triangle and Yen are available. Use a manual range on constant images. You can also import a binary TIFF after checking the grid and position.
+2. Above 8 million pixels, drag a rectangle on the overview or click to move its center. Use the wheel to zoom, Ctrl + drag to pan and the coordinate fields to fine-tune the selection. Click **Open area** to load native pixels. In the layer editor, Shift-drag a rectangle. Choose background correction, a filter and a threshold. A manual threshold uses an inclusive interval in signal units. Dark polarity selects its complement. Otsu, Li, Triangle and Yen are available. Use a manual range on constant images. You can also import a binary TIFF after checking the grid and position.
 3. Click **Calculate** and inspect the background, filter and overlay. Choose **Pin as A**, adjust B, select AND, OR, XOR or A − B and recalculate. Changing the ROI releases A. All operations use copies. Particles use 8 neighbors, hole filling uses 4-connected background. A tile seam alone never excludes a particle. Coverage includes all valid pixels within the ROI, even zeros.
 4. **Export layers…** creates `Classic_###` with TIFF drafts, a uint32 instance map, `particles.csv` and `manifest.json`. Excluded candidates have `instance_id=0`. Source pixels, protective masks, annotations and measurements remain intact. The working field including margins is limited to 8 million pixels. Choose a crop on larger sources and reduce the region or radius if the filter exceeds the computation limit.
 

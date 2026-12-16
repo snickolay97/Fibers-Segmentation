@@ -10,13 +10,13 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 import numpy as np
 import tifffile
 
-from src.desktop.classic_dialog import ClassicDialog
+from src.desktop.classic_dialog import ClassicDialog, SourceRegionDialog, open_source_layers
 from src.desktop.classic_help import HINT
 from src.desktop.classic_text import _TEXT
 from src.desktop.help import help_text
 from src.desktop.help_center import TOPICS, _GUIDED
 from src.desktop.i18n import get_language, set_language, tr
-from src.desktop.qt import QtWidgets as Q
+from src.desktop.qt import BINDING, QtCore, QtWidgets as Q
 from src.desktop.roi_histogram import _Bars
 
 
@@ -38,6 +38,63 @@ class ClassicDialogTests(unittest.TestCase):
         dialog.show()
         self.app.processEvents()
         return dialog
+
+    def test_drag_in_source_coordinates_and_click_to_center(self):
+        if BINDING == 'PySide6':
+            from PySide6.QtTest import QTest
+        else:
+            from PyQt6.QtTest import QTest
+        from src.classic_settings import MAX_CROP_SIDE
+        for lang in ('en', 'ru', 'he'):
+            set_language(lang)
+            d = SourceRegionDialog(None, dict(width=23040, height=10800), 1, 3,
+                                   np.arange(960*450, dtype=np.uint16).reshape(450, 960))
+            self.addCleanup(d.deleteLater)
+            d.resize(850, 600)
+            d.show()
+            self.app.processEvents()
+            view = d.view
+            self.assertEqual(view.image.sceneBoundingRect(), QtCore.QRectF(0, 0, 23040, 10800))
+            view.scale(1.5, 1.5)
+            a, b = view.mapFromScene(12340, 6400), view.mapFromScene(10300, 5120)
+            button = QtCore.Qt.MouseButton.LeftButton
+            QTest.mousePress(view.viewport(), button, pos=a)
+            QTest.mouseMove(view.viewport(), b)
+            QTest.mouseRelease(view.viewport(), button, pos=b)
+            start, end = view.mapToScene(a), view.mapToScene(b)
+            self.assertEqual(d.region.box(), (int(end.x()), int(end.y()), int(start.x())+1, int(start.y())+1))
+            d.region.set_box((100, 300, 800, 500))
+            self.assertEqual(view.rectangle.rect(), QtCore.QRectF(100, 300, 700, 200))
+            QTest.mouseClick(view.viewport(), button, pos=a)
+            self.assertEqual(d.region.box()[:2], (int(start.x())-350, int(start.y())-100))
+            QTest.mousePress(view.viewport(), button, pos=a)
+            QTest.mouseRelease(view.viewport(), button, pos=view.mapFromScene(7800, 3000))
+            self.assertEqual(view.rectangle.rect().width(), MAX_CROP_SIDE)
+            self.assertEqual(view.rectangle.rect().height(), MAX_CROP_SIDE)
+            d.close()
+
+    def test_overview_uses_chosen_plane_and_reopens_exact_native_pixels(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)/'big.tif'
+            pixels = np.zeros((2, 2001, 4001), np.uint16)
+            pixels[1, 1750:, 3820:] = 45678
+            tifffile.imwrite(path, pixels, metadata={'axes':'ZYX'}, photometric='minisblack')
+            source = dict(width=4001, height=2001, path=str(path))
+            def pick(dialog):
+                self.assertEqual(dialog.view.base.max(), 255)
+                self.assertLessEqual(max(dialog.view.base.shape), 2048)
+                dialog.region.set_box((3800, 1700, 4001, 2001))
+                return 1
+            with patch.object(SourceRegionDialog, 'exec', pick), patch('src.desktop.classic_dialog._open') as opened:
+                open_source_layers(None, source, plane=1)
+                load = opened.call_args.args[1]
+                data = load(lambda: False)
+                left, top = data['origin']
+                np.testing.assert_array_equal(data['pixels'], pixels[1, top:, left:])
+                self.assertEqual(data['limits'], (3800-left, 1700-top, 4001-left, 2001-top))
+                path.write_bytes(b'changed')
+                with self.assertRaisesRegex(ValueError, 'classic_changed'):
+                    load(lambda: False)
 
     def test_controls_and_guides_are_localized(self):
         key = 'classic_layers'

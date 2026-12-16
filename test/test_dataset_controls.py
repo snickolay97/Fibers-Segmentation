@@ -175,6 +175,44 @@ class DatasetControlsTests(unittest.TestCase):
             self.assertEqual(dataset_controls.choose_removed(w), '2')
         self.assertTrue(saved.exists())
 
+    def test_trash_dialog_permanent_deletion_requires_separate_confirmation(self):
+        from src.desktop import dataset_controls
+        p, w = self.project, self.w
+        folder = Path(p.datasets[1]['path'])
+        dataset_controls.remove_dataset(p, '2')
+        w.refresh_project()
+        show = Q.QDialog.exec
+        confirm = Q.QMessageBox.exec
+
+        def visit(dialog):
+            if isinstance(dialog, dataset_controls.ArchiveProgress):
+                return show(dialog)
+            buttons = dialog.findChild(Q.QDialogButtonBox)
+            target = next(b for b in buttons.buttons()
+                          if buttons.buttonRole(b) == Q.QDialogButtonBox.ButtonRole.DestructiveRole)
+            target.click()
+            return 0
+
+        def pick(box):
+            self.assertIn('Preparation_002', box.informativeText())
+            self.assertEqual(box.defaultButton(), box.escapeButton())
+            self.assertEqual(box.buttonRole(box.defaultButton()), Q.QMessageBox.ButtonRole.RejectRole)
+            target = box.defaultButton() if cancel else next(
+                b for b in box.buttons() if box.buttonRole(b) == Q.QMessageBox.ButtonRole.DestructiveRole)
+            QtCore.QTimer.singleShot(0, target.click)
+            return confirm(box)
+
+        with patch.object(Q.QDialog, 'exec', visit), patch.object(Q.QMessageBox, 'exec', pick), \
+                patch.object(w, '_error') as error:
+            for cancel in (True, False):
+                w.dataset_actions.restore.trigger()
+                error.assert_not_called()
+                self.assertEqual(folder.exists(), cancel)
+                self.assertEqual(w.dataset_actions.restore.isEnabled(), cancel)
+                self.assertEqual(w.dataset_combo.currentData(), '1')
+                self.assertTrue(Path(p.datasets[0]['path']).is_dir())
+                self.assertEqual(bool(dataset_controls.removed_datasets(Project.load(p.path))), cancel)
+
     def test_related_annotations_match_dataset_not_just_source(self):
         from src.desktop.dataset_controls import annotation_count
         for n, ident in enumerate(('1', '2', None, '2')):

@@ -24,9 +24,6 @@ _TEXT = {
     'Command': ('Команда', 'פקודה'),
     'Workspace': ('Раздел', 'סביבת עבודה'),
     'Command description': ('Описание команды', 'תיאור הפקודה'),
-    'Drag the header divider to resize. Double-click it to fit.': (
-        'Перетащите границу заголовка для изменения ширины. Двойной щелчок подберёт ширину.',
-        'גררו את הגבול בין הכותרות לשינוי הרוחב. לחיצה כפולה תתאים את הרוחב לתוכן.'),
     'No commands found. Try another term.': (
         'Команд не найдено. Измените запрос.', 'לא נמצאו פקודות. נסו מונח אחר.'),
     'Add a source image on the Data page.': (
@@ -206,16 +203,8 @@ class SoLoImage(Q.QWidget):
         self.table.setSelectionMode(Q.QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(Q.QAbstractItemView.EditTrigger.NoEditTriggers)
         header = self.table.horizontalHeader()
-        header.setSectionResizeMode(Q.QHeaderView.ResizeMode.Interactive)
-        header.setMinimumSectionSize(72)
-        header.resizeSection(2, 240)
-        header.setStretchLastSection(True)
-        for column in (0, 1):
-            self.table.horizontalHeaderItem(column).setToolTip(
-                tr('Drag the header divider to resize. Double-click it to fit.'))
-        self._widths = {}
-        self._fitting = False
-        header.sectionResized.connect(self._remember_width)
+        header.setSectionResizeMode(Q.QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(2, Q.QHeaderView.ResizeMode.Stretch)
         self.table.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self.table.verticalScrollBar().setAccessibleName(tr('Image tools'))
         self.query.installEventFilter(self)
@@ -243,23 +232,6 @@ class SoLoImage(Q.QWidget):
         self._context = None
         self._pending_scroll = None
         self._search()
-
-    def _remember_width(self, column, old, width):
-        if column < 2 and not self._fitting and old > 0:
-            self._widths[column] = width
-
-    def _fit_columns(self):
-        # Ignore the filtered subset when deciding initial sizes. Manual widths
-        # remain in effect across project refreshes and language rebuilds.
-        self._fitting = True
-        try:
-            for column in (0, 1):
-                if column in self._widths:
-                    self.table.setColumnWidth(column, self._widths[column])
-                elif not self.query.text():
-                    self.table.resizeColumnToContents(column)
-        finally:
-            self._fitting = False
 
     def _style_scrollbar(self):
         dark = self.host._dark
@@ -308,10 +280,10 @@ class SoLoImage(Q.QWidget):
     def capture(self):
         command = self._command()
         return (self.source.currentData(), self.channel.value(), self.plane.value(), self.query.text(),
-                dict(self._widths), command.key if command else None, self._pending_scroll or self._scroll_position())
+                command.key if command else None, self._pending_scroll or self._scroll_position())
 
     def restore(self, state):
-        source, channel, plane, query, self._widths, key, position = state
+        source, channel, plane, query, key, position = state
         self.refresh()
         if source is not None and self.source.findData(source) >= 0:
             self.source.setCurrentIndex(self.source.findData(source))
@@ -426,7 +398,6 @@ class SoLoImage(Q.QWidget):
                     self.table.setItem(row, col, item)
             if self.matches:
                 self.table.setCurrentCell(self.matches.index(previous) if previous in self.matches else 0, 0)
-        self._fit_columns()
         if previous and old == self.matches:
             self.table.horizontalScrollBar().setValue(position[0])
             self.table.verticalScrollBar().setValue(position[1])

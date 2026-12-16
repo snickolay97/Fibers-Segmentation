@@ -9,7 +9,7 @@ import numpy as np
 import tifffile
 
 from src.classic_settings import CLASSIC_VERSION, MARGIN, MAX_CROP_SIDE, MAX_PIXELS
-from src.image_io import inspect_tiff, read_tiff_region
+from src.image_io import inspect_tiff, read_tiff_region, read_tiff_overview
 from src.tile_edits import file_sha256, tile_edit_signature
 from . import service
 from .dataset_identity import tile_matches
@@ -24,15 +24,34 @@ from .storage_names import version_path
 from .tile_pixels import tile_origin
 
 
-def load_source(source, channel, plane, *, project=None, cancelled=None, bbox=None):
-    """Read the original, refusing to rebind a saved identity to changed pixels."""
+def _source_path(project, source):
     path = Path(source['path'])
     if project is not None:
         require_current(project)
         path = require_owned_path(project, path)
         if not any(item == source for item in project.sources):
             raise ValueError('classic_changed')
+    return path
+
+
+def source_overview(source, channel, plane, *, project=None, cancelled=None):
+    """Use a bounded display plane. Only load_source supplies analysis pixels."""
+    path = _source_path(project, source)
     before = file_revision(path)
+    service._check_cancel(cancelled)
+    image, size = read_tiff_overview(path, channel, plane, 2048)
+    service._check_cancel(cancelled)
+    if file_revision(path) != before or size != (source['width'], source['height']):
+        raise ValueError('classic_changed')
+    return image, before
+
+
+def load_source(source, channel, plane, *, project=None, cancelled=None, bbox=None, overview_revision=None):
+    """Read the original, refusing to rebind a saved identity to changed pixels."""
+    path = _source_path(project, source)
+    before = file_revision(path)
+    if overview_revision is not None and overview_revision != before:
+        raise ValueError('classic_changed')
     info = inspect_tiff(path)
     w, h = info['width'], info['height']
     if bbox is None:

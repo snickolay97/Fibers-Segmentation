@@ -18,7 +18,7 @@ class LayerView(Q.QGraphicsView):
     selected = Signal(object)
     hovered = Signal(int, int)
 
-    def __init__(self, pixels, valid):
+    def __init__(self, pixels, valid, *, source_size=None, selection_limit=None):
         super().__init__()
         scene = Q.QGraphicsScene(self)
         self.setScene(scene)
@@ -32,6 +32,15 @@ class LayerView(Q.QGraphicsView):
         pen.setCosmetic(True)
         self.rectangle = scene.addRect(QtCore.QRectF(), pen)
         self.base = _gray(pixels)
+        self.extent = source_size or pixels.shape[::-1]
+        self.selection_limit = selection_limit
+        if selection_limit:
+            self.viewport().setCursor(QtCore.Qt.CursorShape.CrossCursor)
+            self.shade = scene.addPath(QtGui.QPainterPath(), QtGui.QPen(QtCore.Qt.PenStyle.NoPen),
+                                       QtGui.QBrush(QtGui.QColor(12, 26, 40, 88)))
+            self.rectangle.setZValue(1)
+            pen.setWidthF(2.5)
+            self.rectangle.setPen(pen)
         self.valid = valid
         self.start = None
         self.auto_fit = True
@@ -52,11 +61,18 @@ class LayerView(Q.QGraphicsView):
         h, w = values.shape
         frame = QtGui.QImage(rgb.data, w, h, 3*w, QtGui.QImage.Format.Format_RGB888)
         self.image.setPixmap(QtGui.QPixmap.fromImage(frame))
-        self.scene().setSceneRect(0, 0, w, h)
+        width, height = self.extent
+        self.image.setTransform(QtGui.QTransform.fromScale(width/w, height/h))
+        self.scene().setSceneRect(0, 0, width, height)
 
     def bounds(self, xyxy):
         x, y, right, bottom = xyxy
         self.rectangle.setRect(x, y, right-x, bottom-y)
+        if self.selection_limit:
+            shade = QtGui.QPainterPath()
+            shade.addRect(self.sceneRect())
+            shade.addRect(self.rectangle.rect())
+            self.shade.setPath(shade)
 
     def fit(self):
         self.auto_fit = True
@@ -79,34 +95,52 @@ class LayerView(Q.QGraphicsView):
         return math.floor(point.x()), math.floor(point.y())
 
     def _region(self, event):
-        h, w = self.base.shape
+        w, h = self.extent
         x, y = self._point(event)
         ax, ay = self.start
         x, y = max(0, min(w-1, x)), max(0, min(h-1, y))
+        if self.selection_limit:
+            delta = self.selection_limit - 1
+            x = max(ax-delta, min(ax+delta, x))
+            y = max(ay-delta, min(ay+delta, y))
         return min(ax, x), min(ay, y), max(ax, x)+1, max(ay, y)+1
 
     def mousePressEvent(self, event):
-        if (event.button() == QtCore.Qt.MouseButton.LeftButton
-                and event.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier):
+        modifiers = QtCore.Qt.KeyboardModifier
+        selecting = (not event.modifiers() & modifiers.ControlModifier if self.selection_limit
+                     else event.modifiers() & modifiers.ShiftModifier)
+        if event.button() == QtCore.Qt.MouseButton.LeftButton and selecting:
             x, y = self._point(event)
-            if 0 <= x < self.base.shape[1] and 0 <= y < self.base.shape[0]:
+            if 0 <= x < self.extent[0] and 0 <= y < self.extent[1]:
                 self.start = x, y
-                self.bounds(self._region(event))
+                if self.selection_limit:
+                    self.previous_size = self.rectangle.rect().size().toSize()
+                else:
+                    self.bounds(self._region(event))
             return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
         x, y = self._point(event)
-        if 0 <= x < self.base.shape[1] and 0 <= y < self.base.shape[0]:
+        if 0 <= x < self.extent[0] and 0 <= y < self.extent[1]:
             self.hovered.emit(x, y)
         if self.start:
-            self.bounds(self._region(event))
+            if self.selection_limit:
+                self.selected.emit(self._region(event))
+            else:
+                self.bounds(self._region(event))
         else:
             super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
         if self.start:
-            self.selected.emit(self._region(event))
+            region = self._region(event)
+            if self.selection_limit and self.start == self._point(event):
+                w, h = self.previous_size.width(), self.previous_size.height()
+                x = max(0, min(self.extent[0]-w, self.start[0]-w//2))
+                y = max(0, min(self.extent[1]-h, self.start[1]-h//2))
+                region = (x, y, x+w, y+h)
+            self.selected.emit(region)
             self.start = None
         else:
             super().mouseReleaseEvent(event)

@@ -51,6 +51,7 @@ class _Bounds(Q.QWidget):
         self.coords = []
         grid = Q.QGridLayout(self)
         grid.setContentsMargins(0, 0, 0, 0)
+        columns = 4 if maximum else 2
         for i, name in enumerate(('X', 'Y', 'Width in pixels', 'Height in pixels')):
             widget = ParameterSpinBox()
             widget.setAccessibleName(tr(name))
@@ -59,8 +60,8 @@ class _Bounds(Q.QWidget):
                 widget.setRange(limits[i], limits[i+2]-1)
             else:
                 widget.setMinimum(1)
-            grid.addWidget(Q.QLabel(tr(name)), i // 2 * 2, i % 2)
-            grid.addWidget(widget, i // 2 * 2 + 1, i % 2)
+            grid.addWidget(Q.QLabel(tr(name)), i // columns * 2, i % columns)
+            grid.addWidget(widget, i // columns * 2 + 1, i % columns)
             widget.valueChanged.connect(self._sync)
             self.coords.append(widget)
         self.set_box(limits)
@@ -88,22 +89,34 @@ class _Bounds(Q.QWidget):
         return x, y, x+w, y+h
 
 
-def _choose_region(parent, w, h):
-    dialog = Q.QDialog(parent)
-    dialog.setWindowTitle(tr(TITLE))
-    body = Q.QVBoxLayout(dialog)
-    size = classic_io.MAX_CROP_SIDE
-    body.addWidget(Q.QLabel(tr('Select a source region up to {size} × {size} px.', size=size)))
-    body.addWidget(Q.QLabel(f'{w} × {h} px'))
-    region = _Bounds((0, 0, w, h), size)
-    body.addWidget(region)
-    _row(body, image_help_button(dialog, 'classic_layers', get_language()), None,
-         _button('Cancel', dialog.reject), _button('Open area', dialog.accept))
-    install_parameter_wheel_guard(dialog)
-    try:
-        return region.box() if dialog.exec() else None
-    finally:
-        dialog.deleteLater()
+class SourceRegionDialog(Q.QDialog):
+    """Map a downsampled overview onto the exact source coordinate system."""
+
+    def __init__(self, parent, source, channel, plane, pixels):
+        super().__init__(parent)
+        self.setWindowTitle(tr(TITLE) + ' · ' + source.get('name', ''))
+        self.setWindowFlag(QtCore.Qt.WindowType.WindowMinMaxButtonsHint)
+        screen = self.screen().availableGeometry()
+        self.resize(min(1200, int(screen.width()*.94)), min(820, int(screen.height()*.9)))
+        w, h = source['width'], source['height']
+        size = classic_io.MAX_CROP_SIDE
+        body = Q.QVBoxLayout(self)
+        _row(body, Q.QLabel(tr('Select a source region up to {size} × {size} px.', size=size)),
+             None, Q.QLabel(f'{w} × {h} px   ·   C {channel}   ·   P {plane}'),
+             image_help_button(self, 'classic_layers', get_language()))
+        hint = _label()
+        hint.setText(tr('Drag to select or click to center the frame. Wheel to zoom, Ctrl + drag to pan.'))
+        body.addWidget(hint)
+        self.view = LayerView(pixels, np.ones_like(pixels, bool), source_size=(w, h), selection_limit=size)
+        body.addWidget(self.view, 1)
+        self.region = _Bounds((0, 0, w, h), size)
+        self.view.selected.connect(self.region.set_box)
+        self.region.changed.connect(lambda: self.view.bounds(self.region.box()))
+        self.view.bounds(self.region.box())
+        body.addWidget(self.region)
+        _row(body, _button('Fit field', self.view.fit), None,
+             _button('Cancel', self.reject), _button('Open area', self.accept))
+        install_parameter_wheel_guard(self)
 
 
 def _open(parent, operation, **kwargs):
@@ -117,14 +130,24 @@ def _open(parent, operation, **kwargs):
 
 
 def open_source_layers(parent, source, channel=0, plane=0, *, settings=None):
-    bbox = None
+    bbox = revision = None
+    project = getattr(parent, 'project', None)
     w, h = source.get('width', 0), source.get('height', 0)
     if w*h > MAX_PIXELS:
-        bbox = _choose_region(parent, w, h)
-        if bbox is None:
+        preview = _task(parent, lambda flag: classic_io.source_overview(
+            source, channel, plane, project=project, cancelled=flag))
+        if preview is None:
             return
+        pixels, revision = preview
+        dialog = SourceRegionDialog(parent, source, channel, plane, pixels)
+        try:
+            if not dialog.exec():
+                return
+            bbox = dialog.region.box()
+        finally:
+            dialog.deleteLater()
     _open(parent, lambda flag: classic_io.load_source(
-        source, channel, plane, project=getattr(parent, 'project', None), cancelled=flag, bbox=bbox),
+        source, channel, plane, project=project, cancelled=flag, bbox=bbox, overview_revision=revision),
         settings=settings)
 
 

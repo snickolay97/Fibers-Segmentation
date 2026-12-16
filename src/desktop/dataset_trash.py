@@ -7,7 +7,10 @@ _VERSION = 1
 _BUSY = 'Finish or stop project processing before removing or restoring a dataset.'
 _DAMAGED = 'The dataset list or its trash is inconsistent. Reopen an intact project copy.'
 _MISSING = 'The selected dataset is no longer in this list. Refresh the project.'
+_PENDING = 'Deletion was interrupted. Finish permanent deletion in the dataset trash.'
 _TEXT = {
+    _PENDING: ('Удаление прервано. Завершите окончательное удаление в корзине наборов.',
+               'המחיקה הופסקה. השלימו את המחיקה לצמיתות בסל המחזור של המערכים.'),
     _BUSY: ('Перед удалением или восстановлением набора завершите или остановите обработку проекта.',
             'לפני הסרה או שחזור של מערך נתונים יש לסיים או לעצור את עיבוד הפרויקט.'),
     _DAMAGED: ('Нарушена целостность списка наборов или корзины. Откройте исправную копию проекта.',
@@ -57,6 +60,37 @@ def all_datasets(project):
     return [*project.datasets, *removed_datasets(project)]
 
 
+def purge_pending(project, dataset_id):
+    return any(item.get('purging') and item['dataset']['id'] == dataset_id for item in _entries(project))
+
+
+def _purge_checkpoint(project, dataset_id, *, finished):
+    """Persist intent before unlinking. An interrupted operation remains retryable."""
+    project.require_current()
+    items = _entries(project)
+    target = next((i for i in items if i['dataset']['id'] == dataset_id), None)
+    if target is None or (finished and not target.get('purging')):
+        raise ValueError(tr(_MISSING))
+    if any(d.get('status') == 'running' for d in project.datasets):
+        raise ValueError(tr(_BUSY))
+    if finished:
+        pos = target['position']
+        updated = [dict(i, position=i['position'] - int(i['position'] > pos))
+                   for i in items if i is not target]
+    else:
+        updated = [dict(i, purging=True) if i is target else i for i in items]
+    old = project._extra_fields.pop(_KEY)
+    if updated:
+        project._extra_fields[_KEY] = dict(version=_VERSION, items=updated)
+    revision = project.revision
+    try:
+        project.add_history('purge_dataset' if finished else 'purge_dataset_start', dataset_id=dataset_id)
+    except Exception:
+        if project.revision == revision:
+            project._extra_fields[_KEY] = old
+        raise
+
+
 def _change(project, dataset_id, *, restore):
     project.require_current()
     datasets = list(project.datasets)
@@ -71,6 +105,8 @@ def _change(project, dataset_id, *, restore):
         item = next((entry for entry in items if entry['dataset']['id'] == dataset_id), None)
         if item is None:
             raise ValueError(tr(_MISSING))
+        if item.get('purging'):
+            raise ValueError(tr(_PENDING))
         dataset, position = item['dataset'], item['position']
         items.remove(item)
         datasets.insert(position - sum(i < position for i in positions), dataset)
