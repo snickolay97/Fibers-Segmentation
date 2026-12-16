@@ -25,14 +25,14 @@ _MICROSCOPY_TEXT = {
     'Stretch the selected channel between the 1st and 99.8th percentiles. Original intensities stay available for measurements.': (
         'Растянуть контраст выбранного канала между 1-м и 99,8-м процентилями. Измерения используют исходную яркость.',
         'מתיחת ניגודיות הערוץ הנבחר בין האחוזון ה־1 לאחוזון ה־99.8. המדידות משתמשות בעוצמות המקור.'),
-    'Open an original TIFF region to annotate cells or nuclei.': (
-        'Откройте область исходного TIFF для разметки клеток или ядер.',
-        'פתחו אזור TIFF מקורי כדי לתייג תאים או גרעינים.'),
-    'Apply the selected TIFF region before importing, running SAM, or exporting.': (
-        'Откройте выбранную область TIFF перед импортом, запуском SAM или экспортом.',
-        'פתחו את אזור ה־TIFF הנבחר לפני ייבוא, הפעלת SAM או ייצוא.'),
-    'Open an annotation saved from an original TIFF.': (
-        'Откройте разметку, сохранённую для исходного TIFF.', 'פתחו תיוג שנשמר עבור TIFF מקורי.'),
+    'Open a source image region to annotate cells or nuclei.': (
+        'Откройте область исходного снимка для разметки клеток или ядер.',
+        'פתחו אזור בתמונת המקור כדי לתייג תאים או גרעינים.'),
+    'Apply the selected image region before importing, running SAM, or exporting.': (
+        'Откройте выбранную область снимка перед импортом, запуском SAM или экспортом.',
+        'פתחו את אזור התמונה שנבחר לפני ייבוא, הפעלת SAM או ייצוא.'),
+    'Open an annotation saved from a source image.': (
+        'Откройте разметку, сохранённую для исходного снимка.', 'פתחו תיוג שנשמר עבור תמונת מקור.'),
     'Open this draft in the editor mode that saved it.': (
         'Откройте черновик в том режиме редактора, в котором он был сохранён.',
         'פתחו את הטיוטה במצב העורך שבו נשמרה.'),
@@ -106,9 +106,9 @@ _ACTIONS = [
       'טעינת מפת תוויות TIFF לאזור ריק. אפס מסמן רקע וכל מזהה חיובי הופך למסכת טיוטה.')),
     (('Export microscopy measurements…', 'Экспорт измерений микроскопии…', 'ייצוא מדידות מיקרוסקופיה…'),
      'export', 'microscopy_2d',
-     ('Export confirmed shapes and measurements from the original TIFF region.',
-      'Экспортировать проверенные формы и измерения по исходной области TIFF.',
-      'ייצוא צורות מאושרות ומדידות מאזור ה־TIFF המקורי.')),
+     ('Export confirmed shapes and measurements from the source image region.',
+      'Экспортировать проверенные формы и измерения по области исходного снимка.',
+      'ייצוא צורות מאושרות ומדידות מאזור בתמונת המקור.')),
     (('Accept AIS proposals as drafts', 'Принять предложения AIS в черновик', 'קבלת הצעות AIS כטיוטות'),
      'apply', 'microscopy_2d',
      ('Accept all non-overlapping AIS proposals as a single edit. Review their shapes before exporting.',

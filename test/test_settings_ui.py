@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from src.default_settings import FACTORY_DEFAULTS
+from src.default_settings import APPEARANCE_DEFAULTS, FACTORY_DEFAULTS
 from src.desktop.qt import QtCore, QtWidgets, BINDING
 from src.desktop.project import Project, atomic_json
 from src.desktop.main_window import MainWindow
@@ -84,6 +84,7 @@ class SettingsUiTests(unittest.TestCase):
                     self.assertIs(dialog.tabs.currentWidget(), dialog.appearance)
                     button = dialog.button_colors
                     self.assertTrue(button.isVisible())
+                    self.assertEqual(button.isChecked(), APPEARANCE_DEFAULTS['button_colors'])
                     self.assertTrue(button.isChecked())
                     self.assertEqual(button.text(), title)
                     self.assertEqual(button.property('helpKey'), 'button_colors')

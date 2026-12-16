@@ -16,7 +16,8 @@ from src.label_profiles import (CHANGED, INVALID, PROFILE_FILENAME, content_sign
                                 label_files, resolve_profile, verify_profile, write_profile)
 from src.desktop.i18n import register_translations, tr
 from src.default_settings import FACTORY_DEFAULTS, STRAIGHT_SHIFT_FIELDS, TIFF_VIEW_DEFAULTS
-from .storage_names import next_measurement_path, readable_name, unused_file, new_version, version_path
+from .storage_names import (next_measurement_path, readable_name, reserved_dataset_folders,
+                            unused_file, new_version, version_path)
 from .source_options import imported_options, measurement_matches_preparation, source_options
 from .dataset_identity import dataset_matches, dataset_revision, file_sha256, published_revision_matches
 from .identity_text import TILES_CHANGED, UNVERIFIED_LABELS
@@ -469,7 +470,8 @@ def connect_dataset(project, dataset_path, progress=None, cancelled=None):
                 or tile_edit_signature(base) != imported_edits):
             raise ValueError(tr('The dataset changed during import. Import it again.'))
         _check_cancel(cancelled)
-        target = version_path(parent, 'Imported_' + readable_name(base.name))
+        target = version_path(parent, 'Imported_' + readable_name(base.name),
+                              occupied=reserved_dataset_folders(project, parent))
         from src.tile_manager import TileManager
         black_report = TileManager(output_dir=staged.parent).exclude_black(staged.name,progress,cancelled)
         if black_report['count']:
@@ -534,7 +536,8 @@ def prepare(project, source_ids=None, settings=None, progress=None, cancelled=No
                 # Keep the existing version and its review history intact.
                 pass
         if run_base is None:
-            run_base = new_version(require_owned_path(project, Path(project.workspace) / 'runs'), 'Preparation')
+            runs = require_owned_path(project, Path(project.workspace) / 'runs')
+            run_base = new_version(runs, 'Preparation', occupied=reserved_dataset_folders(project, runs))
         name = Path(source['path']).stem
         source_run = run_base if name.casefold() not in used_names else new_version(run_base, readable_name(name))
         used_names.add(name.casefold())

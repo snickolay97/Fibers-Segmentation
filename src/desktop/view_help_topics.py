@@ -1,8 +1,9 @@
 """Contextual guides for image viewing and the image tabs."""
 
-from src.default_settings import TIFF_VIEW_DEFAULTS, TILE_VIEW_DEFAULTS
+from src.default_settings import APPEARANCE_DEFAULTS, TIFF_VIEW_DEFAULTS, TILE_VIEW_DEFAULTS
 
 
+_COLORS = APPEARANCE_DEFAULTS['button_colors']
 _TILE_PREVIEW_SIDES = ' / '.join(str(side) for side in TIFF_VIEW_DEFAULTS['preview_sides'])
 _TILE_MAP_SIDE = TIFF_VIEW_DEFAULTS['preview_side']
 _TILE_NATIVE_MP = TILE_VIEW_DEFAULTS['native_pixels'] // 1_000_000
@@ -88,9 +89,9 @@ TOPIC_TEXT = {
          'כפתור השמירה ברזולוציית המקור יוצר RGB ברוחב ובגובה המקוריים. TIFF תומך בייצוא גדול וכולל כיול OME איזוטרופי נתמך. PNG ו־JPEG זמינים עד 32 מגה־פיקסל. התוצאה היא תצוגת RGB של 8 סיביות של המישור שנבחר.')),
     'button_colors': (
         ('Colored buttons', 'Цветные кнопки', 'כפתורים צבעוניים'),
-        ('Settings → Appearance → Colored buttons is on by default. Clear the checkbox for neutral buttons. Click OK to apply the change to all open windows and keep it for future sessions.',
-         'В разделе «Настройки → Внешний вид» по умолчанию включены «Цветные кнопки». Снимите флажок для нейтрального оформления. Нажмите OK, чтобы применить выбор ко всем открытым окнам и сохранить его для следующих запусков.',
-         'בהגדרות ← מראה האפשרות כפתורים צבעוניים מופעלת כברירת מחדל. בטלו את הסימון לכפתורים בגוונים ניטרליים. לחצו על OK כדי להחיל את הבחירה בכל החלונות הפתוחים ולשמור אותה להפעלות הבאות.'),
+        (f'Settings → Appearance → Colored buttons is {"on" if _COLORS else "off"} by default. Clear the checkbox for neutral buttons. Click OK to apply the change to all open windows and keep it for future sessions.',
+         f'В разделе «Настройки → Внешний вид» по умолчанию {"включены" if _COLORS else "выключены"} «Цветные кнопки». Снимите флажок для нейтрального оформления. Нажмите OK, чтобы применить выбор ко всем открытым окнам и сохранить его для следующих запусков.',
+         f'בהגדרות ← מראה האפשרות כפתורים צבעוניים {"מופעלת" if _COLORS else "כבויה"} כברירת מחדל. בטלו את הסימון לכפתורים בגוונים ניטרליים. לחצו על OK כדי להחיל את הבחירה בכל החלונות הפתוחים ולשמור אותה להפעלות הבאות.'),
         ('Some buttons use green for adding or confirming, red for deleting or rejecting, and blue for saving. SAM + is green, SAM − is red and SAM box is blue. Brush and Contour use purple. Eraser and Clear use amber. The main run button is teal.',
          'Цвет некоторых кнопок подсказывает действие. Зелёный означает добавление или подтверждение, красный — удаление или отклонение, синий — сохранение. Кнопка SAM + зелёная, SAM − красная, а «SAM: прямоугольник» синяя. Кисть и контур выделены фиолетовым, ластик и очистка — янтарным. Основная кнопка запуска остаётся бирюзовой.',
          'בחלק מהכפתורים הצבע מציין את הפעולה. ירוק מסמן הוספה או אישור, אדום מסמן מחיקה או דחייה וכחול מסמן שמירה. הכפתור SAM + ירוק, SAM − אדום וכפתור המלבן כחול. המברשת וקו המתאר מסומנים בסגול, והמחק והניקוי בצבע ענבר. כפתור ההפעלה הראשי בצבע טורקיז.'),

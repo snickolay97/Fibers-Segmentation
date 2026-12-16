@@ -1,4 +1,5 @@
 """A searchable, trilingual recipe workflow, including cancellation and recovery."""
+from src.image_io import REGION_DECODE_BYTES
 from .recipe_defaults import RECIPE_DEFAULTS, RECIPE_VERSION
 
 HINT = (
@@ -14,9 +15,9 @@ _SECTIONS = (
         'פתחו את SoLoImage ובחרו מתכונים לעיבוד באצווה. אחרי חישוב על תמונת מקור בחלון שכבות וניתוח חלקיקים לחצו על הקלטת מתכון… . פתיחת מתכון… קוראת מתכון JSON או את יומן הפעולות מקובץ Recipe_###/manifest.json קודם. בחרו ערוץ ומישור והגדירו מסנן וסף. בפעולות המתכון אפשר להסיר החסרת רקע, סינון או מורפולוגיה. שמירת מתכון… כותבת את הפעולות לפי סדר העיבוד. גרסה {version} דוחה פעולות לא מוכרות, גרסאות אחרות ופקודות מאקרו להרצה. אין הקלטה של ייבוא מסכה או שילוב שתי שכבות.',
     )),
     (('Check each source', 'Проверить каждый исходник', 'בדיקת כל מקור'), (
-        'Channel and plane are zero-based. The initial values follow the current selection, otherwise both are 0. The default region is the full plane. To use a rectangle, set X0 and Y0 at the upper left. X1 and Y1 are excluded. For example (10, 20, 30, 25) spans 20 × 5 px. Check files verifies the registered sources, hashes, dimensions, limits and indices without exporting. Check the intended rows, then choose Run checked… and an export folder. A later decode or filter error stops only that file.',
-        'Нумерация каналов и плоскостей начинается с нуля. Начальные значения — текущий выбор, при его отсутствии оба индекса равны 0. По умолчанию берётся вся плоскость. Для прямоугольника укажите X0 и Y0 левого верхнего угла. Координаты X1 и Y1 исключаются. Например, (10, 20, 30, 25) охватывает 20 × 5 px. Команда «Проверить файлы» сверяет исходники проекта, контрольные суммы, размеры, ограничения и индексы без экспорта. Отметьте строки, нажмите «Обработать отмеченные…» и выберите папку. Ошибка чтения пикселей или фильтра останавливает только один файл.',
-        'אינדקסי הערוץ והמישור מתחילים באפס. ערכי הפתיחה נלקחים מהבחירה הנוכחית או שניהם 0. כברירת מחדל מעבדים את המישור כולו. במלבן X0 ו־Y0 מציינים את הפינה השמאלית העליונה. X1 ו־Y1 אינם כלולים. לדוגמה (10, 20, 30, 25) מכסה 20 × 5 פיקסלים. בדיקת קבצים מאמתת את מקורות הפרויקט, סכומי הביקורת, הממדים, המגבלות והאינדקסים ללא ייצוא. סמנו שורות, בחרו עיבוד הקבצים המסומנים… ותיקיית ייצוא. שגיאת פענוח או סינון עוצרת רק את הקובץ הנוכחי.',
+        'Channel and plane are zero-based. The initial values follow the current selection, otherwise both are 0. The default region is the full plane. To use a rectangle, set X0 and Y0 at the upper left. X1 and Y1 are excluded. For example (10, 20, 30, 25) spans 20 × 5 px. Check files verifies the registered sources, hashes, dimensions, limits and indices without exporting. If the decoded image or TIFF series exceeds {decode_mib} MiB, even a small rectangle requires a TIFF that supports memory mapping. Check the intended rows, then choose Run checked… and an export folder. A later decode or filter error stops only that file.',
+        'Нумерация каналов и плоскостей начинается с нуля. Начальные значения — текущий выбор, при его отсутствии оба индекса равны 0. По умолчанию берётся вся плоскость. Для прямоугольника укажите X0 и Y0 левого верхнего угла. Координаты X1 и Y1 исключаются. Например, (10, 20, 30, 25) охватывает 20 × 5 px. Команда «Проверить файлы» сверяет исходники проекта, контрольные суммы, размеры, ограничения и индексы без экспорта. Если после распаковки снимок или серия TIFF занимает более {decode_mib} МиБ, даже для маленькой области нужен TIFF с прямым доступом к пикселям. Отметьте строки, нажмите «Обработать отмеченные…» и выберите папку. Ошибка чтения пикселей или фильтра останавливает только один файл.',
+        'אינדקסי הערוץ והמישור מתחילים באפס. ערכי הפתיחה נלקחים מהבחירה הנוכחית או שניהם 0. כברירת מחדל מעבדים את המישור כולו. במלבן X0 ו־Y0 מציינים את הפינה השמאלית העליונה. X1 ו־Y1 אינם כלולים. לדוגמה (10, 20, 30, 25) מכסה 20 × 5 פיקסלים. בדיקת קבצים מאמתת את מקורות הפרויקט, סכומי הביקורת, הממדים, המגבלות והאינדקסים ללא ייצוא. אם התמונה או סדרת ה־TIFF לאחר הפענוח גדולה מ־{decode_mib} MiB, גם עבור מלבן קטן נדרש קובץ TIFF התומך במיפוי לזיכרון. סמנו שורות, בחרו עיבוד הקבצים המסומנים… ותיקיית ייצוא. שגיאת פענוח או סינון עוצרת רק את הקובץ הנוכחי.',
     )),
     (('Review the candidates', 'Проверить кандидатов', 'בדיקת מועמדים'), (
         'Stop to approve objects is on by default. Review up to {max_components} filtered objects per file. Select a row to highlight its exact mask or click a mask to locate its row. Check the objects to retain and choose Measure approved. Skip file writes nothing for this source. Stop batch preserves completed files. With review off all retained components are measured automatically. The recipe never changes project labels or masks.',
@@ -35,7 +36,7 @@ def install(topics, guided, related, translate):
     key = 'recipes'
     topics[key] = dict(title=translate('SoLoImage · Recipes', 'SoLoImage · Рецепты', 'SoLoImage · מתכונים'),
                        paragraphs=(), parameters=())
-    options = dict(RECIPE_DEFAULTS, version=RECIPE_VERSION)
+    options = dict(RECIPE_DEFAULTS, version=RECIPE_VERSION, decode_mib=REGION_DECODE_BYTES // 1024**2)
     guided[key] = tuple((translate(*heading), translate(*(line.format(**options) for line in body)))
                         for heading, body in _SECTIONS)
     related[key] = ('classic_layers', 'mask_measurements')

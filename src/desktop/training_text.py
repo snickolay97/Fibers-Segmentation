@@ -32,10 +32,10 @@ register_translations({
         'Выбранный тайл открывается автоматически. Для исходных пикселей используются сохранённые границы и активная маска допустимых пикселей.',
     'Choose processed or original tile pixels.': 'Выберите обработанные или исходные пиксели тайла.',
     'Original tiles do not match the saved partition.': 'Исходные тайлы не соответствуют сохранённой нарезке.',
-    'Original pixels are unavailable. Restore the project source TIFF or its saved raw tiles.':
-        'Исходные пиксели недоступны. Восстановите исходный TIFF проекта или сохранённые raw-тайлы.',
-    'The source TIFF changed since preparation. Restore the matching source or prepare a new dataset.':
-        'Исходный TIFF изменился после подготовки. Восстановите соответствующий исходник или подготовьте новый набор.',
+    'Original pixels are unavailable. Restore the project source image or its saved raw tiles.':
+        'Исходные пиксели недоступны. Восстановите исходный снимок проекта или сохранённые raw-тайлы.',
+    'The source image changed since preparation. Restore the matching source or prepare a new dataset.':
+        'Исходный снимок изменился после подготовки. Восстановите соответствующий исходник или подготовьте новый набор.',
     'SAM worker failed: a request is already running.': 'SAM уже выполняет запрос. Дождитесь результата или нажмите «Отменить SAM».',
     'SAM worker failed: session ended unexpectedly.': 'Обработчик SAM неожиданно завершился. Запросите предложение ещё раз.',
     'Use GPU environment': 'Использовать GPU-окружение',
@@ -61,8 +61,8 @@ register_translations({
     'GPU environment selected. Choose a model and request a proposal to verify CUDA execution.':
         'GPU-окружение выбрано. Выберите модель и запросите предложение для проверки расчёта на CUDA.',
     'SAM model did not run on the selected device.': 'SAM не выполнил расчёт на выбранном устройстве.',
-    'This TIFF needs a full decode larger than 64 MiB. Use an uncompressed TIFF or a prepared native tile.':
-        'Этот TIFF требует полной распаковки более 64 MiB. Используйте несжатый TIFF или подготовленный native-тайл.',
+    'This image needs a full decode larger than 64 MiB. Use an uncompressed TIFF or a prepared native tile.':
+        'Этот снимок требует полной распаковки более 64 MiB. Используйте несжатый TIFF или подготовленный native-тайл.',
     'Training annotation editor': 'Редактор обучающей разметки',
     'Training annotation editor…': 'Редактор обучающей разметки…',
     'Channel': 'Канал', 'Plane': 'Плоскость', 'Width': 'Ширина', 'Height': 'Высота',
@@ -82,8 +82,8 @@ register_translations({
     'Save draft / reviewed annotations': 'Сохранить разметку / черновик',
     'Reopen annotations…': 'Открыть сохранённую разметку…', 'Export reviewed set…': 'Экспорт проверенного набора…',
     'Publish reviewed masks to measurements': 'Передать проверенные маски в измерения',
-    'Choose a TIFF or native tile and open a bounded region.':
-        'Выберите TIFF или native-тайл и откройте ограниченную область.',
+    'Choose an image or native tile and open a bounded region.':
+        'Выберите снимок или native-тайл и откройте ограниченную область.',
     'Choose a native region with each side at most 4096 pixels.': 'Выберите область в исходном разрешении со сторонами до 4096 пикселей.',
     'Restore the excluded tile before annotating it.': 'Верните исключённый тайл перед разметкой.',
     'This native PNG exceeds 32 MP. Annotate a TIFF region instead.': 'Native PNG превышает 32 MP. Размечайте область исходного TIFF.',

@@ -116,7 +116,7 @@ def load_tile(project, dataset, record, *, cancelled=None):
 
 def load_binary(path, valid):
     """One foreground value and zero background. No shape conversion or implicit resizing."""
-    layer, sha = _read_instance_map(Path(path), valid.shape)
+    layer, sha = _read_instance_map(Path(path), valid.shape, allow_one_bit=True)
     if (layer.min() < 0 or (layer[~valid] != 0).any()
             or ((layer != 0) & (layer != layer.max())).any()):
         raise ValueError('classic_binary')

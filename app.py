@@ -3,6 +3,8 @@ import argparse
 from pathlib import Path
 import sys
 
+from src import __version__
+
 
 def _open_startup_window(default_path, preferences, *, explicit_path=None, language=None, smoke_test=False):
     from src.desktop.startup_progress import report
@@ -51,6 +53,7 @@ def _open_startup_window(default_path, preferences, *, explicit_path=None, langu
 def main(argv=None):
     """Resolve the local project and run the GUI in the selected Qt binding."""
     parser = argparse.ArgumentParser(description='SoLoData desktop application')
+    parser.add_argument('--version', action='version', version=f'SoLoData {__version__}')
     parser.add_argument('--project', help='Existing or new SoLoData project JSON')
     parser.add_argument('--no-auto-sources', action='store_true',
                         help='Compatibility option; sources are always added explicitly')
@@ -83,6 +86,7 @@ def main(argv=None):
     application = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv[:1])
     configure_application_branding(application)
     application.setApplicationName('SoLoData')
+    application.setApplicationVersion(__version__)
     application.setOrganizationName('Fibers Segmentation')
     # Retain the earlier storage namespace for saved preferences and layouts.
     preferences = QtCore.QSettings('FiberLab', 'Desktop')

@@ -12,6 +12,11 @@ from .file_revision import file_revision
 from .i18n import tr
 
 
+def source_storage(info):
+    """Name the verified source format, independently of the saved crop format."""
+    return 'source_' + info.get('still_format', 'TIFF').lower()
+
+
 def tile_origin(record):
     """Resolve the source origin independently of the model canvas transform."""
     crop = record.get('transform', {}).get('crop_bounds', record.get('crop_bounds'))
@@ -64,7 +69,7 @@ def read_original_tile_region(project, dataset, record, bounds, valid):
         source = next((s for s in project.sources if s['id'] == dataset.get('source_id')), None)
         source_path = source['path'] if source else dataset.get('source_path')
         if not source_path or not Path(source_path).is_file():
-            raise ValueError(tr('Original pixels are unavailable. Restore the project source TIFF or its saved raw tiles.'))
+            raise ValueError(tr('Original pixels are unavailable. Restore the project source image or its saved raw tiles.'))
         path = Path(source_path)
         before = file_revision(path)
         recorded = manifest.get('run_info', {}).get('source', {})
@@ -73,7 +78,7 @@ def read_original_tile_region(project, dataset, record, bounds, valid):
         if (recorded.get('size_bytes', stat.st_size) != stat.st_size
                 or (expected and file_sha256(path, cached=True) != expected)
                 or recorded.get('mtime_ns', stat.st_mtime_ns) != stat.st_mtime_ns):
-            raise ValueError(tr('The source TIFF changed since preparation. Restore the matching source or prepare a new dataset.'))
+            raise ValueError(tr('The source image changed since preparation. Restore the matching source or prepare a new dataset.'))
         info = inspect_tiff(path)
         if [info['height'], info['width']] != manifest['image_shape']:
             raise ValueError(tr('Original tiles do not match the saved partition.'))
@@ -83,8 +88,8 @@ def read_original_tile_region(project, dataset, record, bounds, valid):
             image = read_tiff_region(path, settings.get('channel', 0), settings.get('plane', 0),
                                      [ox+x0, oy+y0, ox+x1, oy+y1])
         except BufferError as error:
-            raise ValueError(tr('This TIFF needs a full decode larger than 64 MiB. Use an uncompressed TIFF or a prepared native tile.')) from error
-        storage = 'source_tiff'
+            raise ValueError(tr('This image needs a full decode larger than 64 MiB. Use an uncompressed TIFF or a prepared native tile.')) from error
+        storage = source_storage(info)
     if (image.shape != valid.shape or image.dtype not in (np.uint8, np.uint16)
             or file_revision(path) != before):
         raise ValueError(tr('The image changed. Reopen the region.'))

@@ -1,5 +1,6 @@
 """Startup remembers usable projects and keeps the default fallback safe."""
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
+from io import StringIO
 import os
 from pathlib import Path
 import shutil
@@ -10,7 +11,8 @@ from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from app import _open_startup_window
+from app import _open_startup_window, main
+from src import __version__
 from src.desktop import branding
 from src.desktop.i18n import get_language, set_language
 from src.desktop.project import LAST_PROJECT_KEY, Project
@@ -40,6 +42,18 @@ class DesktopStartupTests(unittest.TestCase):
             window.close()
             window.deleteLater()
             QtCore.QCoreApplication.sendPostedEvents(window, QtCore.QEvent.Type.DeferredDelete)
+
+    def test_command_line_and_title_show_the_same_version(self):
+        output = StringIO()
+        with redirect_stdout(output), self.assertRaises(SystemExit) as exit_status:
+            main(['--version'])
+        self.assertEqual(exit_status.exception.code, 0)
+        self.assertEqual(output.getvalue().strip(), f'SoLoData {__version__}')
+        self.assertFalse(self.default.exists())
+        with self.open_window(explicit_path=self.study.path) as window:
+            for language in ('en', 'ru', 'he'):
+                window.set_language(language)
+                self.assertIn(f'SoLoData {__version__}', window.windowTitle())
 
     def test_first_launch_blocks_import_until_a_project_is_opened(self):
         with self.open_window() as window:

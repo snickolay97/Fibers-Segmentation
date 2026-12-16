@@ -218,7 +218,7 @@ class MicroscopyMeasurementsTests(unittest.TestCase):
         self._review((1, 1))
         self.session.context['target']['kind'] = 'tile'
 
-        with self.assertRaisesRegex(ValueError, 'original TIFF region'):
+        with self.assertRaisesRegex(ValueError, 'region of an original image'):
             self._export()
 
     def test_versioned_publication_leaves_existing_folder_intact(self):

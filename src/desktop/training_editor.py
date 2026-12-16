@@ -26,7 +26,7 @@ from .training_navigation import RegionNavigation, restored_region
 from .training_pair_view import TilePairView
 from .file_revision import file_revision
 from .help import attach_help, image_help_button, install_image_help
-from .i18n import tr, get_language
+from .i18n import tr, get_language, register_translations
 from .image_levels import grayscale_image
 from .project import atomic_json
 from .project_display import dataset_display_name, source_display_name
@@ -40,6 +40,15 @@ from .widgets import ImageViewer, image_pool
 _SPLIT_TOOLS = ('split_line', 'trace_fiber', 'split_markers')
 _MARKER_HINT = 'Select a mask and click inside each touching particle. Esc cancels.'
 _SPLIT_COLORS = ((30, 195, 240), (252, 114, 55))
+_VERSION_CHANGED = 'The tile changed in another window. Finish the current action to reopen the active version.'
+_VERSION_SAVE_FAILED = 'The tile changed. Saving the previous draft failed. {reason} Retry after resolving the issue.'
+register_translations({
+    _VERSION_CHANGED: 'Тайл изменён в другом окне. Завершите текущее действие, чтобы открыть активную версию.',
+    _VERSION_SAVE_FAILED: 'Тайл изменён. Не удалось сохранить прежний черновик. {reason} Устраните причину и повторите чтение.',
+}, hebrew={
+    _VERSION_CHANGED: 'האריח השתנה בחלון אחר. סיימו את הפעולה הנוכחית כדי לפתוח את הגרסה הפעילה.',
+    _VERSION_SAVE_FAILED: 'האריח השתנה. שמירת הטיוטה הקודמת נכשלה. {reason} תקנו את הבעיה ונסו לקרוא שוב.',
+})
 
 
 def annotation_targets(project, *, microscopy=False):
@@ -85,7 +94,7 @@ def read_annotation_region(project, target, channel, plane, bounds, *, microscop
                    bounds=[x0, y0, x1, y1], source_offset=[x0, y0], target=deepcopy(target))
     if microscopy:
         if target['kind'] != 'source':
-            raise ValueError(tr('Open an annotation saved from an original TIFF.'))
+            raise ValueError(tr('Open an annotation saved from a source image.'))
         context['workflow'] = MICROSCOPY_WORKFLOW
     if target['kind'] == 'source':
         source = next(s for s in project.sources if s['id'] == target['id'])
@@ -94,7 +103,7 @@ def read_annotation_region(project, target, channel, plane, bounds, *, microscop
         try:
             image = read_tiff_region(path, int(channel), int(plane), bounds)
         except BufferError as error:
-            raise ValueError(tr('This TIFF needs a full decode larger than 64 MiB. Use an uncompressed TIFF or a prepared native tile.')) from error
+            raise ValueError(tr('This image needs a full decode larger than 64 MiB. Use an uncompressed TIFF or a prepared native tile.')) from error
         context.update(source_id=source['id'], experiment_id=source.get('experiment_id'),
                        source_name=source.get('name') or path.name, image_path=str(path))
         valid = np.ones(image.shape, bool)
@@ -235,6 +244,7 @@ class TrainingEditor(QtWidgets.QDialog):
     """Keep annotation drafts, SAM prompts and model proposals visibly separate."""
     published = Signal()
     tileChanged = Signal(str)
+    regionOpened = Signal()
 
     def __init__(self, project, dataset=None, record=None, parent=None, *, microscopy=False,
                  source_id=None, initial_tab=None, embedded=False, records=None):
@@ -534,7 +544,7 @@ class TrainingEditor(QtWidgets.QDialog):
         self.classes.setHidden(microscopy)
         self.confirm_button.setHidden(microscopy)
         if microscopy:
-            action_help(self.shape_button, self._help_topic, 'Export confirmed shapes and measurements from the original TIFF region.')
+            action_help(self.shape_button, self._help_topic, 'Export confirmed shapes and measurements from the source image region.')
         self.merge_button = self._button('Merge marked objects', self._merge_objects)
         extra = controls
         if not microscopy:
@@ -743,6 +753,24 @@ class TrainingEditor(QtWidgets.QDialog):
                 self.targets.setCurrentIndex(index)
                 return self.current_tile_name == filename
         return False
+
+    def sync_tile_version(self, active_edit):
+        """Keep edits with their original acquisition when the tile changes in another window."""
+        if (self.session is None or self._recovery_error
+                or self.session.context.get('active_edit') == active_edit):
+            return True
+        if self._job is not None or self._preview_queued:
+            self.cancel_sam()
+        if not self._can_switch_editing():
+            self.status.setText(tr(_VERSION_CHANGED))
+            return False
+        self._set_region_controls(self.session.context)
+        if self._leave_region():
+            self._read_selected_region()
+        else:
+            self._recovery_error = tr(_VERSION_SAVE_FAILED, reason=self.status.text())
+            self._show_recovery()
+        return True
 
     def keyPressEvent(self, event):
         if self.embedded and event.key() in (QtCore.Qt.Key.Key_Escape, QtCore.Qt.Key.Key_Enter,
@@ -1030,8 +1058,8 @@ class TrainingEditor(QtWidgets.QDialog):
 
     def _region_hint(self):
         if self.microscopy:
-            return tr('Open an original TIFF region to annotate cells or nuclei.')
-        return tr('Choose a TIFF or native tile and open a bounded region.')
+            return tr('Open a source image region to annotate cells or nuclei.')
+        return tr('Choose an image or native tile and open a bounded region.')
 
     def _build_microscopy_controls(self, layout):
         kind_label = QtWidgets.QLabel(tr('Cell or nucleus'))
@@ -1086,7 +1114,7 @@ class TrainingEditor(QtWidgets.QDialog):
 
     def _check_microscopy_region(self):
         if not self._microscopy_region_matches():
-            raise ValueError(tr('Apply the selected TIFF region before importing, running SAM, or exporting.'))
+            raise ValueError(tr('Apply the selected image region before importing, running SAM, or exporting.'))
         if not self._active_image_matches():
             raise ValueError(tr('The image changed. Reopen the region.'))
         if self._job is not None or self._preview_queued:
@@ -1365,7 +1393,7 @@ class TrainingEditor(QtWidgets.QDialog):
             self.status.setText(message)
         self._invalidate()
         if self.microscopy and self.session is not None and not self._microscopy_region_matches():
-            self.status.setText(tr('Apply the selected TIFF region before importing, running SAM, or exporting.'))
+            self.status.setText(tr('Apply the selected image region before importing, running SAM, or exporting.'))
 
     def _leave_region(self):
         if self.embedded and self.session is not None and not self._can_switch_editing():
@@ -1466,7 +1494,7 @@ class TrainingEditor(QtWidgets.QDialog):
             shortcut.setEnabled(not blocked)
         self._recovery_bar.setVisible(blocked)
         if blocked:
-            self.continue_button.setVisible(self.session is not None)
+            self.continue_button.setVisible(bool(self.session and self.session.recovery_warning))
             self.status.setText(self._recovery_error or self.session.recovery_warning)
         if self.guide:
             self.guide.refresh()
@@ -1574,7 +1602,9 @@ class TrainingEditor(QtWidgets.QDialog):
             self._show_recovery()
             self._error(error)
             self.viewer.set_caption(error)
-        else: self.open_region(*result)
+        else:
+            self.open_region(*result)
+            self.regionOpened.emit()
 
     def _set_region_controls(self, context):
         target=context.get('target')
@@ -1603,7 +1633,7 @@ class TrainingEditor(QtWidgets.QDialog):
         if (context.get('workflow') == MICROSCOPY_WORKFLOW) != self.microscopy:
             raise ValueError(tr('Open this draft in the editor mode that saved it.'))
         if self.microscopy and (context.get('target') or {}).get('kind') != 'source':
-            raise ValueError(tr('Open an annotation saved from an original TIFF.'))
+            raise ValueError(tr('Open an annotation saved from a source image.'))
         if self.history_pending:
             raise ValueError(tr('A draft is already on disk. Choose Save changes to complete the project history.'))
         self._region_timer.stop()
@@ -1981,7 +2011,7 @@ class TrainingEditor(QtWidgets.QDialog):
         if (context.get('workflow') == MICROSCOPY_WORKFLOW) != self.microscopy:
             raise ValueError(tr('Open this draft in the editor mode that saved it.'))
         if self.microscopy and (context.get('target') or {}).get('kind') != 'source':
-            raise ValueError(tr('Open an annotation saved from an original TIFF.'))
+            raise ValueError(tr('Open an annotation saved from a source image.'))
         self.gestures.cancel()
         self.cancel_sam()
         self._end_effort_prompt('version_opened')
@@ -2097,12 +2127,15 @@ class TrainingEditor(QtWidgets.QDialog):
         if self.recovery_pending:
             self._show_recovery()
             return
+        session = self.session
         parent = QtWidgets.QFileDialog.getExistingDirectory(self, tr('Choose export parent folder'))
         if parent:
             try:
                 from .storage_names import version_path
+                if session is not self.session or not self._active_image_matches():
+                    raise ValueError(tr('The image changed. Reopen the region.'))
                 path = version_path(Path(parent), 'Training_export')
-                self.session.export(path, project=self.project)
+                session.export(path, project=self.project)
                 self.status.setText(tr('Reviewed training set exported: {path}', path=str(path)))
             except Exception as error: self._error(error)
 
@@ -2738,7 +2771,7 @@ class TrainingEditor(QtWidgets.QDialog):
             if not self._active_image_matches():
                 raise ValueError(tr('The image changed. Reopen the region.'))
             if self.microscopy and not self._microscopy_region_matches():
-                raise ValueError(tr('Apply the selected TIFF region before importing, running SAM, or exporting.'))
+                raise ValueError(tr('Apply the selected image region before importing, running SAM, or exporting.'))
             model=self._sam_model()
             request = self._sam_request()
             request.validate()

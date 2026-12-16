@@ -4,6 +4,12 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import numpy as np
+import tifffile
+
+from src.app_settings import PipelineSettings
+from src.block2_slicer import SmartSlicer
+from src.desktop import service
 from src.desktop.dataset_purge import plan_purge, purge_dataset
 from src.desktop.dataset_trash import remove_dataset, removed_datasets, restore_dataset, purge_pending
 from src.desktop.project import Project, ProjectRevisionError
@@ -68,6 +74,82 @@ class DatasetPurgeTests(unittest.TestCase):
         self.assertFalse(copied.exists())
         self.assertEqual(self.file.read_bytes(), b'pixels')
 
+    def _sample_tiles(self):
+        base = self.root/'sample'
+        image = np.zeros((64, 64), dtype=np.uint8)
+        image[10:20, 20:30] = 255
+        settings = PipelineSettings(target_size=64, overview_size=128)
+        SmartSlicer(settings=settings).slice(image, image, image > 0, 'sample', base)
+        return base
+
+    def _interrupt_final_purge(self, ident):
+        p = self.project
+        publish = p.save
+
+        def fail_last():
+            if p.history[-1]['action'] == 'purge_dataset':
+                raise OSError('final save failed')
+            publish()
+
+        with patch.object(p, 'save', side_effect=fail_last), self.assertRaises(OSError):
+            purge_dataset(p, plan_purge(p, ident))
+
+    def test_reimport_does_not_claim_path_awaiting_final_purge_checkpoint(self):
+        p = self.project
+        base = self._sample_tiles()
+        original = service.connect_dataset(p, base)['dataset']
+        ident = original['id']
+        remove_dataset(p, ident)
+        self._interrupt_final_purge(ident)
+        p = Project.load(p.path)
+        self.assertTrue(purge_pending(p, ident))
+        self.assertFalse(Path(original['path']).exists())
+        replacement = service.connect_dataset(p, base)['dataset']
+        self.assertNotEqual(replacement['path'], original['path'])
+        self.assertEqual(purge_dataset(p, plan_purge(p, ident)), 0)
+        p = Project.load(p.path)
+        self.assertFalse(purge_pending(p, ident))
+        self.assertTrue(service.tile_records(p.get_dataset(replacement['id'])))
+
+    def test_reimport_reserves_missing_paths_of_visible_and_restorable_datasets(self):
+        p = self.project
+        base = self._sample_tiles()
+        parent = self.root/'datasets'
+        for i in (1, 2):
+            p.datasets.append(dict(id=f'old{i}', path=str(parent/f'Imported_sample_{i:03d}')))
+        remove_dataset(p, 'old2')
+        replacement = service.connect_dataset(p, base)['dataset']
+        restore_dataset(p, 'old2')
+        self.assertEqual(Path(replacement['path']), parent/'Imported_sample_003')
+        for ident in ('old1', 'old2'):
+            self.assertFalse(Path(p.get_dataset(ident)['path']).exists())
+
+    def test_preparation_reserves_missing_runs_of_restorable_and_visible_datasets(self):
+        root = self.root/'study'
+        settings = PipelineSettings(target_size=64, overview_size=128, save_raw_tiles=True,
+                                    enable_bilateral=False, enable_tophat=False, enable_gamma=False)
+        p = Project.create(root/'project.json', settings=settings.to_dict())
+        source = self.root/'sample.tif'
+        image = np.zeros((32, 32), dtype=np.uint8)
+        image[8:16, 8:16] = 200
+        tifffile.imwrite(source, image)
+        service.add_sources(p, [source])
+        for i in (1, 2):
+            run = root/'runs'/f'Preparation_{i:03d}'
+            p.datasets.append(dict(id=f'old{i}', path=str(run/'tiles'/'sample'),
+                                   raw_path=str(run/'raw'/'sample')))
+        remove_dataset(p, 'old1')
+        result = service.prepare(p)
+        self.assertEqual(result['processed'], 1, result)
+        replacement = p.get_dataset(result['datasets'][0])
+        restore_dataset(p, 'old1')
+        expected = root/'runs'/'Preparation_003'
+        self.assertEqual(Path(replacement['path']), expected/'tiles'/'sample')
+        self.assertEqual(Path(replacement['raw_path']), expected/'raw'/'sample')
+        for ident in ('old1', 'old2'):
+            for key in ('path', 'raw_path'):
+                self.assertFalse(Path(p.get_dataset(ident)[key]).exists())
+
     def test_shared_linked_and_unmanaged_paths_are_refused(self):
         p = self.project
         target = removed_datasets(p)[-1]
@@ -129,14 +211,7 @@ class DatasetPurgeTests(unittest.TestCase):
 
     def test_retry_after_files_are_gone_and_final_checkpoint_failed(self):
         p = self.project
-        publish = p.save
-        def fail_last():
-            if p.history[-1]['action'] == 'purge_dataset':
-                raise OSError('final save failed')
-            publish()
-
-        with patch.object(p, 'save', side_effect=fail_last), self.assertRaises(OSError):
-            purge_dataset(p, plan_purge(p, 'b'))
+        self._interrupt_final_purge('b')
         self.assertFalse(self.file.exists())
         self.assertTrue(purge_pending(p, 'b'))
         p = Project.load(p.path)

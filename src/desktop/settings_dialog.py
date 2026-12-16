@@ -4,7 +4,8 @@ from dataclasses import fields
 from typing import get_args
 
 from src.app_settings import PipelineSettings, inspect_settings
-from src.default_settings import FACTORY_DEFAULTS
+from src.default_settings import APPEARANCE_DEFAULTS, FACTORY_DEFAULTS
+from .button_colors import button_colors_enabled
 from .editor_preferences import EDITOR_LIMITS, editor_factory, editor_value
 from .help import attach_help
 from .i18n import register_translations, tr
@@ -114,8 +115,7 @@ class SettingsDialog(QtWidgets.QDialog):
         self.ui_scale.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
         self.drawing_cursor.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
         self.button_colors = QtWidgets.QCheckBox(tr('Colored buttons'))
-        self.button_colors.setChecked(parent.preferences.value('appearance/button_colors', True, type=bool)
-                                      if hasattr(parent, 'preferences') else True)
+        self.button_colors.setChecked(button_colors_enabled(getattr(parent, 'preferences', None)))
         color_note = QtWidgets.QLabel(tr(
             'Turning this off keeps mask colors, icons and the + and − signs. The active button stays highlighted.'))
         color_note.setObjectName('muted')
@@ -304,7 +304,7 @@ class SettingsDialog(QtWidgets.QDialog):
             for field in self._appearance_fields:
                 if not one or field is self._appearance_field:
                     if field is self.button_colors:
-                        field.setChecked(True)
+                        field.setChecked(APPEARANCE_DEFAULTS['button_colors'])
                     else:
                         field.setCurrentIndex(0)
             return

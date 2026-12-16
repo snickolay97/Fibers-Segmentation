@@ -1,4 +1,4 @@
-"""Measure reviewed 2D microscopy instances on the original TIFF grid."""
+"""Measure reviewed 2D microscopy instances on the original image grid."""
 
 import csv
 from errno import EEXIST, ENOTEMPTY
@@ -21,11 +21,12 @@ from .project import timestamp
 from .provenance import runtime_provenance
 from .segmentation_feedback import mask_key
 from .storage_names import filesystem_path
+from .tile_pixels import source_storage
 from .training_annotations import image_fingerprint
 
 
-_SOURCE = 'Open an original TIFF region to export microscopy measurements.'
-_CHANGED = 'The original TIFF changed or cannot be read. Reopen the TIFF region.'
+_SOURCE = 'Open a region of an original image to export microscopy measurements.'
+_CHANGED = 'The original image changed or cannot be read. Reopen the region.'
 _NO_REVIEW = 'No shape-reviewed microscopy objects are available to export.'
 _BAD_REVIEW = 'A reviewed microscopy mask is empty, damaged, or outside valid pixels.'
 _OVERLAP = 'Reviewed microscopy objects overlap. Correct their masks before exporting.'
@@ -35,10 +36,10 @@ _BAD_KIND = 'Choose nuclei or cells for the microscopy measurements.'
 _DESTINATION = 'Choose an existing folder for the microscopy measurements.'
 _WRITE = 'The microscopy measurements could not be saved ({error}).'
 _TEXT = {
-    _SOURCE: ('Для экспорта измерений откройте область исходного TIFF.',
-              'כדי לייצא מדידות מיקרוסקופיה, יש לפתוח אזור ב־TIFF המקורי.'),
-    _CHANGED: ('Исходный TIFF изменился или недоступен для чтения. Откройте область заново.',
-               'קובץ ה־TIFF המקורי השתנה או אינו קריא. פתחו מחדש את אזור ה־TIFF.'),
+    _SOURCE: ('Для экспорта измерений откройте область исходного снимка.',
+              'כדי לייצא מדידות מיקרוסקופיה, יש לפתוח אזור בתמונת המקור.'),
+    _CHANGED: ('Исходный снимок изменился или недоступен для чтения. Откройте область заново.',
+               'תמונת המקור השתנתה או אינה קריאה. פתחו מחדש את האזור.'),
     _NO_REVIEW: ('Нет объектов с проверенной формой для экспорта измерений.',
                  'אין עצמים שצורתם נבדקה לייצוא מדידות מיקרוסקופיה.'),
     _BAD_REVIEW: ('Проверенная маска пуста, повреждена или выходит за действительные пиксели.',
@@ -292,7 +293,7 @@ def export_microscopy_measurements(session, parent, calibration, *, object_kind=
                     bounds_format='half_open_source_x0_y0_x1_y1',
                     edge_flag='one_when_the_mask_meets_an_outer_row_or_column_of_the_selected_region',
                     known_mask='reviewed_instances_and_valid_nonignored_unambiguous_background_if_shape_complete',
-                    intensity='unprocessed_source_tiff_digital_values', calibration=scale, coverage=coverage,
+                    intensity=f'unprocessed_{source_storage(source)}_digital_values', calibration=scale, coverage=coverage,
                     objects=provenance)
     try:
         with tempfile.TemporaryDirectory(prefix='.microscopy_', dir=filesystem_path(parent)) as temporary:

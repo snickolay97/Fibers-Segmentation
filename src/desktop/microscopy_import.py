@@ -64,7 +64,7 @@ def _unavailable_reason(session):
     return None
 
 
-def _read_instance_map(path, shape):
+def _read_instance_map(path, shape, *, allow_one_bit=False):
     try:
         before = file_revision(path)
         with path.open('rb') as stream:
@@ -81,7 +81,8 @@ def _read_instance_map(path, shape):
                 if series.shape != shape or page.shape != shape:
                     height, width = shape
                     raise MicroscopyImportError(tr(_REGION_SHAPE, width=width, height=height))
-                if series.dtype.kind not in ('u', 'i') or series.dtype.itemsize not in (1, 2, 4):
+                integer = series.dtype.kind in ('u', 'i') and series.dtype.itemsize in (1, 2, 4)
+                if not integer and not (allow_one_bit and series.dtype.kind == 'b' and page.bitspersample == 1):
                     raise MicroscopyImportError(tr(_LABEL_TYPE))
                 labels = series.asarray()
             stream.seek(0)

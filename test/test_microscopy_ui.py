@@ -114,7 +114,7 @@ class MicroscopyEditorTests(unittest.TestCase):
         dialog.region_fields[0].setValue(1)
         dialog._confirm_shape()
         self.assertFalse(dialog.session.objects[identity]['shape_reviewed'])
-        self.assertIn('Apply the selected TIFF region', dialog.status.text())
+        self.assertIn('Apply the selected image region', dialog.status.text())
 
     def test_reviewed_empty_field_exports_zero_objects(self):
         dialog = self.editor()

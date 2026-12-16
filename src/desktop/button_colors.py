@@ -1,4 +1,12 @@
 """Shared action colors. The image, class swatches and overlay colors are independent."""
+from src.default_settings import APPEARANCE_DEFAULTS
+
+
+def button_colors_enabled(preferences):
+    """Resolve the display preference without modifying the saved profile."""
+    default = APPEARANCE_DEFAULTS['button_colors']
+    return default if preferences is None else preferences.value('appearance/button_colors', default, type=bool)
+
 
 # Text/icon, resting fill, outline, hover fill, checked fill, checked hover.
 LIGHT = {

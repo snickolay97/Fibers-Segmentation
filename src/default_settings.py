@@ -48,7 +48,11 @@ PIXEL_SEGMENTATION_DEFAULTS = MappingProxyType({
     'samples_per_label': 4096,
     'max_tile_pixels': 32_000_000,
 })
-ANNOTATION_DEFAULTS_VERSION = 3
+APPEARANCE_DEFAULTS_VERSION = 1
+APPEARANCE_DEFAULTS = MappingProxyType({
+    'button_colors': True,
+})
+ANNOTATION_DEFAULTS_VERSION = 4
 TILE_PAIR_DEFAULTS_VERSION = 1
 TILE_PAIR_DEFAULTS = MappingProxyType({
     'compare_tile_pixels': False,

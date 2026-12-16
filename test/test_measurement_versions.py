@@ -8,6 +8,7 @@ import numpy as np
 from src.app_settings import PipelineSettings
 from src.block2_slicer import SmartSlicer
 from src.desktop import service
+from src.desktop.dataset_trash import remove_dataset
 from src.desktop.project import Project
 from src.desktop.storage_names import next_measurement_path
 
@@ -25,6 +26,8 @@ class MeasurementVersionTests(unittest.TestCase):
                 dict(id='unrelated', name='other', results_dir=str(parent.parent / 'other' / 'Measurement_2050')),
             ]
             (parent / 'Measurement_3000_notes').mkdir(parents=True)
+            self.assertEqual(next_measurement_path(project, dataset), parent / 'Measurement_1000')
+            remove_dataset(project, 'old')
             self.assertEqual(next_measurement_path(project, dataset), parent / 'Measurement_1000')
             (parent / 'Measurement_1005').mkdir()
             self.assertEqual(next_measurement_path(project, dataset), parent / 'Measurement_1006')

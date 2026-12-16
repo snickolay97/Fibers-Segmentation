@@ -2,6 +2,7 @@
 import csv
 from dataclasses import dataclass
 import hashlib
+import math
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
@@ -10,6 +11,7 @@ import numpy as np
 from scipy import ndimage
 import tifffile
 
+from src import image_io
 from src.app_settings import PipelineCancelled
 from src.classic_layers import plan_region, run_classic
 from src.image_io import inspect_tiff, read_tiff_region
@@ -83,6 +85,15 @@ def _inspect(project, item, recipe, cancelled):
     if bounds[2] > w or bounds[3] > h:
         raise ValueError('recipe_bounds')
     region = plan_region(dict(recipe.params), (h, w), bounds)
+    # Only probe oversized inputs. The region reader can map these or refuse
+    # them before decoding, even when the requested rectangle is tiny.
+    limit = image_io.REGION_DECODE_BYTES
+    if math.prod(info['shape']) * np.dtype(info['dtype']).itemsize > limit:
+        try:
+            owner = image_io.open_tiff_array(info, max_decode_bytes=limit)
+        except BufferError as error:
+            raise ValueError('recipe_decode') from error
+        image_io._close_mapping(owner)
     sha = _sha256(path, cancelled)
     if sha != item.get('sha256', sha) or revision != file_revision(path):
         raise ValueError('recipe_changed')

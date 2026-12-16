@@ -36,10 +36,10 @@ HEBREW = {
         'האריח שנבחר נפתח אוטומטית. פיקסלי המקור מוצגים לפי הגבולות השמורים ומסכת התקפות הפעילה.',
     'Choose processed or original tile pixels.': 'בחרו פיקסלים מעובדים או מקוריים של האריח.',
     'Original tiles do not match the saved partition.': 'אריחי המקור אינם תואמים לחלוקה השמורה.',
-    'Original pixels are unavailable. Restore the project source TIFF or its saved raw tiles.':
-        'פיקסלי המקור אינם זמינים. שחזרו את קובץ TIFF המקורי של הפרויקט או את אריחי המקור שנשמרו.',
-    'The source TIFF changed since preparation. Restore the matching source or prepare a new dataset.':
-        'קובץ TIFF המקורי השתנה מאז ההכנה. שחזרו את המקור המתאים או הכינו מערך חדש.',
+    'Original pixels are unavailable. Restore the project source image or its saved raw tiles.':
+        'פיקסלי המקור אינם זמינים. שחזרו את תמונת המקור של הפרויקט או את אריחי המקור שנשמרו.',
+    'The source image changed since preparation. Restore the matching source or prepare a new dataset.':
+        'קובץ המקור השתנה מאז ההכנה. שחזרו את המקור המתאים או הכינו מערך חדש.',
     'SAM worker failed: a request is already running.': 'בקשת SAM כבר פועלת. המתינו לתוצאה או לחצו על ביטול SAM.',
     'SAM worker failed: session ended unexpectedly.': 'תהליך העיבוד של SAM הסתיים במפתיע. בקשו הצעה נוספת.',
     'Use GPU environment': 'שימוש בסביבת GPU',
@@ -71,8 +71,8 @@ HEBREW = {
         'נבחרו משקולות מותקנות: {path}. פתחו אזור ובקשו הצעה.',
     'SAM request has an invalid structure.': 'מבנה בקשת SAM אינו תקין.',
     'SAM returned an invalid response.': 'SAM החזיר תשובה לא תקינה.',
-    'This TIFF needs a full decode larger than 64 MiB. Use an uncompressed TIFF or a prepared native tile.':
-        'קובץ TIFF זה דורש פענוח מלא של יותר מ־64 MiB. השתמשו ב־TIFF לא דחוס או באריח מקור מוכן.',
+    'This image needs a full decode larger than 64 MiB. Use an uncompressed TIFF or a prepared native tile.':
+        'קובץ זה דורש פענוח מלא של יותר מ־64 MiB. השתמשו ב־TIFF לא דחוס או באריח מקור מוכן.',
     'Training annotation editor': 'עורך תיוג לאימון',
     'Training annotation editor…': 'עורך תיוג לאימון…',
     'Channel': 'ערוץ', 'Plane': 'מישור', 'Width': 'רוחב', 'Height': 'גובה',
@@ -92,8 +92,8 @@ HEBREW = {
     'Save draft / reviewed annotations': 'שמירת טיוטה / תיוג שנבדק',
     'Reopen annotations…': 'פתיחת תיוג שמור…', 'Export reviewed set…': 'ייצוא הסט שנבדק…',
     'Publish reviewed masks to measurements': 'פרסום מסכות שנבדקו למדידות',
-    'Choose a TIFF or native tile and open a bounded region.':
-        'בחרו TIFF או אריח מקור ופתחו אזור מוגבל.',
+    'Choose an image or native tile and open a bounded region.':
+        'בחרו תמונה או אריח מקור ופתחו אזור מוגבל.',
     'Choose a native region with each side at most 4096 pixels.': 'בחרו אזור מקור שכל צלע בו עד 4096 פיקסלים.',
     'Restore the excluded tile before annotating it.': 'שחזרו את האריח שהוחרג לפני תיוגו.',
     'This native PNG exceeds 32 MP. Annotate a TIFF region instead.':

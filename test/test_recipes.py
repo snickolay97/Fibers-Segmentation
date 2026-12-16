@@ -1,4 +1,4 @@
-"""Portable recipe v1 on temporary registered synthetic TIFF sources only."""
+"""Portable recipe v1 on temporary registered synthetic images."""
 import csv
 import hashlib
 import json
@@ -8,8 +8,10 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
+from PIL import Image
 import tifffile
 
+from src import image_io
 from src.app_settings import PipelineCancelled
 from src.desktop import recipe_batch as batch
 from src.desktop.project import Project
@@ -87,6 +89,27 @@ class RecipeFixture(unittest.TestCase):
 
 
 class RecipeBatchTests(RecipeFixture):
+    def test_preflight_checks_full_decode_limit_before_reading_a_small_region(self):
+        rgb = self.root / 'rgb.png'
+        gray = self.root / 'gray16.png'
+        compressed = self.root / 'compressed.tif'
+        Image.fromarray(np.zeros((16, 32, 3), dtype=np.uint8)).save(rgb)
+        Image.fromarray(self.image[1]).save(gray)
+        tifffile.imwrite(compressed, self.image, photometric='minisblack',
+                         metadata={'axes': 'CYX'}, compression='deflate')
+        add_sources(self.project, [rgb, gray, compressed])
+        # 1024 bytes fit exactly for gray16. RGB and the TIFF series need more.
+        recipe = Recipe(bounds=(2, 2, 3, 3))
+        with patch.object(image_io, 'REGION_DECODE_BYTES', 1024):
+            with patch.object(image_io, '_read_still', side_effect=AssertionError), patch.object(
+                    tifffile.TiffPageSeries, 'asarray', side_effect=AssertionError):
+                plan = self._check(recipe)
+            self.assertEqual([s.error for s in plan.sources[-3:]], ['recipe_decode', '', 'recipe_decode'])
+            self.assertEqual(plan.sources[0].error, '')  # Uncompressed TIFF can be mapped.
+            self.assertEqual(self._prepare(plan, 0).pixels.shape, (1, 1))
+            self.assertEqual(self._prepare(plan, -2).pixels.shape, (1, 1))
+        self.assertEqual(list(self.out.iterdir()), [])
+
     def test_individual_xy_scales_original_low_bits_and_exact_review(self):
         plan = self._check()
         self.assertEqual([s.error for s in plan.sources], ['', '', '', 'recipe_channel'])

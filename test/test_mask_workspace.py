@@ -77,6 +77,86 @@ class MaskWorkspaceTests(unittest.TestCase):
         self.wait_until(lambda: m.editor is not None and m.editor.session is not None)
         return m.editor
 
+    def erase_in_tile_editor(self, *, notify=True):
+        from src.desktop.tile_edit import TileEdit
+        w = self.window
+        dataset, record = w.selected_dataset(), w.segmentation_review.record
+        context = w._tile_edit_context(dataset, record, 'native')
+        edit = TileEdit(Path(dataset['path']) / record['native_filename'], context)
+        self.assertTrue(edit.erase([(15, 15)], 3, 'erase'))
+        path = edit.save()
+        if notify:
+            context.session.confirm(context, path)
+
+    def test_same_tile_edit_reloads_validity_and_preserves_old_draft(self):
+        from src.desktop.training_annotations import AnnotationSession
+        e = self.wait_for_editor()
+        original = e.session
+        ident = e.create_contour([(12, 12), (26, 12), (26, 26), (12, 26)])
+        original.set_class(0)
+        e.confirm_object()
+        self.assertTrue(original.objects[ident]['mask'][15, 15])
+        self.erase_in_tile_editor()
+        self.wait_until(lambda: e.session is not None and e.session is not original)
+        self.assertTrue(e._active_image_matches())
+        self.assertFalse(e.session.valid[15, 15])
+        self.assertFalse(e.session.objects)
+        previous = AnnotationSession.load(original.saved_path)
+        self.assertIsNone(previous.context['active_edit'])
+        self.assertTrue(previous.objects[ident]['mask'][15, 15])
+        self.assertTrue(previous.objects[ident]['reviewed'])
+        e.gestures._apply_stroke('paint', [(15, 15)], 3, 10)
+        self.assertFalse(e.session.objects)
+
+    def test_same_tile_reload_waits_for_a_pending_split(self):
+        e = self.wait_for_editor()
+        original = e.session
+        e.create_contour([(12, 12), (26, 12), (26, 26), (12, 26)])
+        e._set_tool('split_markers')
+        e._place_split_marker((18, 18))
+        self.erase_in_tile_editor()
+        QTest.qWait(50)
+        self.assertIs(e.session, original)
+        self.assertIsNotNone(e._split_preview)
+        e.cancel_split.click()
+        self.wait_until(lambda: e.session is not None and e.session is not original)
+        self.assertTrue(e._active_image_matches())
+        self.assertFalse(e.session.valid[15, 15])
+
+    def test_same_tile_save_error_protects_old_draft_until_retry(self):
+        e = self.wait_for_editor()
+        original = e.session
+        ident = e.create_contour([(12, 12), (26, 12), (26, 26), (12, 26)])
+        with patch.object(original, 'save', side_effect=OSError('disk full')):
+            self.erase_in_tile_editor()
+            self.app.processEvents()
+            self.assertIs(e.session, original)
+            self.assertIn(ident, e.session.objects)
+            self.assertTrue(e.recovery_pending)
+            self.assertIn('disk full', e.status.text())
+            self.assertFalse(e.viewer.view.isEnabled())
+        e.retry_button.click()
+        self.wait_until(lambda: e.session is not None and e.session is not original)
+        self.assertTrue(e._active_image_matches())
+        self.assertFalse(e.session.valid[15, 15])
+        self.assertTrue(Path(original.saved_path).is_dir())
+
+    def test_region_export_rechecks_active_edit_after_choosing_destination(self):
+        e = self.wait_for_editor()
+        e.create_contour([(12, 12), (26, 12), (26, 26), (12, 26)])
+        e.session.set_class(0)
+        e.confirm_object()
+        destination = Path(self.window.project.workspace) / 'review'
+
+        def choose(*_):
+            # An edit has already been activated by the writer. Its UI signal is still queued.
+            self.erase_in_tile_editor(notify=False)
+            return str(destination)
+
+        with patch.object(QtWidgets.QFileDialog, 'getExistingDirectory', side_effect=choose):
+            e._export()
+        self.assertFalse((destination / 'Training_export_001').exists())
+
     def test_manual_first_and_continuous_draft_in_both_windows(self):
         w = self.window
         m = w.objects_page.masks

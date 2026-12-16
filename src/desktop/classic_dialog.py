@@ -29,7 +29,7 @@ def _task(parent, operation):
     except _FAILURES as error:
         message = ERRORS.get(str(error), 'Check the image, region and destination.')
         if isinstance(error, BufferError):
-            message = 'This TIFF needs a full decode larger than 64 MiB. Use an uncompressed TIFF or a prepared native tile.'
+            message = 'This image needs a full decode larger than 64 MiB. Use an uncompressed TIFF or a prepared native tile.'
         box = Q.QMessageBox(Q.QMessageBox.Icon.Warning, tr(TITLE), tr(message), parent=parent)
         box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         if str(error) not in ERRORS and not isinstance(error, BufferError):

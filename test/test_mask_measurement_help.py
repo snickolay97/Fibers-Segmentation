@@ -58,7 +58,8 @@ class MaskMeasurementHelpTests(unittest.TestCase):
                 text = self.plain()
                 for token in (selected, all_masks, deviation, skipped, 'geometry_only', 'rejected',
                               '3 × 4', '14 px', '5 px', 'n − 1', 'π²/16', '8R', 'uint16', 'measurements.csv',
-                              'measurements.xlsx', 'manifest.json', 'touches_source_edge', 'manual_added_px'):
+                              'measurements.xlsx', 'manifest.json', 'touches_source_edge', 'manual_added_px',
+                              'source_png', 'prepared_raw'):
                     self.assertIn(token, text)
                 for button in (panel.run_button, panel.open_button, panel.feret_button, panel.export_button):
                     self.assertIn(button.text(), text)
@@ -79,5 +80,5 @@ class MaskMeasurementHelpTests(unittest.TestCase):
             self.assertIn(('topic', 'microscopy_2d'), self.guide._nav_items)
             self.guide.open_topic('microscopy_2d')
             for token in ('objects.csv', 'extended_measurements.csv', 'touches_region_edge',
-                          'touches_source_edge', 'manifest.json'):
+                          'touches_source_edge', 'manifest.json', 'unprocessed_source_jpeg_digital_values'):
                 self.assertIn(token, self.plain())

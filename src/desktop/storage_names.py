@@ -3,6 +3,8 @@ from pathlib import Path
 import os
 import re
 
+from .dataset_trash import all_datasets
+
 
 def filesystem_path(path):
     """Use the extended Windows namespace for I/O in nested project directories."""
@@ -33,12 +35,29 @@ def unused_file(parent, name, occupied=()):
     raise OSError('No unused project filename is available')
 
 
-def version_path(parent, prefix):
-    """Plan a version name for a caller that publishes a staged directory."""
+def reserved_dataset_folders(project, parent):
+    """Keep recorded imports and preparation runs reserved even when missing.
+
+    A partial restore or an interrupted purge can leave the dataset record
+    without files. Several tile and raw folders may share one preparation run.
+    """
+    parent = Path(parent)
+    occupied = set()
+    for record in all_datasets(project):
+        for key in ('path', 'raw_path'):
+            if record.get(key):
+                path = Path(project.workspace) / record[key]
+                if parent in path.parents:
+                    occupied.add(parent / path.relative_to(parent).parts[0])
+    return occupied
+
+
+def version_path(parent, prefix, *, occupied=()):
+    """Skip existing directories and any paths reserved by project metadata."""
     parent = Path(parent)
     for index in range(1, 100000):
         path = parent / f'{readable_name(prefix)}_{index:03d}'
-        if not path.exists():
+        if path not in occupied and not path.exists():
             return path
     raise OSError('No unused project version is available')
 
@@ -62,7 +81,7 @@ def next_measurement_path(project, dataset):
         names = []
     # Multiple preparations of one image share a measurement directory. Their
     # active versions can still be recorded even when the folders are missing.
-    for record in project.datasets:
+    for record in all_datasets(project):
         if record.get('results_dir'):
             active = Path(record['results_dir'])
             if record is dataset or active.parent == parent:
@@ -75,12 +94,14 @@ def next_measurement_path(project, dataset):
     return parent / f'Measurement_{highest + 1:03d}'
 
 
-def new_version(parent, prefix):
+def new_version(parent, prefix, *, occupied=()):
     """Reserve a version atomically when the caller writes directly into it."""
     parent = Path(parent)
     parent.mkdir(parents=True, exist_ok=True)
     for index in range(1, 100000):
         path = parent / f'{readable_name(prefix)}_{index:03d}'
+        if path in occupied:
+            continue
         try:
             path.mkdir()
             return path

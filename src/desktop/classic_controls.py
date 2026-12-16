@@ -95,8 +95,12 @@ class ClassicControls(Q.QWidget):
         self.changed.emit()
 
     def parameters(self):
-        return {key: (widget.currentData() if key in CHOICES else widget.value()
-                      if key in LIMITS else widget.isChecked()) for key, widget in self.fields.items()}
+        params = {key: (widget.currentData() if key in CHOICES else widget.value()
+                        if key in LIMITS else widget.isChecked()) for key, widget in self.fields.items()}
+        # Keep unfinished manual edits in the controls, outside the active calculation.
+        if (self._binary or params['method'] != 'manual') and params['low'] > params['high']:
+            params.update(low=DEFAULTS['low'], high=DEFAULTS['high'])
+        return params
 
     def set_parameters(self, params):
         for key, value in validate_params(params).items():

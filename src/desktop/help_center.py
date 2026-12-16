@@ -91,6 +91,9 @@ _PROJECT_SELECTION = _t(
 TOPICS = {
     'getting_started': dict(title=_t('Getting started', 'Начало работы', 'צעדים ראשונים'), paragraphs=(
         _PROJECT_SELECTION,
+        _t('The main window title shows the SoLoData version. When running from source, use python app.py --version to check it without opening a project.',
+           'Версия SoLoData указана в заголовке главного окна. При запуске из исходников команда python app.py --version покажет версию без открытия проекта.',
+           'גרסת SoLoData מופיעה בכותרת החלון הראשי. בהפעלה מקוד המקור, הפקודה python app.py --version מציגה את הגרסה בלי לפתוח פרויקט.'),
         _t('SoLoData reopens the last project that was opened successfully. If it is missing, unreadable or locked, the application opens the default project and reports the reason. The launcher argument --project takes precedence.',
            'SoLoData открывает последний успешно открытый проект. Если файл недоступен или проект занят другим окном, приложение открывает проект по умолчанию и сообщает причину. Аргумент запуска --project имеет приоритет.',
            'SoLoData פותח את הפרויקט האחרון שנפתח בהצלחה. אם הקובץ חסר, אינו קריא או נעול, היישום פותח את פרויקט ברירת המחדל ומציג את הסיבה. לארגומנט ההפעלה --project יש עדיפות.'),
@@ -323,6 +326,9 @@ TOPICS = {
 }
 
 TOPICS['sources']['paragraphs'] += (
+    _t('New imports, preparations and measurements skip folder names reserved by datasets in the project or its trash, even if the folders are missing after an interrupted deletion.',
+       'При импорте, подготовке и измерении SoLoData пропускает имена папок наборов из проекта и корзины, даже если после прерванного удаления папок уже нет на диске.',
+       'בייבוא, בהכנה ובמדידה, SoLoData מדלגת על שמות תיקיות השמורים למערכים בפרויקט או בסל המחזור, גם אם התיקיות כבר אינן בכונן עקב מחיקה שנקטעה.'),
     _t('The Status column shows dataset numbers for each prepared image. Compare automatic boundary protection and dates in the selector. Hover to see the path. To remove one version, choose ••• → Delete dataset…, check the path and saved annotations, then choose Move to trash. The list is renumbered. Files stay on disk.',
        'В столбце «Статус» видны номера наборов для каждого подготовленного снимка. Сравните режим автозащиты границ и даты в списке «Набор». Наведите указатель на название, чтобы увидеть путь. Чтобы убрать одну версию, выберите ••• → Удалить набор…, проверьте путь и сохранённые разметки и нажмите «В корзину». Номера обновятся. Файлы останутся на диске.',
        'בעמודת המצב מופיעים מספרי המערכים לכל תמונה שהוכנה. השוו בין הגרסאות לפי ההגנה האוטומטית על הגבולות והתאריך. הציבו את הסמן על השם להצגת הנתיב. להסרת גרסה בחרו ••• ← הסרת מערך…, בדקו את הנתיב ואת הסימונים השמורים ובחרו בהעברה לסל המחזור. המספור יתעדכן והקבצים יישארו בכונן.'),

@@ -1,4 +1,5 @@
 """Stateful icons and accents for the manual and SAM annotation tools."""
+from src.default_settings import APPEARANCE_DEFAULTS
 from .button_colors import DARK, LIGHT, NEUTRAL_DARK, NEUTRAL_LIGHT
 from .qt import QtCore, QtGui, QtWidgets
 
@@ -47,7 +48,7 @@ class AnnotationToolStyle(QtCore.QObject):
         host = strip
         while host is not None and host.property('buttonColors') is None:
             host = host.parentWidget()
-        colors = host is None or host.property('buttonColors')
+        colors = APPEARANCE_DEFAULTS['button_colors'] if host is None else host.property('buttonColors')
         dark = strip.palette().color(QtGui.QPalette.ColorRole.Window).lightness() < 128
         if (dark, colors) == self._theme:
             return

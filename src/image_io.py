@@ -6,6 +6,7 @@ import tifffile
 
 STILL_FORMATS = {'.png': 'PNG', '.jpg': 'JPEG', '.jpeg': 'JPEG', '.bmp': 'BMP', '.webp': 'WEBP'}
 SOURCE_SUFFIXES = ('.tif', '.tiff', *STILL_FORMATS)
+REGION_DECODE_BYTES = 64 * 1024**2
 
 
 def _still_layout(source):
@@ -320,7 +321,7 @@ def read_tiff_overview(path, channel, plane, maximum):
 
 def read_tiff_region(path, channel, plane, bounds, *, size=None, binary=False):
     """Read native pixels, or render the requested rectangle on a smaller grid."""
-    raw, owner = _select(path, channel, plane, max_decode_bytes=64 * 1024**2)
+    raw, owner = _select(path, channel, plane, max_decode_bytes=REGION_DECODE_BYTES)
     try:
         height, width = raw.shape
         x0, y0, x1, y1 = bounds

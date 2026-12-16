@@ -1,4 +1,5 @@
 """Import and process synthetic stills through the same paths as project TIFFs."""
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -19,13 +20,38 @@ from src.image_io import inspect_tiff, load_tiff_channel, open_tiff_array, read_
 
 class SourceFormatTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
+        # Keep nested annotation paths below the Windows path-length limit.
+        tmp = tempfile.TemporaryDirectory(dir=Path.cwd())
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         settings = PipelineSettings(target_size=64, overview_size=90, enable_bilateral=False,
                                     enable_tophat=False, enable_gamma=False)
         self.project = Project.create(self.root / 'project.json', settings=settings.to_dict(),
                                       calibration_mode='auto')
+
+    def test_microscopy_export_identifies_the_original_format_even_with_a_tiff_crop(self):
+        from src.desktop.microscopy_measurements import export_microscopy_measurements
+        from src.desktop.training_annotations import AnnotationSession
+        from src.desktop.training_editor import read_annotation_region
+
+        for ext, tag in (('jpg', 'jpeg'), ('jpeg', 'jpeg'), ('PNG', 'png'), ('bmp', 'bmp'),
+                         ('webp', 'webp'), ('tif', 'tiff')):
+            with self.subTest(extension=ext):
+                path = self.root / ('sample.' + ext)
+                Image.new('L', (16, 16), 100).save(path, lossless=True)
+                source, = service.add_sources(self.project, [path])
+                target = dict(kind='source', id=source['id'])
+                image, valid, context = read_annotation_region(
+                    self.project, target, 0, 0, (3, 2, 9, 8), microscopy=True)
+                session = AnnotationSession(image, valid, context)
+                session.create_object(mask=valid.copy())
+                session.confirm_shape()
+                result = export_microscopy_measurements(session, self.root, {}, project=self.project)
+                folder = Path(result['path'])
+                self.assertTrue((folder / 'image.tif').is_file())
+                manifest = json.loads((folder / 'manifest.json').read_bytes())
+                self.assertEqual(manifest['source_sha256'], source['sha256'])
+                self.assertEqual(manifest['intensity'], f'unprocessed_source_{tag}_digital_values')
 
     def test_rgb_stills_keep_original_bytes_channels_and_uncalibrated_grid(self):
         files = []
@@ -77,6 +103,51 @@ class SourceFormatTests(unittest.TestCase):
         rows, _ = measure_rois(source['path'], 0, [roi], [0], source_sha256=source['sha256'])
         self.assertEqual(rows[0]['intensity_mean'], image[1, 2])
         self.assertEqual(service.preview(self.project, source_id=source['id'])['status'], 'completed')
+
+    def prepare_png_tile(self):
+        image = np.zeros((64, 64), dtype=np.uint16)
+        image[10:20, 12:24] = 52737
+        path = self.root / 'original.png'
+        Image.fromarray(image).save(path)
+        service.add_sources(self.project, [path])
+        report = service.prepare(self.project, settings=dict(self.project.settings,
+                                  save_raw_tiles=False, min_sub_object_area=1))
+        return self.project.get_dataset(report['datasets'][0])
+
+    def test_mask_measurements_identify_direct_png_pixels(self):
+        from src.desktop.mask_measurements import measure_masks, read_report
+
+        dataset = self.prepare_png_tile()
+        service.extract(self.project, dataset['id'], labels_mode='auto')
+        measure_masks(self.project, dataset['id'], dataset['measurement_signature'], ['intensity_mean'])
+        row, = read_report(self.project, dataset)['rows']
+        self.assertEqual(row['intensity_mean'], 52737)
+        self.assertEqual(row['provenance']['storage'], 'source_png')
+
+    def test_original_png_tile_reopens_an_unchanged_legacy_draft(self):
+        from src.desktop.training_annotations import AnnotationSession, StaleAnnotationError, reopen_active
+        from src.desktop.training_editor import read_annotation_region
+        from src.desktop.training_navigation import restored_region
+
+        dataset = self.prepare_png_tile()
+        record = service.tile_records(dataset)[0]
+        target = dict(kind='tile', id=dataset['id'], tile_name=record['filename'], pixel_source='original')
+        h, w = record['transform']['native_crop_shape']
+        image, valid, context = read_annotation_region(self.project, target, 0, 0, [0, 0, w, h])
+        legacy = AnnotationSession(image, valid, dict(context, original_storage='source_tiff'))
+        obj = legacy.create_object(mask=image > 0)
+        folder = legacy.save(self.project)
+        original = (folder / 'annotation.json').read_bytes()
+        for draft in (reopen_active(self.project, folder),
+                      restored_region(self.project, image, valid, context, strict=True)[-1]):
+            draft.require_current_draft()
+            self.assertEqual(draft.image_fingerprint, legacy.image_fingerprint)
+            np.testing.assert_array_equal(draft.objects[obj]['mask'], image > 0)
+        self.assertEqual((folder / 'annotation.json').read_bytes(), original)
+        self.assertEqual(context['original_storage'], 'source_png')
+        for storage in ('source_jpeg', 'prepared_raw'):
+            with self.subTest(storage=storage), self.assertRaises(StaleAnnotationError):
+                AnnotationSession.load(folder, image, valid, dict(context, original_storage=storage))
 
     def test_png_16_bit_rgba_is_not_reduced_or_composited(self):
         path = self.root / 'rgba.png'

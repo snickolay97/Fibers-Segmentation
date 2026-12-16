@@ -24,6 +24,7 @@ from .image_controls import size_action, tool_icon
 from .object_classifier import ObjectClassifier
 from .object_review import ObjectReviewGallery
 from .workspace import DockWorkspace
+from src import __version__
 from src.app_settings import PipelineSettings, search_window_end_range, straight_shift_limits
 from src.default_settings import FACTORY_DEFAULTS, STRAIGHT_SHIFT_FIELDS, TIFF_VIEW_DEFAULTS, TILE_VIEW_DEFAULTS
 from src.image_io import SOURCE_SUFFIXES, fit_image_size
@@ -47,7 +48,7 @@ from .editor_sessions import EditorSession, confirm_tile, prepare_transition, re
 from .image_ruler import measurement_ruler_scale, tile_ruler_scale
 from .editor_preferences import read_factory_profile, read_profile, write_factory_profile, write_profile
 from .settings_dialog import SettingsDialog
-from .button_colors import action_stylesheet
+from .button_colors import action_stylesheet, button_colors_enabled
 from .sam_prompt_style import AnnotationToolStyle
 from .database_dialog import DatabaseDialog
 from .project_archive import restore_project_archive, save_project_archive
@@ -1925,7 +1926,7 @@ class MainWindow(QtWidgets.QMainWindow):
         button.setText(label if wanted <= available else '')
 
     def _apply_theme(self):
-        colors = self.preferences.value('appearance/button_colors', True, type=bool)
+        colors = button_colors_enabled(self.preferences)
         self.setProperty('buttonColors', colors)
         if self._dark:
             bg, surface, text, muted = '#171d26', '#1f2732', '#eef1f5', '#afbac9'
@@ -2134,7 +2135,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if self.source_table.item(row, 0) is not None
         }
         title = tr(self.project.name) if self._project_selected else tr('No project selected')
-        self.setWindowTitle(f"{title} — SoLoData")
+        self.setWindowTitle(f"{title} — SoLoData {__version__}")
         self.project_name.setText(title)
         self.project_name.setToolTip(f"{title}\n{self.project.path}")
         self.project_prompt.setVisible(not self._project_selected)

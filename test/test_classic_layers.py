@@ -12,6 +12,7 @@ from skimage import filters
 from src.app_settings import PipelineCancelled, PipelineSettings
 from src.classic_layers import DEFAULTS, plan_region, run_classic, validate_params
 from src.desktop import classic_io, service
+from src.desktop.microscopy_import import MicroscopyImportError, _read_instance_map
 from src.desktop.project import Project
 from src.tile_edits import file_sha256
 
@@ -135,6 +136,23 @@ class LayerFilesTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(dir=Path.cwd())
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+
+    def test_one_bit_binary_tiff_keeps_grid_and_is_not_an_instance_map(self):
+        path = self.root/'binary.tif'
+        mask = np.eye(7, 13, dtype=bool)
+        mask[0, -1] = True
+        tifffile.imwrite(path, mask, photometric='minisblack')
+        with tifffile.TiffFile(path) as tif:
+            self.assertEqual(tif.pages[0].bitspersample, 1)
+        with self.assertRaises(MicroscopyImportError):
+            _read_instance_map(path, mask.shape)
+        valid = np.ones_like(mask)
+        loaded, digest = classic_io.load_binary(path, valid)
+        np.testing.assert_array_equal(loaded, mask)
+        self.assertEqual(digest, file_sha256(path))
+        valid[0, -1] = False
+        with self.assertRaisesRegex(ValueError, 'classic_binary'):
+            classic_io.load_binary(path, valid)
 
     def test_export_is_complete_versioned_cancellable_and_lossless(self):
         image = np.array([[0, 12, 65, 580], [256, 511, 512, 65535]], np.uint16)

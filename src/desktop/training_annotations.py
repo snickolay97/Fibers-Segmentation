@@ -18,6 +18,7 @@ import tifffile
 
 from src.object_classes import OBJECT_CLASS_CATALOG, CLASS_CATALOG_VERSION
 from src.default_settings import ANNOTATION_DEFAULTS
+from src.image_io import STILL_FORMATS
 from .i18n import tr, register_translations
 from .project import atomic_json, timestamp
 from .project_ownership import has_project_marker, require_owned_path
@@ -78,6 +79,19 @@ register_translations({key: values[0] for key, values in _MICROSCOPY_TEXT.items(
                       hebrew={key: values[1] for key, values in _MICROSCOPY_TEXT.items()})
 
 
+def _fingerprint_context(context):
+    """Keep the v1 identity of direct source tiles, once all labelled source_tiff.
+
+    Only the format matching the source path aliases the old label. A raw tile,
+    a different format or a changed path must still invalidate the draft.
+    """
+    if context.get('pixel_source') == 'original' and isinstance(context.get('image_path'), str):
+        fmt = STILL_FORMATS.get(Path(context['image_path']).suffix.lower())
+        if fmt and context.get('original_storage') == 'source_' + fmt.lower():
+            return dict(context, original_storage='source_tiff')
+    return context
+
+
 def image_fingerprint(image, valid, context):
     """Bind a draft to actual pixels, ownership and its acquisition coordinates."""
     digest = hashlib.sha256()
@@ -85,7 +99,7 @@ def image_fingerprint(image, valid, context):
     digest.update(np.asarray(image.shape, dtype=np.int64).tobytes())
     digest.update(np.ascontiguousarray(image).tobytes())
     digest.update(np.packbits(valid).tobytes())
-    digest.update(json.dumps(context, sort_keys=True, ensure_ascii=False).encode('utf8'))
+    digest.update(json.dumps(_fingerprint_context(context), sort_keys=True, ensure_ascii=False).encode('utf8'))
     return digest.hexdigest()
 
 
@@ -171,7 +185,7 @@ def _matches_relocated_context(previous, active, roots, workspace):
             if revision in previous:
                 expected[revision] = active[revision]
         else:
-            if expected == active:
+            if _fingerprint_context(expected) == _fingerprint_context(active):
                 return True
     return False
 

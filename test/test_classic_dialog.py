@@ -122,6 +122,34 @@ class ClassicDialogTests(unittest.TestCase):
                 self.assertFalse(dialog.export.isEnabled())
                 dialog.close()
 
+    def test_inactive_manual_range_cannot_block_automatic_or_binary_layers(self):
+        from src.classic_layers import run_classic
+        from src.desktop.recipe_format import Recipe
+
+        dialog = self.dialog()
+        controls = dialog.controls
+        controls.set_parameters(dict(method='manual', low=200))
+        controls.fields['high'].setValue(100)
+        method = controls.fields['method']
+        for binary in (False, True):
+            with self.subTest(binary=binary):
+                method.setCurrentIndex(method.findData('manual' if binary else 'otsu'))
+                controls.set_binary(binary)
+                self.assertFalse(controls.fields['low'].isEnabled())
+                mask = dialog.pixels > 300 if binary else None
+                result = run_classic(dialog.pixels, controls.parameters(), binary=mask)
+                if binary:
+                    np.testing.assert_array_equal(result.mask, mask)
+                else:
+                    self.assertIsNotNone(result.summary['cutoff'])
+                controls.set_binary(False)
+                method.setCurrentIndex(method.findData('manual'))
+                self.assertEqual((controls.fields['low'].value(), controls.fields['high'].value()), (200, 100))
+                with self.assertRaisesRegex(ValueError, 'classic_range'):
+                    run_classic(dialog.pixels, controls.parameters())
+        with self.assertRaisesRegex(ValueError, 'classic_range'):
+            Recipe(dict(method='otsu', low=200, high=100))
+
     def test_switch_to_binary_and_back_never_reuses_a_previous_result(self):
         dialog = self.dialog()
         dialog._calculate()

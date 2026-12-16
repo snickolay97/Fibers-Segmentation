@@ -191,7 +191,11 @@ class MaskWorkspace(QtWidgets.QWidget):
                 'No active tiles with native pixels. Check the dataset on the Tiles page.'), 'Go to Tiles')
             return
         if self.editor is not None:
-            if self.editor.current_tile_name != record['filename'] and not self.editor.select_tile(record['filename']):
+            if self.editor.current_tile_name == record['filename']:
+                if not self.editor.sync_tile_version(record.get('edit_reference')):
+                    # A gesture or a running export still owns the previous draft.
+                    self._sync.start(250)
+            elif not self.editor.select_tile(record['filename']):
                 self._tile_changed(self.editor.current_tile_name)
             return
         from .training_editor import TrainingEditor
@@ -205,6 +209,8 @@ class MaskWorkspace(QtWidgets.QWidget):
         editor.setProperty('helpKey', 'mask_start')
         editor._help_shortcut.setEnabled(False)
         editor.tileChanged.connect(self._tile_changed)
+        # An edit can become active while the previous region is being read.
+        editor.regionOpened.connect(self.schedule)
         editor.published.connect(self._published)
         self.body.addWidget(editor, 1)
         self.empty.hide()
