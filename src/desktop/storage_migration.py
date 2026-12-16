@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 
+from .dataset_trash import all_datasets
 from .project import atomic_json, timestamp
 from .storage_names import readable_name, unused_file, version_path, new_version
 
@@ -105,7 +106,8 @@ def migrate_storage_names(project):
         if path.is_dir() and _UUID.fullmatch(path.name):
             add(path, destination(previews/preview_name, 'Preview'))
 
-    by_id = {dataset['id']:dataset for dataset in project.datasets}
+    datasets = all_datasets(project)
+    by_id = {dataset['id']:dataset for dataset in datasets}
     for stage, prefix in (('annotations','Labels'), ('measurements','Measurement')):
         parent = root/stage
         for folder in sorted(parent.iterdir()) if parent.exists() else []:
@@ -149,7 +151,7 @@ def migrate_storage_names(project):
                 if key in preview:
                     preview[key] = _mapped(preview[key], moves)
         from .service import fingerprint
-        for dataset in project.datasets:
+        for dataset in datasets:
             for key in ('path','raw_path','source_path','labels_dir','results_dir','last_csv'):
                 if dataset.get(key):
                     dataset[key] = _mapped(dataset[key], moves)

@@ -14,6 +14,7 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 from src.app_settings import PipelineCancelled
 from src.partition_geometry import dataset_path, png_shape, validate_dataset
 from src.tile_edits import tile_edit_signature
+from .dataset_trash import all_datasets
 from .i18n import register_translations, tr
 from .label_database import DATABASE_FILENAME, STORAGE_FILENAME, LabelDatabase
 from .object_labels import load_object_labels
@@ -162,7 +163,7 @@ def _validate_locations(project):
         if isinstance(preview, dict):
             for key in PREVIEW_PATHS:
                 check(preview.get(key))
-    for dataset in project.datasets:
+    for dataset in all_datasets(project):
         unfinished = is_unfinished_preparation(dataset)
         for key in DATASET_PATHS:
             if unfinished and key in ('path', 'raw_path'):
@@ -195,7 +196,7 @@ def _validate_project(project, filenames, cancelled):
     for source in project.sources:
         _check_cancel(cancelled)
         inspect_tiff(source['path'])
-    for dataset in project.datasets:
+    for dataset in all_datasets(project):
         _check_cancel(cancelled)
         if not is_unfinished_preparation(dataset):
             for key in ('path', 'raw_path'):

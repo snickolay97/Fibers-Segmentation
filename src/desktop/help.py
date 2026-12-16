@@ -99,11 +99,11 @@ _HELP = {
         "Minimum width in source pixels for an obstacle-free straight slicing corridor. Protected components are kept whole after boundary proposals are assigned. It is not a minimum fiber width.",
         "Минимальная ширина свободного прямого коридора нарезки в исходных пикселях. Защищённые компоненты сохраняются целиком после распределения предложенных границ. Это не минимальная толщина волокна."),
     "dataset": (
-        "The active prepared tile dataset for review, annotations and measurements. Raw TIFFs appear in Data. Prepare TIFFs or open a previously prepared dataset folder. Different runs keep distinct identifiers.",
-        "Активный подготовленный набор для проверки, разметки и измерений. Исходные TIFF находятся в разделе «Данные». Подготовьте TIFF или откройте папку ранее подготовленного набора. У запусков разные идентификаторы."),
+        "Choose a prepared version for review, annotation and measurement. One image can have several versions. Hover for the path. Use ••• to open the folder, move a dataset to the project trash or restore it. Files stay on disk.",
+        "Выберите версию нарезки для проверки, разметки и измерений. У одного снимка может быть несколько версий. Наведите указатель на название, чтобы увидеть путь. Через меню ••• можно открыть папку, убрать набор в корзину проекта или восстановить его. Файлы останутся на диске."),
     "open_tiles": (
-        "Open one dataset folder, for example synthetic_sample, containing model tile PNGs plus native/, valid_masks/ and overview/*.json. Do not choose the parent directory containing many datasets. Reuses saved tiles and skips filtering/slicing.",
-        "Откройте папку конкретного набора, например synthetic_sample, с модельными PNG и native/, valid_masks/, overview/*.json. Не выбирайте общую папку нескольких наборов. Использует сохранённые тайлы, минуя фильтрацию и нарезку."),
+        "The picker starts in the selected dataset folder or falls back to the project folder. Choose a single dataset with model PNGs, native/, valid_masks/ and overview/*.json to reuse prepared tiles. To browse files directly, choose ••• → Open dataset folder.",
+        "Окно выбора откроется в папке выбранного набора. Если она недоступна, откроется папка проекта. Для подключения тайлов выберите один набор с модельными PNG, native/, valid_masks/ и overview/*.json. Для просмотра файлов нажмите ••• → Открыть папку набора."),
     "source_selection": (
         "Checked TIFF rows form the processing batch. Selecting a row only chooses the preview image; it does not change the checkboxes. Multiple TIFFs must support the selected channel and plane.",
         "TIFF с галочками составляют пакет обработки. Выделение строки выбирает только изображение для предпросмотра и не меняет галочки. Выбранный канал и плоскость должны существовать во всех TIFF пакета."),

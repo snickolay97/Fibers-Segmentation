@@ -3,6 +3,7 @@ import hashlib
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
+from .dataset_trash import removed_datasets
 from .i18n import register_translations, tr
 from .storage_names import new_version
 
@@ -91,6 +92,9 @@ def _records(project):
 
 def apply_relocation(project, saved, raw):
     """Adjust only recognized active locators, before any scientific reads."""
+    # Validate saved trash even at the original location, before a subsequent
+    # save could commit a new root while leaving its hidden paths behind.
+    hidden = removed_datasets(project)
     actual = Path(project.workspace)
     old_root = _absolute(saved.get('workspace'))
     if old_root is None and _absolute(saved.get('path')) is not None:
@@ -122,6 +126,9 @@ def apply_relocation(project, saved, raw):
     for index, dataset in enumerate(project.datasets):
         for key in DATASET_PATHS:
             update(dataset, key, f'datasets[{index}].{key}')
+    for index, dataset in enumerate(hidden):
+        for key in DATASET_PATHS:
+            update(dataset, key, f'dataset_trash.items[{index}].dataset.{key}')
     project._pending_relocation = dict(old_root=str(old_root), new_root=str(actual),
         path_count=len(changed), original_json_sha256=hashlib.sha256(raw).hexdigest())
     project._relocation_original_json = raw

@@ -24,6 +24,9 @@ _TEXT = {
     'Command': ('Команда', 'פקודה'),
     'Workspace': ('Раздел', 'סביבת עבודה'),
     'Command description': ('Описание команды', 'תיאור הפקודה'),
+    'Drag the header divider to resize. Double-click it to fit.': (
+        'Перетащите границу заголовка для изменения ширины. Двойной щелчок подберёт ширину.',
+        'גררו את הגבול בין הכותרות לשינוי הרוחב. לחיצה כפולה תתאים את הרוחב לתוכן.'),
     'No commands found. Try another term.': (
         'Команд не найдено. Измените запрос.', 'לא נמצאו פקודות. נסו מונח אחר.'),
     'Add a source image on the Data page.': (
@@ -202,8 +205,22 @@ class SoLoImage(Q.QWidget):
         self.table.setSelectionBehavior(Q.QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(Q.QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(Q.QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.horizontalHeader().setSectionResizeMode(Q.QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(2, Q.QHeaderView.ResizeMode.Stretch)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(Q.QHeaderView.ResizeMode.Interactive)
+        header.setMinimumSectionSize(72)
+        header.resizeSection(2, 240)
+        header.setStretchLastSection(True)
+        for column in (0, 1):
+            self.table.horizontalHeaderItem(column).setToolTip(
+                tr('Drag the header divider to resize. Double-click it to fit.'))
+        self._widths = {}
+        self._fitting = False
+        header.sectionResized.connect(self._remember_width)
+        self.table.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        self.table.verticalScrollBar().setAccessibleName(tr('Image tools'))
+        self.query.installEventFilter(self)
+        self.table.installEventFilter(self)
+        self._scroll_style = None
         body.addWidget(self.table, 1)
         footer = Q.QHBoxLayout()
         self.status = host._note('')
@@ -224,23 +241,105 @@ class SoLoImage(Q.QWidget):
         self.guide.clicked.connect(lambda: host.show_help(self.table.property('helpKey')))
         self.matches = []
         self._context = None
+        self._pending_scroll = None
         self._search()
+
+    def _remember_width(self, column, old, width):
+        if column < 2 and not self._fitting and old > 0:
+            self._widths[column] = width
+
+    def _fit_columns(self):
+        # Ignore the filtered subset when deciding initial sizes. Manual widths
+        # remain in effect across project refreshes and language rebuilds.
+        self._fitting = True
+        try:
+            for column in (0, 1):
+                if column in self._widths:
+                    self.table.setColumnWidth(column, self._widths[column])
+                elif not self.query.text():
+                    self.table.resizeColumnToContents(column)
+        finally:
+            self._fitting = False
+
+    def _style_scrollbar(self):
+        dark = self.host._dark
+        if dark == self._scroll_style:
+            return
+        self._scroll_style = dark
+        track, grip, hover = (('#20323e', '#89b2ce', '#77d6c5') if dark else
+                              ('#e4ecf2', '#526f86', '#116c62'))
+        self.table.verticalScrollBar().setStyleSheet(f"""
+            QScrollBar:vertical {{ background: {track}; width: 18px; margin: 0; }}
+            QScrollBar::handle:vertical {{ background: {grip}; min-height: 28px;
+                border-radius: 6px; margin: 3px; }}
+            QScrollBar::handle:vertical:hover {{ background: {hover}; }}
+            QScrollBar::handle:vertical:disabled {{ background: transparent; }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
+        """)
+
+    def eventFilter(self, watched, event):
+        if event.type() == QtCore.QEvent.Type.KeyPress and self.matches:
+            key = QtCore.Qt.Key
+            modifiers = QtCore.Qt.KeyboardModifier
+            plain = event.modifiers() == modifiers.NoModifier
+            current = self.table.currentRow()
+            target = None
+            if watched is self.query and plain:
+                step = max(1, self.table.viewport().height() // max(1, self.table.rowHeight(0)))
+                delta = {key.Key_Up: -1, key.Key_Down: 1, key.Key_PageUp: -step, key.Key_PageDown: step}
+                if event.key() in delta:
+                    target = current + delta[event.key()]
+            # Keep ordinary Home and End for editing the search text.
+            if ((watched is self.table and plain)
+                    or (watched is self.query and event.modifiers() == modifiers.ControlModifier)):
+                target = {key.Key_Home: 0, key.Key_End: len(self.matches)-1}.get(event.key(), target)
+            if target is not None:
+                row = max(0, min(target, len(self.matches)-1))
+                self.table.setCurrentCell(row, 0)
+                self.table.scrollToItem(self.table.item(row, 0))
+                return True
+        return super().eventFilter(watched, event)
 
     def _source(self):
         ident = self.source.currentData()
         return next((s for s in self.host.project.sources if s.get('id') == ident), None)
 
     def capture(self):
-        return self.source.currentData(), self.channel.value(), self.plane.value(), self.query.text()
+        command = self._command()
+        return (self.source.currentData(), self.channel.value(), self.plane.value(), self.query.text(),
+                dict(self._widths), command.key if command else None, self._pending_scroll or self._scroll_position())
 
     def restore(self, state):
-        source, channel, plane, query = state
+        source, channel, plane, query, self._widths, key, position = state
         self.refresh()
         if source is not None and self.source.findData(source) >= 0:
             self.source.setCurrentIndex(self.source.findData(source))
             self.channel.setValue(channel)
             self.plane.setValue(plane)
         self.query.setText(query)
+        for row, command in enumerate(self.matches):
+            if command.key == key:
+                self.table.setCurrentCell(row, 0)
+                break
+        self._pending_scroll = position
+        if self.isVisible():
+            self._restore_scroll()
+
+    def _scroll_position(self):
+        return (self.table.horizontalScrollBar().value(), self.table.verticalScrollBar().value())
+
+    def _restore_scroll(self):
+        if self._pending_scroll is not None:
+            x, y = self._pending_scroll
+            self._pending_scroll = None
+            self.table.doItemsLayout()
+            self.table.horizontalScrollBar().setValue(x)
+            self.table.verticalScrollBar().setValue(y)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._restore_scroll()
 
     def refresh(self):
         host = self.host
@@ -308,6 +407,9 @@ class SoLoImage(Q.QWidget):
 
     def _search(self, *_):
         previous = self._command()
+        position = self._scroll_position()
+        self._style_scrollbar()
+        old = self.matches
         self.matches = [c for c in COMMANDS if c.matches(self.query.text())]
         with QtCore.QSignalBlocker(self.table):
             self.table.setRowCount(len(self.matches))
@@ -319,10 +421,17 @@ class SoLoImage(Q.QWidget):
                         item.setIcon(tool_icon(self.table, 'help' if reason else 'forward'))
                     if reason:
                         item.setForeground(self.status.palette().windowText())
-                    item.setToolTip(tr(command.purpose) + ('\n' + reason if reason else ''))
+                    tooltip = [text, tr(command.purpose), reason]
+                    item.setToolTip('\n'.join(dict.fromkeys(filter(None, tooltip))))
                     self.table.setItem(row, col, item)
             if self.matches:
                 self.table.setCurrentCell(self.matches.index(previous) if previous in self.matches else 0, 0)
+        self._fit_columns()
+        if previous and old == self.matches:
+            self.table.horizontalScrollBar().setValue(position[0])
+            self.table.verticalScrollBar().setValue(position[1])
+        elif self.matches:
+            self.table.scrollToItem(self.table.currentItem())
         self._selection()
 
     def _selection(self, *_):

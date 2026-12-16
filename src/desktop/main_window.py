@@ -29,6 +29,7 @@ from src.default_settings import FACTORY_DEFAULTS, STRAIGHT_SHIFT_FIELDS, TIFF_V
 from src.image_io import SOURCE_SUFFIXES, fit_image_size
 from .settings_safety import recover_project_settings
 from .project_display import dataset_display_name, source_display_name
+from .dataset_controls import DatasetActions, dataset_choices, source_links, linked_status
 from .help_center import HelpCenter
 from .parameter_reference import parameter_entry
 from .model_evaluation_ui import ModelEvaluationPage
@@ -768,20 +769,25 @@ class MainWindow(QtWidgets.QMainWindow):
         heading.addWidget(dataset_label)
         self.dataset_combo = QtWidgets.QComboBox()
         self.dataset_combo.setMinimumWidth(205)
-        self.dataset_combo.setMaximumWidth(380)
-        self.dataset_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.dataset_combo.setMinimumContentsLength(21)
+        self.dataset_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.dataset_combo.setMinimumContentsLength(30)
         self.dataset_combo.setPlaceholderText(tr("No prepared datasets"))
         attach_help(self.dataset_combo, "dataset")
+        dataset_label.setBuddy(self.dataset_combo)
         self.dataset_combo.currentIndexChanged.connect(self._dataset_changed)
         heading.addWidget(self.dataset_combo)
+        self.dataset_actions = DatasetActions(self)
+        heading.addWidget(self.dataset_actions)
+        project_menu.addMenu(self.dataset_actions.menu())
         dataset_help = help_label("dataset")
         heading.addWidget(dataset_help)
         open_tiles = self._button(tr("Открыть тайлы…"), self.connect_dataset)
         attach_help(open_tiles, "open_tiles")
         heading.addWidget(open_tiles)
         self.open_tiles_in_header = open_tiles
-        self._dataset_heading = (dataset_label, self.dataset_combo, dataset_help)
+        self.open_tiles_in_header.setAccessibleName(tr('Открыть тайлы…'))
+        self._heading_layout = heading
+        self._dataset_heading = (dataset_label, self.dataset_combo, self.dataset_actions, dataset_help)
         heading.addWidget(self.panels_button)
         content_layout.addLayout(heading)
         self.dataset_status = self._note(tr("Добавьте изображения или подключите готовую нарезку"))
@@ -1891,6 +1897,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 for widget in self._dataset_heading:
                     widget.show()
             self.open_tiles_in_header.setVisible(row not in (0, MODELS))
+            self._fit_dataset_heading()
             self.dataset_status.setVisible(row not in (0, OBJECTS, MODELS))
             if row == 1:
                 self._request_quick_preview()
@@ -1904,6 +1911,18 @@ class MainWindow(QtWidgets.QMainWindow):
                     self._dataset_changed()
                 else:
                     QtCore.QTimer.singleShot(0, self._check_black_tiles_automatically)
+
+    def _fit_dataset_heading(self):
+        """Give the selected name priority over the redundant folder button caption."""
+        button = self.open_tiles_in_header
+        if button.isHidden():
+            return
+        label = button.accessibleName()
+        wanted = self._heading_layout.sizeHint().width()
+        if not button.text():
+            wanted += button.fontMetrics().horizontalAdvance(label) + 6
+        available = self.dataset_combo.parentWidget().contentsRect().width()
+        button.setText(label if wanted <= available else '')
 
     def _apply_theme(self):
         colors = self.preferences.value('appearance/button_colors', True, type=bool)
@@ -2045,10 +2064,12 @@ class MainWindow(QtWidgets.QMainWindow):
             factor = scale / self._ui_scale
             self._ui_scale = scale
             self._apply_theme()
+            self.source_table.resizeColumnsToContents()
             editor = self.objects_page.masks.editor
             if editor is not None:
                 editor.update_embedded_scale(scale)
             self._resize_tile_actions(factor)
+        self._fit_dataset_heading()
 
     def _resize_tile_actions(self, factor):
         if factor != 1:
@@ -2101,8 +2122,9 @@ class MainWindow(QtWidgets.QMainWindow):
         enabled = self._project_selected and not self._busy and not self._reload_required
         for button in (self.add_images_button, self.open_tiles_button, self.open_tiles_in_header):
             button.setEnabled(enabled)
+        self.dataset_actions.sync()
 
-    def refresh_project(self, *, preserve_overview=False):
+    def refresh_project(self, *, preserve_overview=False, preserve_settings=False):
         """Rebuild selectors from persisted state while retaining source checks by ID."""
         self._refreshing = True
         selected_sources = {
@@ -2118,6 +2140,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.project_prompt.setVisible(not self._project_selected)
         self._update_import_buttons()
         self.source_table.setRowCount(len(self.project.sources))
+        links = source_links(self.project.datasets)
         for row, source in enumerate(self.project.sources):
             checked = QtWidgets.QTableWidgetItem()
             checked.setFlags(QtCore.Qt.ItemFlag.ItemIsEnabled | QtCore.Qt.ItemFlag.ItemIsUserCheckable)
@@ -2125,12 +2148,15 @@ class MainWindow(QtWidgets.QMainWindow):
             checked.setCheckState(selected_sources.get(source_id, QtCore.Qt.CheckState.Checked))
             checked.setData(QtCore.Qt.ItemDataRole.UserRole, source_id)
             self.source_table.setItem(row, 0, checked)
+            numbers = links.get(source_id)
+            status = (linked_status(numbers, compact=True) if numbers and source.get('status', 'new') == 'new'
+                      else status_name(source.get("status", "new"), source.get("status", tr("Новый"))))
             values = [source_display_name(source, row + 1),
                       _display(source.get("shape")), source.get("axes", "—"),
-                      source.get("dtype", "—"), status_name(source.get("status", "new"), source.get("status", tr("Новый")))]
+                      source.get("dtype", "—"), status]
             for column, value in enumerate(values, 1):
                 item = QtWidgets.QTableWidgetItem(str(value))
-                item.setToolTip(source.get("path", ""))
+                item.setToolTip(linked_status(numbers) if numbers and column == 5 else source.get("path", ""))
                 self.source_table.setItem(row, column, item)
         self.source_table.resizeColumnsToContents()
         self.source_table.horizontalHeader().setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.Stretch)
@@ -2145,17 +2171,19 @@ class MainWindow(QtWidgets.QMainWindow):
         self.preview_source_combo.setEnabled(bool(self.project.sources) and not self._busy)
         self.dataset_combo.blockSignals(True)
         self.dataset_combo.clear()
-        for number, dataset in enumerate(self.project.datasets, 1):
-            label = f"{dataset_display_name(dataset, number)} · {status_name(dataset.get('status', 'ready'))}"
+        choices = dataset_choices(self.project.datasets, status_name)
+        for dataset, (label, details) in zip(self.project.datasets, choices):
             self.dataset_combo.addItem(label, dataset["id"])
-            self.dataset_combo.setItemData(self.dataset_combo.count()-1, dataset.get("path", ""), QtCore.Qt.ItemDataRole.ToolTipRole)
+            self.dataset_combo.setItemData(self.dataset_combo.count()-1, details, QtCore.Qt.ItemDataRole.ToolTipRole)
         wanted = self.project.active_dataset_id
         selected_index = self.dataset_combo.findData(wanted)
         if selected_index >= 0:
             self.dataset_combo.setCurrentIndex(selected_index)
         self.dataset_combo.blockSignals(False)
         self.dataset_combo.setEnabled(bool(self.project.datasets) and self.process is None)
-        self._load_settings()
+        self._fit_dataset_heading()
+        if not preserve_settings:
+            self._load_settings()
         self._refreshing = False
         self._update_uint16_notice()
         self._restore_preparation_previews()
@@ -2657,10 +2685,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.start_job("prepare", source_ids=ids, settings=self.collect_settings())
 
     def connect_dataset(self):
-        if not self._project_selected:
+        if not self._project_selected or self._busy or self._archiving or self._reload_required:
             return
-        existing_tiles = Path(__file__).resolve().parents[2] / "data" / "2_sliced_tiles_1500"
-        initial = existing_tiles if existing_tiles.is_dir() else Path(self.project.workspace)
+        dataset = self.selected_dataset()
+        folder = Path(dataset['path']) if dataset and dataset.get('path') else None
+        initial = folder if folder and folder.is_dir() else Path(self.project.workspace)
         path = QtWidgets.QFileDialog.getExistingDirectory(self,
             tr("Open prepared tile dataset — select a dataset folder, not its parent"), str(initial))
         if path:
@@ -2676,6 +2705,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.dataset_combo.setCurrentIndex(self.dataset_combo.findData(previous_id))
             return
         self.project.active_dataset_id = dataset["id"] if dataset else None
+        self.dataset_actions.sync()
+        details = self.dataset_combo.currentData(QtCore.Qt.ItemDataRole.ToolTipRole)
+        self.dataset_combo.setToolTip(details or self.dataset_combo.whatsThis())
         if dataset:
             reviewed = tr("Tiles reviewed") if dataset.get("reviewed") else tr("Нужна проверка тайлов")
             self.dataset_status.setText(reviewed)

@@ -94,18 +94,18 @@ TOPICS = {
         _t('SoLoData reopens the last project that was opened successfully. If it is missing, unreadable or locked, the application opens the default project and reports the reason. The launcher argument --project takes precedence.',
            'SoLoData открывает последний успешно открытый проект. Если файл недоступен или проект занят другим окном, приложение открывает проект по умолчанию и сообщает причину. Аргумент запуска --project имеет приоритет.',
            'SoLoData פותח את הפרויקט האחרון שנפתח בהצלחה. אם הקובץ חסר, אינו קריא או נעול, היישום פותח את פרויקט ברירת המחדל ומציג את הסיבה. לארגומנט ההפעלה --project יש עדיפות.'),
-        _t('Use the Project menu to create, open, save or archive a project. Save is also next to the menu. Use the sidebar to open Data, Preparation, Tiles, Objects, Results or Models.',
-           'Создавайте, открывайте, сохраняйте и архивируйте проекты через меню «Проект». Рядом с меню также есть кнопка «Сохранить». В боковой панели выберите раздел «Данные», «Подготовка», «Тайлы», «Объекты», «Результаты» или «Модели».',
-           'בתפריט פרויקט אפשר ליצור פרויקט, לפתוח אותו, לשמור אותו או לשמור אותו בארכיון. כפתור השמירה מופיע גם ליד התפריט. בסרגל הצד בחרו נתונים, הכנה, אריחים, עצמים, תוצאות או מודלים.'),
+        _t('Use the Project menu to create, open, save or archive a project. Save is also next to the menu. Use the sidebar to open Data, Preparation, Tiles, Objects, Results, Models or SoLoImage.',
+           'Создавайте, открывайте, сохраняйте и архивируйте проекты через меню «Проект». Рядом с меню также есть кнопка «Сохранить». В боковой панели выберите раздел «Данные», «Подготовка», «Тайлы», «Объекты», «Результаты», «Модели» или SoLoImage.',
+           'בתפריט פרויקט אפשר ליצור פרויקט, לפתוח אותו, לשמור אותו או לשמור אותו בארכיון. כפתור השמירה מופיע גם ליד התפריט. בסרגל הצד בחרו נתונים, הכנה, אריחים, עצמים, תוצאות, מודלים או SoLoImage.'),
         _t('SoLoData prepares microscopy images, measures object masks, and lets you assign reviewed types. In Models you can compare classifiers trained on those labels.',
            'SoLoData подготавливает микроскопические изображения, измеряет маски и позволяет вручную назначать типы объектов. В разделе «Модели» можно сравнить классификаторы по этим меткам.',
            'SoLoData מכין תמונות מיקרוסקופיה, מודד מסכות ומאפשר לסווג עצמים ידנית. דף מודלים משווה מסווגים לפי התוויות האלה.'),
         _t('Create or open a project → add images → preview filters → prepare and review tiles → measure objects → inspect object crops and assign types → export scientific or training CSV.',
            'Создайте или откройте проект → добавьте снимки → проверьте фильтры → подготовьте и проверьте тайлы → измерьте объекты → проверьте фрагменты и назначьте типы → экспортируйте CSV измерений или обучения.',
            'צרו או פתחו פרויקט ← הוסיפו תמונות ← בדקו את המסננים ← הכינו ובדקו אריחים ← מדדו עצמים ← בדקו פרגמנטים ושייכו סוגים ← ייצאו CSV מדעי או לאימון.'),
-        _t('The Dataset selector contains prepared runs, not raw TIFFs. It stays empty until preparation completes or Open prepared tiles connects one existing v3 dataset folder.',
-           'Список «Набор» содержит готовые запуски, а не исходные TIFF. Он пуст, пока не завершена подготовка или не открыта папка существующего набора v3.',
-           'בורר מערך הנתונים מכיל ריצות מוכנות, לא קובצי TIFF גולמיים. הוא נשאר ריק עד סיום ההכנה או פתיחת תיקייה של מערך v3 קיים.'),
+        _t('Data checkboxes select images for the next preparation. The Dataset selector lists prepared versions. It fills up after preparation or import of a v3 tile folder. One image can have several versions with separate annotations.',
+           'Галочки в разделе «Данные» выбирают снимки для следующей подготовки. В списке «Набор» появляются готовые версии после подготовки или импорта папки тайлов v3. У одного снимка может быть несколько версий со своей разметкой.',
+           'סמנו בדף הנתונים את התמונות להכנה הבאה. בורר מערך הנתונים מציג את הגרסאות המוכנות לאחר ההכנה או ייבוא תיקיית אריחים בגרסה v3. לתמונה אחת יכולות להיות כמה גרסאות עם סימונים נפרדים.'),
     ), parameters=('channel', 'target_size', 'pixel_size_um')),
     'sources': dict(title=_t('Data and projects', 'Данные и проекты', 'נתונים ופרויקטים'), paragraphs=(
         _PROJECT_SELECTION,
@@ -323,6 +323,12 @@ TOPICS = {
 }
 
 TOPICS['sources']['paragraphs'] += (
+    _t('The Status column shows dataset numbers for each prepared image. Compare automatic boundary protection and dates in the selector. Hover to see the path. To remove one version, choose ••• → Delete dataset…, check the path and saved annotations, then choose Move to trash. The list is renumbered. Files stay on disk.',
+       'В столбце «Статус» видны номера наборов для каждого подготовленного снимка. Сравните режим автозащиты границ и даты в списке «Набор». Наведите указатель на название, чтобы увидеть путь. Чтобы убрать одну версию, выберите ••• → Удалить набор…, проверьте путь и сохранённые разметки и нажмите «В корзину». Номера обновятся. Файлы останутся на диске.',
+       'בעמודת המצב מופיעים מספרי המערכים לכל תמונה שהוכנה. השוו בין הגרסאות לפי ההגנה האוטומטית על הגבולות והתאריך. הציבו את הסמן על השם להצגת הנתיב. להסרת גרסה בחרו ••• ← הסרת מערך…, בדקו את הנתיב ואת הסימונים השמורים ובחרו בהעברה לסל המחזור. המספור יתעדכן והקבצים יישארו בכונן.'),
+    _t('Use ••• → Restore dataset… to bring back the same version with its annotations and results. Project → Dataset actions → Restore dataset… also works when the list is empty. Moving datasets to the project trash does not free disk space.',
+       'Команда ••• → Восстановить набор… вернёт ту же версию с её разметкой и результатами. Путь «Проект → Действия с набором → Восстановить набор…» доступен и при пустом списке. Перемещение в корзину проекта не освобождает место на диске.',
+       'בחרו ••• ← שחזור מערך… כדי להחזיר את אותה גרסה עם הסימונים והתוצאות שלה. גם כשהרשימה ריקה אפשר לבחור פרויקט ← פעולות במערך הנתונים ← שחזור מערך… . העברה לסל המחזור של הפרויקט אינה מפנה מקום בכונן.'),
     _t('Saved filenames describe the operation and version: jobs/Job_prepare_001.json, jobs/Model_plan_001.json, .recovery/Settings_recovery_001/project.json and backups/Database_catalog_001. Metadata copies use Project_metadata_YYYY-MM-DD_001. Numbered names never replace an existing file. Internal UUIDs remain in JSON; random suffixes are used only for temporary staging files that disappear after completion. Old saved paths remain compatible.',
        'Имена сохранённых файлов описывают действие и версию: jobs/Job_prepare_001.json, jobs/Model_plan_001.json, .recovery/Settings_recovery_001/project.json и backups/Database_catalog_001. Копии метаданных называются Project_metadata_YYYY-MM-DD_001. Нумерация не перезаписывает существующие файлы. Внутренние UUID остаются в JSON; случайные суффиксы нужны только временным файлам, которые удаляются после завершения. Прежние сохранённые пути совместимы.',
        'שמות קבצים שמורים מתארים פעולה וגרסה: jobs/Job_prepare_001.json, jobs/Model_plan_001.json, .recovery/Settings_recovery_001/project.json ו־backups/Database_catalog_001. גיבויי מטא־נתונים נקראים Project_metadata_YYYY-MM-DD_001. המספור אינו דורס קובץ קיים. מזהי UUID נשארים ב־JSON; סיומות אקראיות משמשות רק קובצי ביניים שנמחקים בסיום. נתיבים שמורים ישנים נשארים תואמים.'),
@@ -349,6 +355,9 @@ TOPICS['sources']['paragraphs'] += (
        'התוכנה מעתיקה את קובצי המקור ללא שינויים לפרויקט במשימת רקע. נדרשים מקום נוסף וזמן לקבצים גדולים. עצירה מבטלת את ההעתקה הנוכחית; קבצים שכבר יובאו נשארים זמינים. העתקה חלקית אינה נרשמת. נתיב המקור נשמר כתיעוד. טיוטת פרמטרים לא תקינה נשמרת על המסך ואינה נשמרת לפרויקט בזמן הייבוא.'),
 )
 TOPICS['tiles']['paragraphs'] += (
+    _t('The tile picker starts in the selected dataset folder when available. Otherwise it opens the project folder. To view files directly, choose ••• → Open dataset folder.',
+       'Окно выбора тайлов открывается в папке выбранного набора. Если папка недоступна или набор ещё не выбран, откроется папка проекта. Чтобы посмотреть файлы в Проводнике, выберите ••• → Открыть папку набора.',
+       'חלון בחירת האריחים נפתח בתיקיית המערך הנבחר אם היא זמינה. אחרת נפתחת תיקיית הפרויקט. לעיון ישיר בקבצים בחרו ••• ← פתיחת תיקיית המערך.'),
     _t('Open prepared tiles copies the selected v3 dataset into this project before review. Exclude, Restore and rebuilt maps act on that private copy, leaving the external dataset unchanged. Import needs disk space; linked folders or files are refused. The manifest and saved native pixels determine resolution, not the size of a screen preview.',
        '«Открыть тайлы» сначала копирует выбранный набор v3 в проект. Исключение, возврат и обновление карт работают с этой копией, сохраняя внешний набор. Импорт требует места; ссылки на файлы или папки не принимаются. Разрешение задаётся manifest и сохранёнными native-пикселями, а не размером предпросмотра.',
        'פתיחת אריחים מוכנים מעתיקה תחילה את מערך v3 הנבחר לפרויקט. החרגה, שחזור ובניית מפות פועלים על ההעתק הפרטי ומשאירים את המערך החיצוני ללא שינוי. הייבוא דורש מקום; קישורים לקבצים או לתיקיות נדחים. המטא־נתונים ופיקסלי המקור השמורים קובעים את הרזולוציה, לא גודל התצוגה המקדימה.'),

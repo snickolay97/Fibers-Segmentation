@@ -89,6 +89,10 @@ In **Results → Charts**, drag inside the plot to pan and use the wheel to zoom
 
 **Dataset** selects an existing prepared tile dataset in the current project. It is empty until preparation finishes or existing tiles are opened. **Open tiles… / Open prepared tiles** opens one dataset folder previously created by this pipeline, containing model PNGs plus `native`, `valid_masks`, and `overview/*_tiles_coords.json` (v3). Select the individual folder, for example `data/2_sliced_tiles_1500/synthetic_sample_01`, rather than its parent. This skips TIFF filtering and slicing.
 
+The checkboxes in Data select images for the next preparation. One image can have several prepared versions. The Status column links the source to its dataset numbers. The selector distinguishes versions by automatic boundary protection or preparation time. Hover for the full path. The tile picker starts in the selected folder when available, otherwise in the project folder. To browse the files directly, choose **••• → Open dataset folder**.
+
+To remove the selected version, choose **••• → Delete dataset… → Move to trash**. Check the path and the number of saved annotation versions before confirming. The working list is renumbered. Source images, tiles, annotations and results stay on disk, so this does not free space. Use **••• → Restore dataset…** or **Project → Dataset actions → Restore dataset…** to recover the same version with its links, even after removing the last dataset.
+
 **Data → Add images** accepts TIFF and single-frame PNG, JPEG (.jpg or .jpeg), BMP and WebP. For non-TIFF images, use plane 0 and set a known calibration manually. Print DPI is ignored. Coordinates follow the stored pixels without EXIF rotation. RGB channels are 0, 1 and 2. PNG retains 16-bit samples. Prefer lossless originals for measurements because JPEG compression can change intensities.
 
 New project asks for a folder name and parent directory, then creates `<parent>/<name>/project.json`. Each project keeps its own `sources`, `previews`, `runs` (tiles, raw crops and animations), imported `datasets`, `annotations`, `measurements` (including object crops) and `jobs`. SoLoData copies exact source bytes in a cancellable background job; allow enough disk space for large files. The default project is empty at `data/projects/default/project.json`; startup does not import images. New preparation settings create another run. Opening prepared tiles copies that dataset into the project; exclusion/restoration changes only the private copy and keeps native crops and metadata.
@@ -275,6 +279,8 @@ The class catalog is shared with YOLO. IDs 0–4 retain the original numbering: 
 ## SoLoImage
 
 Channel and plane indices start at zero. Local choices leave the Preparation parameters and checked batch intact.
+
+Drag a divider in the SoLoImage table header to resize the command or section column. Double-click the divider to fit the contents. Scroll with the wheel or vertical scroll bar. The arrow keys ↑/↓ and Page Up/Page Down also work from the search field. Press Enter to open the selected command.
 
 ### Layers and particles
 

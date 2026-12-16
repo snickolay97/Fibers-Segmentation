@@ -16,8 +16,13 @@ from src.desktop.help_center import TOPICS
 from src.desktop.i18n import get_language, set_language, tr
 from src.desktop.main_window import MainWindow
 from src.desktop.project import Project
-from src.desktop.qt import QtCore, QtWidgets as Q
+from src.desktop.qt import BINDING, QtCore, QtGui, QtWidgets as Q
 from src.desktop.soloimage import COMMANDS
+
+if BINDING == 'PySide6':
+    from PySide6.QtTest import QTest
+else:
+    from PyQt6.QtTest import QTest
 
 
 class ImageCommandsTests(unittest.TestCase):
@@ -80,6 +85,8 @@ class ImageCommandsTests(unittest.TestCase):
                 host.show_help(key)
                 self.assertEqual(host._help_center._current_topic, key)
                 self.assertGreater(len(host._help_center.browser.toPlainText()), 450)
+                if key == 'soloimage':
+                    self.assertIn('Ctrl+End', host._help_center.browser.toPlainText())
                 self.assertNotEqual(help_text(key, lang), help_text('not_a_key', lang))
             host._help_center.close()
             for cmd in COMMANDS:
@@ -129,7 +136,7 @@ class ImageCommandsTests(unittest.TestCase):
         self.assertEqual((page.channel.value(), page.plane.value()), (2, 1))
         page.query.setText('otsu')
         host.set_language('ru', persist=False)
-        self.assertEqual(host.soloimage.capture(), (source['id'], 2, 1, 'otsu'))
+        self.assertEqual(host.soloimage.capture()[:4], (source['id'], 2, 1, 'otsu'))
         with patch('src.desktop.classic_dialog.open_source_layers') as layers:
             self.select('source').go.click()
             layers.assert_called_once_with(host, source, 2, 1, settings=None)
@@ -157,3 +164,114 @@ class ImageCommandsTests(unittest.TestCase):
             host.sidebar.setCurrentRow(3)
             host.find_command()
             self.assertIs(host.pages.currentWidget(), host.objects_page)
+
+    def test_command_columns_drag_and_scroll_at_minimum_size_in_all_languages(self):
+        host = self.window
+        button = QtCore.Qt.MouseButton.LeftButton
+        self.assertEqual(host.size(), host.minimumSize())
+        for language in ('en', 'ru', 'he'):
+            host.set_language(language, persist=False)
+            self.app.processEvents()
+            page = host.soloimage
+            table = page.table
+            header = table.horizontalHeader()
+            sign = -1 if header.isRightToLeft() else 1
+            for column in (0, 1):
+                before = table.columnWidth(column)
+                self.assertEqual(header.sectionResizeMode(column), Q.QHeaderView.ResizeMode.Interactive)
+                x = header.sectionViewportPosition(column) + (before-1 if sign > 0 else 0)
+                start = QtCore.QPoint(x, header.viewport().height() // 2)
+                end = start + QtCore.QPoint(32*sign, 0)
+                QTest.mouseMove(header.viewport(), start)
+                QTest.mousePress(header.viewport(), button, pos=start)
+                QTest.mouseMove(header.viewport(), end)
+                QTest.mouseRelease(header.viewport(), button, pos=end)
+                self.assertEqual(table.columnWidth(column), before+32)
+            widths = table.columnWidth(0), table.columnWidth(1)
+            bar = table.verticalScrollBar()
+            self.assertTrue(bar.isVisible())
+            self.assertGreater(bar.maximum(), 0)
+            bar.setValue(0)
+            viewport = table.viewport()
+            point = QtCore.QPointF(viewport.rect().center())
+            event = QtGui.QWheelEvent(point, QtCore.QPointF(viewport.mapToGlobal(point.toPoint())),
+                QtCore.QPoint(), QtCore.QPoint(0, -120), QtCore.Qt.MouseButton.NoButton,
+                QtCore.Qt.KeyboardModifier.NoModifier, QtCore.Qt.ScrollPhase.ScrollUpdate, False)
+            self.assertIsNotNone(host._parameter_wheel_guard)
+            self.app.sendEvent(viewport, event)
+            self.assertGreater(bar.value(), 0)
+            bar.setValue(0)
+            grip = QtCore.QPoint(bar.width()//2, 12)
+            QTest.mousePress(bar, button, pos=grip)
+            QTest.mouseMove(bar, grip + QtCore.QPoint(0, 85))
+            QTest.mouseRelease(bar, button, pos=grip + QtCore.QPoint(0, 85))
+            self.assertGreater(bar.value(), 0)
+            offset = bar.value()
+            page.refresh()
+            self.app.processEvents()
+            self.assertEqual(bar.value(), offset)
+            page.query.setText('stack')
+            page.query.clear()
+            self.assertEqual((table.columnWidth(0), table.columnWidth(1)), widths)
+            self.assertTrue(page.rect().contains(page.go.geometry()))
+
+    def test_rebuild_keeps_horizontal_and_vertical_offsets_independent_of_selection(self):
+        host = self.window
+        page = self.select('disk')
+        table = page.table
+        table.setColumnWidth(0, 486)
+        table.setColumnWidth(1, 348)
+        self.app.processEvents()
+        table.horizontalScrollBar().setValue(70)
+        table.verticalScrollBar().setValue(210)
+        self.assertEqual(page._scroll_position(), (70, 210))
+        for update in (host.refresh_project, host.toggle_theme, lambda: host.set_language('ru', persist=False),
+                       lambda: host.set_language('he', persist=False)):
+            update()
+            self.app.processEvents()
+            page = host.soloimage
+            self.assertEqual(page._scroll_position(), (70, 210))
+            self.assertEqual(page._command().key, 'disk')
+            self.assertEqual((page.table.columnWidth(0), page.table.columnWidth(1)), (486, 348))
+        host.sidebar.setCurrentRow(0)
+        host.set_language('en', persist=False)
+        self.app.processEvents()
+        self.assertEqual(host.soloimage.capture()[-1], (70, 210))
+        host.find_command()
+        self.app.processEvents()
+        self.assertEqual(host.soloimage._scroll_position(), (70, 210))
+
+    def test_browse_from_search_and_table_then_enter_once(self):
+        page = self.window.soloimage
+        query, table = page.query, page.table
+        key = QtCore.Qt.Key
+        control = QtCore.Qt.KeyboardModifier.ControlModifier
+        query.setFocus()
+        QTest.keyClick(query, key.Key_Down)
+        self.assertEqual(table.currentRow(), 1)
+        QTest.keyClick(query, key.Key_PageDown)
+        self.assertGreater(table.currentRow(), 1)
+        QTest.keyClick(query, key.Key_End, control)
+        self.assertEqual(table.currentRow(), len(COMMANDS)-1)
+        self.assertTrue(table.viewport().rect().intersects(table.visualItemRect(table.currentItem())))
+        self.assertTrue(query.hasFocus())
+        with patch.object(page, '_open') as launch:
+            QTest.keyClick(query, key.Key_Return)
+            launch.assert_called_once_with('help')
+        QTest.keyClick(query, key.Key_Up)
+        self.assertEqual(table.currentRow(), len(COMMANDS)-2)
+        QTest.keyClick(query, key.Key_PageUp)
+        self.assertLess(table.currentRow(), len(COMMANDS)-2)
+        QTest.keyClick(query, key.Key_Home, control)
+        self.assertEqual(table.currentRow(), 0)
+        query.setText('otsu')
+        QTest.keyClick(query, key.Key_Down)
+        QTest.keyClick(query, key.Key_Home)
+        self.assertEqual(query.cursorPosition(), 0)
+        self.assertEqual(page._command().key, 'tile')
+        query.clear()
+        table.setFocus()
+        QTest.keyClick(table, key.Key_End)
+        self.assertEqual(table.currentRow(), len(COMMANDS)-1)
+        QTest.keyClick(table, key.Key_Home)
+        self.assertEqual(table.currentRow(), 0)
