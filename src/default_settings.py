@@ -8,14 +8,21 @@ from types import MappingProxyType
 
 DEFAULTS_VERSION = 4
 AI_HELP_DEFAULTS = MappingProxyType({
-    'version': 1,
+    'version': 2,
     'model': 'gpt-5.4-2026-03-05',
+    'embedding_model': 'text-embedding-3-small',
+    'embedding_dimensions': 512,
+    'embedding_rate': 20,
+    'hybrid': True,
+    'history_turns': 3,
+    'max_steps': 8,
+    'image_token_reserve': 8192,
     'budget_usd': 20,
     'reserve_usd': 2,
     'warn_usd': (10, 15),
     'max_output_tokens': 1500,
     'question_length': 1200,
-    'input_bytes': 24000,
+    'input_bytes': 40000,
     # Standard text rates in nanodollars per token. Review with the model ID.
     'input_rate': 2500,
     'output_rate': 15000,

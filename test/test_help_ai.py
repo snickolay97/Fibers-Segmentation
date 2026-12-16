@@ -165,6 +165,7 @@ class LocalTests(unittest.TestCase):
         center.ai_button.click()
         dialog = center.assistant
         self.addCleanup(dialog.close)
+        dialog.hybrid.setChecked(False)
         dialog.question.setText('Как применять гамму?')
         dialog.preview.click()
         preview = dialog.answer.toPlainText()
@@ -173,7 +174,7 @@ class LocalTests(unittest.TestCase):
         self.assertNotIn('9.87654321', preview)
         self.assertIn('factory_default', preview)
         self.send.assert_not_called()
-        self.send.return_value = response('<img src="file:///local"> [1]')
+        self.send.return_value = response(json.dumps(dict(answer='<img src="file:///local"> [1]', targets=['gamma'])))
         dialog.send.click()
         deadline = time.monotonic() + 3
         while dialog.busy and time.monotonic() < deadline:
@@ -198,10 +199,11 @@ class LocalTests(unittest.TestCase):
         self.assertEqual(dialog.key.echoMode(), QtWidgets.QLineEdit.EchoMode.Password)
         with patch.object(vault, 'save_key') as write, patch.object(vault, 'delete_key') as remove:
             dialog.key.setText(self.key)
-            self.read.return_value = True
+            self.read.return_value = self.key
             dialog.save.click()
             write.assert_called_once_with(self.key)
             self.assertFalse(dialog.key.text())
+            dialog.question.setText('test')
             self.assertTrue(dialog.send.isEnabled())
             self.read.return_value = None
             dialog.remove.click()
