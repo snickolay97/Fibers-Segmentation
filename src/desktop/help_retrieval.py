@@ -20,7 +20,7 @@ def _words(text):
 
 
 def _records(language):
-    from .help_center import TOPICS, _GUIDED, _FIRST_RUN, _PARAMETER_GUIDANCE
+    from .help_center import TOPICS, _GUIDED, _FIRST_RUN, _PARAMETER_GUIDANCE, parameter_location
 
     def translate(text):
         return tr(text, language=language)
@@ -35,6 +35,9 @@ def _records(language):
             yield 'topic', key, title, paragraph
     for key in PARAMETER_REFERENCE:
         entry = parameter_entry(key, language)
+        # A reference category is not necessarily the panel name on screen.
+        entry.pop('group', None)
+        entry['ui_location'] = translate(parameter_location(key)[0])
         text = json.dumps(entry, ensure_ascii=False) + ' ' + translate(_PARAMETER_GUIDANCE[key])
         yield 'parameter', key, entry['title'], text
     yield from help_knowledge.records(language)

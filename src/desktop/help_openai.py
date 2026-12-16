@@ -17,10 +17,11 @@ from . import help_credentials
 
 USD = 1_000_000_000
 STOP = (CONFIG['budget_usd'] - CONFIG['reserve_usd']) * USD
-# One token per UTF-8 byte plus framing overhead, full uncached standard price.
-HOLD = ((CONFIG['input_bytes'] + 1024) * CONFIG['input_rate']
+# Reserve at the highest possible input price, including default cache writes.
+_MAX_INPUT_RATE = max(CONFIG['input_rate'], CONFIG['cache_write_rate'], CONFIG['cached_input_rate'])
+HOLD = ((CONFIG['input_bytes'] + 1024) * _MAX_INPUT_RATE
         + CONFIG['max_output_tokens'] * CONFIG['output_rate'])
-IMAGE_HOLD = CONFIG['image_token_reserve'] * CONFIG['input_rate']
+IMAGE_HOLD = CONFIG['image_token_reserve'] * _MAX_INPUT_RATE
 
 
 class HelpError(Exception):
@@ -91,6 +92,29 @@ def fingerprint(key):
     return sha256(key.encode('ascii')).digest() if key else None
 
 
+def _usage_cost(usage, embeddings):
+    """Cache reads, writes and ordinary input are disjoint parts of input_tokens."""
+    def tokens(value):
+        if type(value) is not int or not 0 <= value <= 1_000_000:
+            raise ValueError
+        return value
+
+    if embeddings:
+        return tokens(usage['total_tokens']) * CONFIG['embedding_rate']
+    incoming = tokens(usage['input_tokens'])
+    outgoing = tokens(usage['output_tokens'])
+    details = usage.get('input_tokens_details', {})
+    if not isinstance(details, dict):
+        raise ValueError
+    cached = tokens(details.get('cached_tokens', 0))
+    written = tokens(details.get('cache_write_tokens', 0))
+    if cached + written > incoming:
+        raise ValueError
+    return ((incoming - cached - written) * CONFIG['input_rate']
+            + cached * CONFIG['cached_input_rate'] + written * CONFIG['cache_write_rate']
+            + outgoing * CONFIG['output_rate'])
+
+
 def _request(body, hold, *, embeddings=False, leave=0, account=None):
     """Ambiguous failures keep the full reservation, even if the process exits."""
     try:
@@ -122,12 +146,7 @@ def _request(body, hold, *, embeddings=False, leave=0, account=None):
         raise HelpError('invalid')
     try:
         result = json.loads(raw)
-        usage = result['usage']
-        incoming, outgoing = ((usage['total_tokens'], 0) if embeddings
-                              else (usage['input_tokens'], usage['output_tokens']))
-        if not all(type(n) is int and 0 <= n <= 1_000_000 for n in (incoming, outgoing)):
-            raise ValueError
-        cost = incoming * CONFIG['embedding_rate' if embeddings else 'input_rate'] + outgoing * CONFIG['output_rate']
+        cost = _usage_cost(result['usage'], embeddings)
         settle(period, cost, hold)
         if embeddings:
             return result['data']

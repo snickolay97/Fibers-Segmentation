@@ -440,9 +440,9 @@ TOPICS['preparation']['paragraphs'] += (
        'גרעין מורפולוגי שטוח מגדיר סביבה ולא משקלי מיצוע. ארוזיה בוחרת מינימום ודילטציה מקסימום. פתיחה היא ארוזיה ואחריה דילטציה; top-hat לבן מחסר את הפתיחה מעוצמות האפור. סגירה היא דילטציה ואחריה ארוזיה. סגירת הגנה (אליפסה 17×17 כברירת מחדל) פועלת על מסכת ניתוב בינארית והרחבת 5×5 מוסיפה מרווח. זיהוי אוטומטי משתמש בנפרד בסגירת 3×3 למציאת מעטפות מועמדים. סף מקומי יוצר את מסכת המדידה הסופית.'),
 )
 TOPICS['workspace']['paragraphs'] += (
-    _t('Mouse-wheel input never changes numeric values, dropdown selections, sliders or dials, even while focused. Numeric fields show + above −; these use the existing step and limits (for example, odd morphology kernels step by 2). Type a value, use these buttons or keyboard arrows, or choose a dropdown item explicitly. The wheel scrolls the surrounding form or an open dropdown; over an image it zooms.',
-       'Колесо не меняет числа, выбранные пункты, ползунки и регуляторы даже при фокусе. У числовых полей сверху показан +, снизу −; они используют прежние шаг и пределы (например, нечётные ядра меняются на 2). Введите значение, нажмите эти кнопки или стрелки клавиатуры либо явно выберите пункт списка. Колесо прокручивает форму или раскрытый список; над изображением меняет масштаб.',
-       'גלגלת העכבר אינה משנה מספרים, בחירות, מחוונים או חוגות גם כשהם ממוקדים. בשדות מספריים מופיע + מעל −; הכפתורים משתמשים בצעד ובגבולות הקיימים (למשל, גרעינים אי־זוגיים משתנים ב־2). הקלידו, השתמשו בכפתורים או בחצי המקלדת, או בחרו פריט במפורש. הגלגלת גוללת טופס או רשימה פתוחה; מעל תמונה היא משנה זום.'),
+    _t('Mouse-wheel input never changes numeric values, dropdown selections, sliders or dials, even while focused. Type a number and press Enter to confirm it. The + and − buttons and the up and down arrows change the number by one step (2 for odd morphology kernels). Select dropdown items explicitly. The wheel scrolls the surrounding form or an open dropdown. Over an image it zooms.',
+       'Колесо не меняет числа, выбранные пункты, ползунки и регуляторы даже при фокусе. Введите число и подтвердите его клавишей Enter. Кнопки + и − и стрелки вверх и вниз изменяют число на один шаг (на 2 для нечётных ядер морфологии). Пункт списка выберите явно. Колесо прокручивает форму или раскрытый список, над изображением меняет масштаб.',
+       'גלגלת העכבר אינה משנה מספרים, בחירות, מחוונים או חוגות גם כשהם ממוקדים. הקלידו מספר ואשרו עם Enter. הכפתורים + ו־− והחצים למעלה ולמטה משנים את המספר בצעד אחד (2 לגרעיני מורפולוגיה אי־זוגיים). בחרו פריט מהרשימה במפורש. הגלגלת גוללת טופס או רשימה פתוחה ומעל תמונה היא משנה זום.'),
     _t('Resizing a panel is different from panning its image. Drag the separator between panels to change their width or height. In Tiles, drag the horizontal divider above the tile details/actions downward to give the image more height; drag upward to see more controls. Compressed controls can be scrolled. This divider position is saved; Reset panel layout restores it.',
        'Изменение размера панели отличается от перемещения картинки внутри неё. Тяните разделитель между панелями для изменения ширины или высоты. В «Тайлах» опускайте горизонтальный разделитель над сведениями и действиями вниз, отдавая изображению больше высоты; поднимайте для показа действий. Сжатую область действий можно прокручивать. Положение разделителя сохраняется; сброс панелей его восстанавливает.',
        'שינוי גודל הלוח שונה מהזזת התמונה בתוכו. גררו מפריד בין לוחות לשינוי רוחב או גובה. באריחים, גררו כלפי מטה את המפריד האופקי שמעל פרטי האריח והפעולות כדי לתת לתמונה יותר גובה; גררו מעלה להצגת יותר בקרות. ניתן לגלול אזור פעולות מצומצם. המיקום נשמר; איפוס סידור הלוחות משחזר אותו.'),
@@ -1003,6 +1003,12 @@ TOPICS['ai_help'] = ARTICLE
 register_translations(_RU, hebrew=_HE)
 
 
+def parameter_location(key):
+    """Return the visible UI route and its linked topic for the manual and AI."""
+    location, topic = _PARAMETER_GROUPS[PARAMETER_REFERENCE[key].group]
+    return _PARAMETER_LOCATIONS.get(key, location), topic
+
+
 class HelpCenter(QtWidgets.QDialog):
     """A reusable modeless reader. Never writes settings or project files."""
 
@@ -1289,9 +1295,7 @@ class HelpCenter(QtWidgets.QDialog):
                     table.setCurrentCell(row, 0, flags.ClearAndSelect | flags.Rows)
                     table.scrollToItem(item, QtWidgets.QAbstractItemView.ScrollHint.EnsureVisible)
                 break
-        group = PARAMETER_REFERENCE[key].group
-        location, topic = _PARAMETER_GROUPS[group]
-        location = _PARAMETER_LOCATIONS.get(key, location)
+        location, topic = parameter_location(key)
         body = '<p><a href="topic:parameters">' + self._inline(self._text('All parameters')) + '</a></p>'
         body += '<h1>' + self._inline(entry['title']) + '</h1>'
         body += '<p><b>' + self._inline(self._text('Where to find it')) + '</b><br>' + self._inline(self._text(location)) + '</p>'

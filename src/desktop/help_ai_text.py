@@ -1,6 +1,9 @@
 """Assistant translations and searchable manual article."""
 
+from src.default_settings import AI_HELP_DEFAULTS
 from .i18n import register_translations, tr
+
+_MODEL = AI_HELP_DEFAULTS['model_label']
 
 _LABELS = {
     'title': ('Ask AI', 'Спросить ИИ', 'שאלת AI'),
@@ -9,6 +12,10 @@ _LABELS = {
         'Open a topic or parameter with F1, choose Ask AI and save your dedicated OpenAI project key in Windows Credential Manager. Use Remove key to disconnect. Ordinary Help always works offline.',
         'Откройте статью или параметр через F1, нажмите «Спросить ИИ» и сохраните свой отдельный ключ проекта OpenAI в диспетчере учётных данных Windows. Для отключения нажмите «Удалить ключ». Обычная справка доступна без интернета.',
         'פתחו נושא או פרמטר עם F1, בחרו בשאלת AI ושמרו מפתח פרויקט ייעודי משלכם במנהל האישורים של Windows. לניתוק בחרו בהסרת המפתח. העזרה הרגילה זמינה גם ללא חיבור.'),
+    'model_help': (
+        f'{_MODEL} answers questions using the manual. Changing the model preserves your chats and monthly spending estimate. The estimate accounts for cache reads and writes reported by OpenAI.',
+        f'{_MODEL} отвечает на вопросы по руководству. При смене модели чаты и месячный расход сохраняются. Оценка учитывает чтение и запись кеша по данным OpenAI.',
+        f'{_MODEL} עונה על שאלות בעזרת המדריך. החלפת מודל שומרת על השיחות ועל אומדן ההוצאות החודשי. האומדן כולל קריאות וכתיבות במטמון לפי דיווח OpenAI.'),
     'billing': (
         'In OpenAI → API keys, edit this key and set Monthly spend limit → Set hard limit to $20. Enforcement can lag. SoLoData stops at $18 estimated per Windows user per PC per UTC month including pending requests. Other charges are not visible.',
         'В OpenAI → API keys откройте ключ и задайте Monthly spend limit → Set hard limit = $20. Блокировка может запаздывать. SoLoData останавливается у $18 по оценке за месяц UTC на этом ПК для пользователя Windows, включая резерв на запросы. Расходы вне приложения не видны.',
@@ -126,4 +133,5 @@ def label(name, language, **values):
 
 ARTICLE = dict(title=_LABELS['manual'][0], parameters=(),
                paragraphs=tuple(_LABELS[k][0] for k in (
-                   'setup', 'billing', 'privacy', 'chat_help', 'search_help', 'picture_help', 'tour_help', 'example')))
+                   'setup', 'model_help', 'billing', 'privacy', 'chat_help', 'search_help', 'picture_help',
+                   'tour_help', 'example')))

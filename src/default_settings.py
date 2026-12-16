@@ -8,8 +8,9 @@ from types import MappingProxyType
 
 DEFAULTS_VERSION = 4
 AI_HELP_DEFAULTS = MappingProxyType({
-    'version': 2,
-    'model': 'gpt-5.4-2026-03-05',
+    'version': 3,
+    'model': 'gpt-5.6-terra',
+    'model_label': 'GPT-5.6 Terra',
     'embedding_model': 'text-embedding-3-small',
     'embedding_dimensions': 512,
     'embedding_rate': 20,
@@ -23,9 +24,11 @@ AI_HELP_DEFAULTS = MappingProxyType({
     'max_output_tokens': 1500,
     'question_length': 1200,
     'input_bytes': 40000,
-    # Standard text rates in nanodollars per token. Review with the model ID.
-    'input_rate': 2500,
-    'output_rate': 15000,
+    # Standard tier, nanodollars per token, default 30-minute cache lifetime.
+    'input_rate': 2000,
+    'cached_input_rate': 200,
+    'cache_write_rate': 2500,
+    'output_rate': 12000,
 })
 AUTO_PROTECTION = MappingProxyType({
     'version': 1,

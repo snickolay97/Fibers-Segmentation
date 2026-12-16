@@ -84,7 +84,7 @@ class AssistantExchangeTests(unittest.TestCase):
         self.assertTrue(final['text']['format']['strict'])
         self.assertFalse(final['store'])
         self.assertIn('Visual guidance', final['instructions'])
-        self.assertEqual(api.spent(), 2222 * 20 * (len(calls) - 1) + 500 * 2500 + 50 * 15000)
+        self.assertEqual(api.spent(), 2222 * 20 * (len(calls) - 1) + 500 * 2000 + 50 * 12000)
         self.send.reset_mock()
         obj.history = ((self.question, answer),)
         obj.question = 'What about gamma?'
@@ -110,7 +110,7 @@ class AssistantExchangeTests(unittest.TestCase):
         worker(self.exchange(), results)
         self.assertEqual(results.get_nowait()[0], 'generating')
         self.assertTrue(results.get_nowait()[1][3])
-        self.assertEqual(api.spent(), 2_000_000)
+        self.assertEqual(api.spent(), 1_600_000)
 
     def test_embedding_quota_stops_before_response(self):
         self.send.side_effect = [(429, b'{}')]
@@ -199,7 +199,7 @@ class AssistantExchangeTests(unittest.TestCase):
         self.assertFalse(dialog.history)
         self.assertIsNone(dialog.image)
         self.assertEqual(list(dialog.paths.currentData()), ['preparation_page', 'tile_size'])
-        self.assertEqual(api.spent(), 2_000_000)
+        self.assertEqual(api.spent(), 1_600_000)
 
     def test_long_history_and_wide_catalog_keep_room_for_documentation(self):
         for language in ('en', 'ru', 'he'):

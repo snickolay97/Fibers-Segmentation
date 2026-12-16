@@ -67,7 +67,7 @@ class Assistant(QtWidgets.QDialog):
         self.exchange = None
         self.guide = None
         self.busy = self.saved = self.available = False
-        self.setWindowTitle(self.text('title') + ' · GPT-5.4')
+        self.setWindowTitle(self.text('title') + ' · ' + CONFIG['model_label'])
         self.setLayoutDirection(center.layoutDirection())
         self.setWindowFlag(QtCore.Qt.WindowType.WindowMaximizeButtonHint)
         self.setSizeGripEnabled(True)
@@ -116,7 +116,7 @@ class Assistant(QtWidgets.QDialog):
         self.meter.setMaximumHeight(6)
         self.meter.setStyleSheet('QProgressBar { min-height: 4px; max-height: 4px; border: none; }')
         layout.addWidget(self.meter)
-        self.account = QtWidgets.QGroupBox('OpenAI · GPT-5.4')
+        self.account = QtWidgets.QGroupBox('OpenAI · ' + CONFIG['model_label'])
         account_layout = QtWidgets.QVBoxLayout(self.account)
         layout.addWidget(self.account)
         keys = QtWidgets.QHBoxLayout()

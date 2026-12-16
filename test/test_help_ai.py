@@ -61,12 +61,26 @@ class RetrievalTests(unittest.TestCase):
             data = json.loads(body)
             self.assertFalse(data['store'])
             self.assertNotIn('tools', data)
-            self.assertEqual(data['model'], 'gpt-5.4-2026-03-05')
+            self.assertEqual(data['model'], 'gpt-5.6-terra')
             self.assertEqual(data['max_output_tokens'], 1500)
             self.assertIn(question, data['input'])
         for language in ('ru', 'he'):
             for name in _LABELS:
                 self.assertNotEqual(label(name, language), label(name, 'en'))
+
+    def test_ui_limits_and_pilot_defaults_reach_the_assistant_in_all_languages(self):
+        for language in ('en', 'ru', 'he'):
+            for key, values in [('target_size', ('64', '6000', '1500', '1024')),
+                                ('gamma', ('0,05' if language == 'ru' else '0.05', '10'))]:
+                body, sources = prepare(key, language, ('parameter', key))
+                self.assertEqual(sources[0][1], key)
+                first = json.loads(body)['input'].split('[2]')[0]
+                self.assertIn('ui_location', first)
+                if key == 'gamma' and language == 'ru':
+                    self.assertIn('Подготовка → Выбор фильтров', first)
+                    self.assertNotIn('Фильтры серого изображения', first)
+                for value in values:
+                    self.assertIn(value, first)
 
     def test_reject_secrets_and_oversize_questions(self):
         for question in (fake_key(), 'x' * 1201, ''):
@@ -100,15 +114,38 @@ class LocalTests(unittest.TestCase):
 
     def test_usage_no_content_and_month_reset(self):
         self.assertEqual(api.ask(b'private question'), 'Answer [1]')
-        self.assertEqual(api.spent(), 550000)
+        self.assertEqual(api.spent(), 440000)
         with patch.object(api, 'month', return_value='2199-02'):
             self.assertEqual(api.spent(), 0)
-        self.assertEqual(api.spent(), 550000)
+        self.assertEqual(api.spent(), 440000)
         for file in Path(self.home.name).rglob('*'):
             if file.is_file():
                 data = file.read_bytes()
                 self.assertNotIn(self.key.encode(), data)
                 self.assertNotIn(b'private question', data)
+
+    def test_terra_read_write_and_ordinary_input_rates(self):
+        status, body = response()
+        payload = json.loads(body)
+        payload['usage']['input_tokens_details'] = dict(cached_tokens=40, cache_write_tokens=10)
+        self.send.return_value = (status, json.dumps(payload).encode())
+        api.ask(b'question')
+        self.assertEqual(api.spent(), 50 * 2000 + 40 * 200 + 10 * 2500 + 20 * 12000)
+        self.assertEqual(api.CONFIG['budget_usd'], 20)
+        self.assertEqual(api.HOLD, (40000 + 1024) * 2500 + 1500 * 12000)
+        self.assertEqual(api.IMAGE_HOLD, 8192 * 2500)
+
+    def test_invalid_cache_breakdown_keeps_reservation(self):
+        for details in (dict(cached_tokens=51, cache_write_tokens=50), dict(cache_write_tokens=-1),
+                        dict(cached_tokens=True), dict(cache_write_tokens=2.5), []):
+            status, body = response()
+            payload = json.loads(body)
+            payload['usage']['input_tokens_details'] = details
+            self.send.return_value = (status, json.dumps(payload).encode())
+            before = api.spent()
+            with self.assertRaisesRegex(api.HelpError, 'invalid'):
+                api.ask(b'question')
+            self.assertEqual(api.spent() - before, api.HOLD)
 
     def test_atomic_reserve_at_limit(self):
         period = api.reserve()
@@ -165,6 +202,8 @@ class LocalTests(unittest.TestCase):
         center.ai_button.click()
         dialog = center.assistant
         self.addCleanup(dialog.close)
+        self.assertIn('GPT-5.6 Terra', dialog.windowTitle())
+        self.assertIn('GPT-5.6 Terra', dialog.account.title())
         dialog.hybrid.setChecked(False)
         dialog.question.setText('Как применять гамму?')
         dialog.preview.click()
