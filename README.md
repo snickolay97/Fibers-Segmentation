@@ -2,6 +2,8 @@
 
 ### Visual help and optional AI chat (Windows)
 
+The assistant checks suggested routes locally before displaying or reopening a conversation. It can omit conflicting steps and hide potentially harmful advice about data removal or relabeling. These checks have limits. Verify the cited instructions and keep a backup before changing data. Changing classifiers does not require changing manual labels. Check the split again after changing the model selection.
+
 Open **F1 → Ask AI**. In [OpenAI API keys](https://platform.openai.com/api-keys), create a dedicated personal project key. Set **Monthly spend limit → Set hard limit → $20** before saving it in SoLoData. OpenAI enforcement can lag. The app never configures your account. It uses Windows Credential Manager on this computer only. Remove the key in the same dialog. No shared key, environment variable or configuration file is required.
 
 In **F1 → Ask AI**, choose a built-in guide or the steps suggested in an answer. **Pictures** draws numbered pointers on in-memory views of the actual main window. **Show in app** highlights the controls in place. Both can navigate or scroll. You choose when to press buttons. If a page change could start processing or interrupt an edit, follow the highlighted prerequisite yourself. The eight built-in guides and ordinary Help work offline without a key.

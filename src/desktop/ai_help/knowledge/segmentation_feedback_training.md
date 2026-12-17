@@ -1,13 +1,13 @@
 # SoLoData · v1 · segmentation_feedback_training
 
-## en · Why SAM fine-tuning has fewer examples than saved masks
+## en · Check SAM training readiness and eligibility for standard activation
 
-To improve outlines from point prompts, inspect each draft shape, click Confirm mask and save with Ctrl+S. Review again after editing pixels. In Models → SAM masks → Training and validation… choose Check readiness. Compare saved reviewed shapes with eligible examples and independent source groups. Several regions of one TIFF still come from a single source. Keep the final test reserved while comparing the original and tuned SAM1 decoders on validation data. A within-source demonstration cannot establish transfer to a new TIFF.
+Confirm each draft shape with Confirm mask and save with Ctrl+S. Review again after pixel edits. In Models → SAM masks → Training and validation… click Check readiness. Training starts separately. Many masks from one TIFF share a source. Standard activation requires at least two independent validation groups and a comparison with the fixed SAM1 base on identical simulated points that passes Dice and boundary F1 thresholds. With insufficient evidence only experimental activation is available. Reserve test groups for one planned final comparison.
 
-## ru · Почему при дообучении SAM примеров меньше, чем сохранённых масок
+## ru · Готовность к дообучению SAM и условия обычной активации
 
-Для уточнения контуров по точкам проверьте каждую форму в черновике, нажмите «Подтвердить маску» и сохраните через Ctrl+S. После изменения пикселей повторите проверку. В «Модели → Маски с SAM → Обучение и проверка…» выберите «Проверить готовность». Сравните число сохранённых проверенных форм, пригодных примеров и независимых групп. Несколько областей одного TIFF остаются одним источником. Сравните исходный и дообученный декодеры SAM1 на валидации, сохранив тест для финальной оценки. Демонстрация на одном источнике не подтверждает перенос на новый TIFF.
+Для каждой проверенной формы в черновике нажмите «Подтвердить маску» и сохраните через Ctrl+S. После правок пикселей повторите проверку. В «Модели → Маски с SAM → Обучение и проверка…» нажмите «Проверить готовность». Обучение запускается отдельно. Много масок одного TIFF дают один источник. Для обычной активации нужны минимум две независимые валидационные группы и прохождение порогов Dice и F1 границы при сравнении с исходной моделью SAM1 на одинаковых имитированных точках. При нехватке данных доступна только экспериментальная активация. Оставьте тест для одного заранее запланированного итогового сравнения.
 
-## he · מדוע לכוונון SAM יש פחות דוגמאות ממספר המסכות השמורות
+## he · מוכנות לכוונון SAM ותנאי הפעלה רגילה
 
-לשיפור קו המתאר לפי נקודות בדקו כל צורה בטיוטה, לחצו על אישור מסכה ושמרו עם Ctrl+S. לאחר שינוי פיקסלים חזרו על הבדיקה. במודלים ← מסכות עם SAM ← אימון ואימות… בחרו בבדיקת מוכנות. השוו בין מספר הצורות שנבדקו ונשמרו, הדוגמאות הכשירות וקבוצות המקורות העצמאיות. אזורים שונים מאותו TIFF עדיין מגיעים ממקור אחד. השוו בין מפענח SAM1 המקורי למכוונן בנתוני האימות ושמרו את קבוצת הבדיקה להערכה הסופית. הדגמה ממקור אחד אינה מעידה על הכללה ל־TIFF חדש.
+לכל צורה שבדקתם בטיוטה לחצו על אישור מסכה ושמרו עם Ctrl+S. לאחר שינוי פיקסלים בדקו שוב. במודלים ← מסכות עם SAM ← אימון ואימות… לחצו על בדיקת מוכנות. האימון מתחיל בנפרד. מסכות רבות מאותו TIFF מגיעות ממקור אחד. להפעלה רגילה נדרשות לפחות שתי קבוצות אימות עצמאיות ועמידה בספי Dice ו־F1 של הגבול בהשוואה למודל הבסיס הקבוע SAM1 עם אותן נקודות מדומות. כשאין די נתונים אפשר לבחור רק בהפעלה ניסיונית. שמרו את המבחן להשוואה סופית אחת שתוכננה מראש.

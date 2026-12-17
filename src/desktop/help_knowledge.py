@@ -11,7 +11,11 @@ _TOPICS = (
     'getting_started', 'sources', 'preparation', 'tile_native',
     'local_sam', 'training_annotations', 'mask_measurements', 'object_features',
     'fiber_analysis', 'soloimage', 'model_evaluation',
-    'segmentation_feedback_training', 'recovery',
+    'segmentation_feedback_training', 'recovery', 'image_export', 'settings',
+    'segmentation', 'manual_types', 'merge_objects', 'mask_correction', 'manual_object',
+    'mask_start', 'sam_confirm_shape', 'wall_review', 'models_workspace',
+    'training_charts', 'permutation_importance', 'pixel_segmentation',
+    'results', 'export', 'recipes', 'view_training_snapshot', 'object_prediction_review',
 )
 
 

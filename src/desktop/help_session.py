@@ -5,6 +5,7 @@ from threading import Event
 
 from . import help_openai
 from .help_retrieval import decode_answer, prepare
+from .help_safety import review_answer
 
 
 @dataclass
@@ -45,6 +46,7 @@ class Exchange:
         results.put(('generating', None))
         raw = help_openai.ask(body, self.image, account=self.account)
         answer, steps = decode_answer(raw, self.targets)
+        answer, steps = review_answer(self.question, answer, steps, self.language, self.targets)
         results.put(('answer', (answer, steps, sources, fallback)))
 
 

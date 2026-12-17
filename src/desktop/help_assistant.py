@@ -8,6 +8,7 @@ from . import help_chat_store, help_credentials, help_openai, help_screens, help
 from .help_transcript import Transcript
 from .help_ai_text import label
 from .help_session import Exchange, worker
+from .help_safety import review_answer
 from .parameter_reference import PARAMETER_REFERENCE
 from .qt import QtCore, QtGui, QtWidgets
 
@@ -319,6 +320,11 @@ class Assistant(QtWidgets.QDialog):
             return
         self.discard()
         self.chat_id = chat_id
+        # Apply current checks before displaying or resending a legacy reply.
+        for turn in turns:
+            text, steps = review_answer(turn['question'], turn['answer'], turn['steps'],
+                                        self.language, self.targets)
+            turn.update(answer=text, steps=list(steps))
         self.turns = turns
         self.history = [(turn['question'], turn['answer']) for turn in turns[-CONFIG['history_turns']:]]
         self.remember_parameters(turns[-1])

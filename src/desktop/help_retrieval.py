@@ -15,8 +15,25 @@ from .i18n import tr
 from .parameter_reference import PARAMETER_REFERENCE, parameter_entry
 
 
-def _words(text):
-    return set(re.findall(r'[^\W_]{2,}', text.casefold()))
+_STOPWORDS = frozenset(('how the what is do can my to and for where are vs between difference '
+                        'покажи нажать хочу после как что мне это такое для где чем или между '
+                        'если куда чтобы уже при на по из во но ли об он его она не только '
+                        'какой какие меня этом нужно бы איך את של מה אני').split())
+
+
+def _tokens(text):
+    return re.findall(r'[^\W_]{2,}', text.casefold().replace('ё', 'е'))
+
+
+def _stems(terms):
+    """Back off to an indexed prefix when a word ending differs in the manual."""
+    return {term[:5] for term in terms if len(term) >= 5 and term.isalpha()}
+
+
+def _pairs(tokens):
+    """Reward adjacent words even across inflections, e.g. 'гистограмма оригинала'."""
+    roots = [t[:5] if t.isalpha() else t for t in tokens if t not in _STOPWORDS]
+    return set(zip(roots, roots[1:]))
 
 
 def _records(language):
@@ -44,9 +61,12 @@ def _records(language):
 
 
 def _rank(question, language, current, embed=None, previous_parameters=()):
-    terms = _words(question)
-    terms.difference_update(('how the what is do can my to and for where are vs between difference '
-                             'как что мне это такое для где чем или между איך את של מה אני').split())
+    tokens = _tokens(question)
+    terms = set(tokens) - _STOPWORDS
+    pairs = _pairs(tokens)
+    # A term and its qualifier sometimes swap places (e.g. "масштаб исходника"
+    # vs "исходный масштаб"). Give the inverted pair less weight.
+    reversed_pairs = {(b, a) for a, b in pairs} - pairs
     for term in tuple(terms):
         if len(term) >= 4 and term[0] in 'הבלמו':
             terms.add(term[1:])
@@ -75,32 +95,51 @@ def _rank(question, language, current, embed=None, previous_parameters=()):
     if any(t.startswith(('подготов', 'prepar')) for t in terms):
         preferred.add('preparation')
     counts = Counter()
+    stems = _stems(terms)
+    stem_counts = Counter()
     candidates = []
     for kind, key, title, paragraph in _records(language):
-        heading = _words(title + ' ' + key)
-        words = _words(paragraph) | heading
+        title_tokens = _tokens(title + ' ' + key)
+        body_tokens = _tokens(paragraph)
+        heading = set(title_tokens)
+        words = set(body_tokens) | heading
         hits = words & terms
         counts.update(hits)
-        partial = {term for term in terms - hits if len(term) >= 5 and
-                   any(word.startswith(term[:5]) for word in words)}
-        candidates.append(((kind, key, title), paragraph, heading, hits, partial))
+        partial = _stems(words) & stems
+        stem_counts.update(partial)
+        title_pairs = _pairs(title_tokens) if pairs else set()
+        phrases = title_pairs | _pairs(body_tokens) if pairs else set()
+        adjacent = 6 * len(pairs & phrases) + 4 * len(reversed_pairs & title_pairs)
+        candidates.append(((kind, key, title), paragraph, heading, hits, partial - _stems(hits), adjacent))
 
     def weight(term):
         return math.log((len(candidates) + 1) / (counts[term] + 1))
 
     def score(candidate):
-        source, _, heading, hits, partial = candidate
+        source, _, heading, hits, partial, adjacent = candidate
+        heading_stems = _stems(heading)
         return (sum(weight(term) * (1.5 if term in heading else 1) for term in sorted(hits))
-                + len(partial) * 1.5 + (3 if source[:2] == current else 0)
+                + sum((1.2 if prefix in heading_stems else 0.8)
+                      * math.log((len(candidates) + 1) / (stem_counts[prefix] + 1))
+                      for prefix in sorted(partial))
+                + min(12, adjacent)
+                + (3 if source[:2] == current and source[1] != 'getting_started' else 0)
                 + (10 if source[1] in preferred else 0))
 
-    ranked = sorted(candidates, key=score, reverse=True)
+    scored = [(score(row), row[:2]) for row in candidates]
+    scored.sort(key=lambda item: (item[0], item[1][0][1] != 'getting_started'), reverse=True)
+    ranked = [row for _, row in scored]
     focus = next((row for row in ranked if row[0][:2] == current), None)
-    matches = [row[:2] for row in ranked if score(row) > 0]
+    # Several introductory paragraphs are exact copies of topical instructions.
+    # Cite the specific article once, keeping a distinct page opener for context.
+    if focus and current == ('topic', 'getting_started'):
+        specific = {row[1] for row in ranked if row[0][:2] != current}
+        if focus[1] in specific:
+            focus = next((row for row in ranked if row[0][:2] == current and row[1] not in specific), focus)
+    matches = [row for points, row in scored if points > 0]
     if embed:
-        corpus = matches + [row[:2] for row in ranked if score(row) <= 0]
         try:
-            matches = help_hybrid.rerank(question, language, corpus, embed, len(matches))
+            matches = help_hybrid.rerank(question, language, ranked, embed, len(matches))
         except (sqlite3.Error, OSError, ValueError):
             raise HelpError('embedding_cache') from None
     seen = set()

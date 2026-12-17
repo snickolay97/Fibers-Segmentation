@@ -40,6 +40,26 @@ _LABELS = {
         'Choose the answer steps or a built-in guide. Pictures draws numbered pointers locally. Show in app highlights controls one at a time. Both may navigate between pages. You press the actual buttons. If a control is missing, open the relevant project, page or docked panel. Built-in guides work without a key.',
         'Выберите шаги из ответа или готовую инструкцию. «Снимки с указателями» рисуют номера на локальных снимках. «Показать в программе» по очереди подсвечивает элементы. Оба режима могут переключать страницы. Кнопки нажимаете вы. Если элемент недоступен, откройте нужный проект, страницу или закрепите панель. Готовые инструкции работают без ключа.',
         'בחרו שלבים מהתשובה או מדריך מובנה. תמונות עם סימונים מציגות מספרים על תמונות מקומיות. הצגה בתוכנה מדגישה פקד אחד בכל פעם. בשני המצבים ייתכן מעבר בין דפים. אתם לוחצים על הכפתורים. אם הפקד חסר, פתחו פרויקט, דף או עגנו את הלוח. מדריכים מובנים זמינים ללא מפתח.'),
+    'protect_labels': (
+        'SoLoData hid advice that could change manual labels. Keep the labels when switching classifiers. Check the model selection and preview the split again before training.',
+        'SoLoData скрыл совет, который мог изменить ручную разметку. При смене классификатора сохраните метки без изменений. Проверьте выбор модели и заново проверьте разбиение перед обучением.',
+        'SoLoData הסתירה עצה שעלולה לשנות תיוג ידני. בעת החלפת מסווג השאירו את התוויות ללא שינוי. בדקו אילו מודלים נבחרו ובדקו שוב את החלוקה לפני האימון.'),
+    'protect_data': (
+        'SoLoData hid a potentially destructive suggestion. Keep the original data. Open the relevant Help topic and check the operation and recovery options before making changes.',
+        'SoLoData скрыл потенциально опасный совет. Сохраните исходные данные. Перед изменениями откройте соответствующую статью справки и проверьте действие и возможности восстановления.',
+        'SoLoData הסתירה עצה שעלולה לגרום לאובדן נתונים. שמרו את המקור. לפני שינוי פתחו את נושא העזרה המתאים ובדקו את הפעולה ואת אפשרויות השחזור.'),
+    'sam_path_note': (
+        'SoLoData · Check readiness is in the training panel. After SAM data and fine-tuning… open Dataset → Train segmentation model… first. Checking readiness does not start training.',
+        'SoLoData · Кнопка «Проверить готовность» находится в панели обучения. После «Данные и дообучение SAM…» сначала откройте «Датасет → Обучить модель сегментации…». Проверка готовности не запускает обучение.',
+        'SoLoData · בדיקת מוכנות נמצאת בחלונית האימון. אחרי ״נתונים וכוונון SAM…״ פתחו תחילה ״מערך נתונים ← אימון מודל פילוח…״. בדיקת מוכנות אינה מפעילה אימון.'),
+    'snapshot_note': (
+        'SoLoData · To compare the current example, first use Create snapshot in the training panel. View training snapshot… opens a saved snapshot. Ctrl+S only saves the draft.',
+        'SoLoData · Для сравнения текущего примера сначала нажмите «Создать снимок данных» в панели обучения. «Просмотр снимка для дообучения…» открывает готовый снимок. Ctrl+S сохраняет только черновик.',
+        'SoLoData · להשוואת הדוגמה הנוכחית בחרו תחילה ״יצירת תמונת מצב״ בחלונית האימון. ״צפייה בתמונת מצב לכוונון…״ פותחת תמונת מצב שמורה. Ctrl+S שומר רק טיוטה.'),
+    'review_help': (
+        'SoLoData checks suggested steps locally, including when reopening a chat. Conflicting steps may be omitted. SoLoData can add a local reminder about prerequisites for SAM dialogs. Some risky recommendations about deleting data or changing labels are hidden together with their steps. Checks cannot catch every mistake. Verify the workflow and preserve a backup before changing data.',
+        'SoLoData проверяет шаги на компьютере, в том числе при открытии старого чата. Противоречивые переходы могут быть пропущены. Для окон SAM программа может напомнить о необходимых шагах прямо под ответом. Программа скрывает некоторые опасные советы по удалению данных или изменению меток вместе с их шагами. Проверка может пропустить ошибку. Перед изменениями сверьтесь со справкой и сделайте резервную копию.',
+        'SoLoData בודקת את השלבים במחשב גם בעת פתיחה מחדש של שיחה. שלבים סותרים עשויים להיות מושמטים. התוכנה יכולה להוסיף תזכורת מקומית לשלבים הדרושים בחלונות SAM. חלק מהעצות המסוכנות למחיקת נתונים או לשינוי תוויות מוסתרות עם השלבים שלהן. ייתכנו טעויות גם אחרי הבדיקה. בדקו את ההוראות בעזרה ושמרו גיבוי לפני ביצוע שינויים.'),
     'example': (
         'Try “How do Native and Model tiles differ?” Check access reads model metadata only. A network failure can leave the full estimate reserved until next month. Check actual charges in OpenAI Usage.',
         'Пример вопроса — «Чем отличаются тайлы Native и Model?» Проверка доступа читает только сведения о модели. При сбое связи максимальная оценка может остаться в резерве до конца месяца. Фактические расходы смотрите в OpenAI Usage.',
@@ -134,4 +154,4 @@ def label(name, language, **values):
 ARTICLE = dict(title=_LABELS['manual'][0], parameters=(),
                paragraphs=tuple(_LABELS[k][0] for k in (
                    'setup', 'model_help', 'billing', 'privacy', 'chat_help', 'search_help', 'picture_help',
-                   'tour_help', 'example')))
+                   'tour_help', 'review_help', 'example')))
