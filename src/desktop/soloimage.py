@@ -324,7 +324,7 @@ class SoLoImage(Q.QWidget):
         with QtCore.QSignalBlocker(self.source):
             self.source.clear()
             if host._project_selected:
-                for n, source in enumerate(host.project.sources, 1):
+                for n, source in enumerate(host.project.active_sources, 1):
                     self.source.addItem(source_display_name(source, n), source['id'])
             self.source.setCurrentIndex(max(0, self.source.findData(wanted)))
         self._plane_limits()

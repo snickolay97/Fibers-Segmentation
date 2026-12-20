@@ -297,6 +297,35 @@ class Project:
         result.update({key: getattr(self, key) for key in self.__dataclass_fields__})
         return result
 
+    @property
+    def active_sources(self):
+        """Keep all source identities resolvable for existing datasets and archives."""
+        return [source for source in self.sources if not source.get('trashed_at')]
+
+    def set_source_trashed(self, source_id, trashed):
+        """Change the working list without moving the original or the project copy."""
+        matches = [s for s in self.sources if s['id'] == source_id]
+        if len(matches) != 1:
+            raise ValueError(tr('The project source or dataset list is damaged.'))
+        source, = matches
+        previous = source.get('trashed_at')
+        if bool(previous) == trashed:
+            return
+        revision = self.revision
+        if trashed:
+            source['trashed_at'] = timestamp()
+        else:
+            del source['trashed_at']
+        try:
+            self.add_history('trash_source' if trashed else 'restore_source', source_id=source_id)
+        except BaseException:
+            if self.revision == revision:
+                if previous:
+                    source['trashed_at'] = previous
+                else:
+                    source.pop('trashed_at', None)
+            raise
+
     def get_dataset(self, dataset_id):
         for dataset in self.datasets:
             if dataset['id'] == dataset_id:

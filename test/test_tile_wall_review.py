@@ -165,6 +165,37 @@ class WallReviewWorkflowTests(unittest.TestCase):
         self.assertEqual(dialog.size(), QtCore.QSize(820, 560))
         self.assertTrue(dialog.overview.view.isVisible())
 
+    def test_boundaries_follow_masks_for_unchecked_checked_and_excluded_tiles(self):
+        from src.desktop import service
+        from src.desktop.qt import QtCore
+
+        service.exclusion(self.project, 'dataset', [4])
+        dialog = self.open_dialog()
+        self.assertFalse(dialog.boundaries.isChecked())
+        dialog.boundaries.click()
+        self.drain()
+        layer = dialog._boundary_layer
+        self.assertTrue(layer.isVisible(), dialog.status.text())
+        self.assertEqual(layer.acceptedMouseButtons(), QtCore.Qt.MouseButton.NoButton)
+        image = layer.pixmap().toImage()
+        for x in (8, 41, 50, 99, 100, 149, 150, 199):
+            self.assertEqual(image.pixelColor(x, 50).alpha(), 255)
+        for x in (0, 25, 75, 125, 175):
+            self.assertEqual(image.pixelColor(x, 50).alpha(), 0)
+        self.click_outline(dialog, [(5, 2), (90, 2), (90, 97), (5, 97)])
+        dialog.scan.click()
+        self.drain()
+        self.assertEqual({r.tile_id for r in dialog._checked()}, {2, 3})
+        self.assertTrue(layer.isVisible())
+        self.assertGreater(layer.zValue(), dialog._tile_overlays[2].zValue())
+        dialog.boundaries.click()
+        self.assertFalse(layer.isVisible())
+        self.assertEqual({r.tile_id for r in dialog._checked()}, {2, 3})
+        dialog.boundaries.click()
+        self.assertIs(dialog._boundary_layer, layer)
+        dialog.noise_area.click()
+        self.assertTrue(layer.isVisible())
+
     def test_draw_save_inspect_confirm_and_reopen(self):
         from src.desktop import service
         from src.desktop.project import Project
@@ -302,9 +333,91 @@ class WallReviewWorkflowTests(unittest.TestCase):
                     self.assertEqual(rows[1].checkState(), checked)
                     self.assertEqual(rows[1].data(QtCore.Qt.ItemDataRole.UserRole).inside, 100)
                 else:
-                    self.assertNotIn(1, rows)
+                    self.assertEqual(rows[1].checkState(), QtCore.Qt.CheckState.Unchecked)
+                    self.assertTrue(rows[1].data(QtCore.Qt.ItemDataRole.UserRole).interior)
 
-    def test_line_between_disconnected_owned_regions_keeps_the_choice_manual(self):
+    def test_map_click_toggles_owned_pixels_and_leaves_contour_and_padding_alone(self):
+        from src.desktop.qt import BINDING, QtCore
+        if BINDING == 'PySide6':
+            from PySide6.QtTest import QTest
+        else:
+            from PyQt6.QtTest import QTest
+
+        dialog = self.open_dialog()
+        self.click_outline(dialog, [(5, 2), (90, 2), (90, 97), (5, 97)])
+        dialog.scan.click()
+        self.drain()
+        geometry = dialog._geometry()
+        view = dialog.overview.view
+        dialog.boundaries.click()
+        self.drain()
+        self.assertTrue(dialog._boundary_layer.isVisible())
+        def click(x):
+            QTest.mouseClick(view.viewport(), QtCore.Qt.MouseButton.LeftButton,
+                             pos=view.mapFromScene(QtCore.QPointF(x, 50)))
+            QTest.qWait(self.app.doubleClickInterval() + 80)
+            self.drain()
+
+        click(46)
+        self.assertIsNone(dialog.tiles.currentItem())
+        click(25)
+        self.assertTrue(dialog._tile_numbers[1].isVisible())
+        self.assertTrue(dialog._detail_overlay.isVisible())
+        dialog.include_border.click()
+        self.assertEqual({r.tile_id for r in dialog._checked()}, {1, 3, 4})
+        click(125)
+        self.assertFalse(dialog._tile_numbers[3].isVisible())
+        self.assertEqual({r.tile_id for r in dialog._checked()}, {1, 4})
+        click(125)
+        self.assertTrue(dialog._tile_overlays[3].isVisible())
+        start = view.mapFromScene(QtCore.QPointF(125, 50))
+        end = start + QtCore.QPoint(15, 0)
+        left = QtCore.Qt.MouseButton.LeftButton
+        QTest.mousePress(view.viewport(), left, pos=start)
+        QTest.mouseMove(view.viewport(), end)
+        QTest.mouseRelease(view.viewport(), left, pos=end)
+        QTest.qWait(self.app.doubleClickInterval() + 80)
+        self.assertTrue(dialog._tile_overlays[3].isVisible())
+        QTest.mouseClick(view.viewport(), left, pos=view.mapFromScene(QtCore.QPointF(125, 50)))
+        dialog.apply.click()
+        self.assertFalse(dialog._tile_overlays[3].isVisible())
+        self.assertEqual(dialog.result_ids, [])
+        self.assertEqual(dialog._geometry(), geometry)
+        dialog.edit_outline.click()
+        self.assertFalse(dialog.overview.polygon.pass_through)
+        self.assertEqual(dialog._geometry(), geometry)
+        self.assertFalse(dialog.apply.isEnabled())
+
+    def test_reduced_map_resolves_native_ownership_in_a_mixed_preview_cell(self):
+        from src.image_io import read_tiff_view
+
+        def reduced(path, channel, plane, size, **kwargs):
+            return read_tiff_view(path, channel, plane, 67, **kwargs)
+
+        with patch('src.desktop.wall_review.read_tiff_view', reduced):
+            dialog = self.open_dialog()
+        self.assertEqual(dialog.step, 3)
+        dialog.boundaries.click()
+        self.drain()
+        image = dialog._boundary_layer.pixmap().toImage()
+        self.assertEqual((image.width(), image.height()), (67, 34))
+        self.assertEqual(image.pixelColor(2, 16).alpha(), 255)
+        self.assertEqual(image.pixelColor(66, 16).alpha(), 255)
+        self.click_outline(dialog, [(35, 2), (49, 2), (49, 30), (35, 30)])
+        dialog.scan.click()
+        self.drain()
+        # Source columns 6, 7 and 8 share a preview cell. Only 8 is owned.
+        dialog.overview.clicked.emit(7.1, 50)
+        self.assertIsNone(dialog.tiles.currentItem())
+        dialog.overview.clicked.emit(8.1, 50)
+        self.drain()
+        self.assertIs(dialog.tiles.currentItem(), self.proposals(dialog)[1])
+        self.assertFalse(dialog._tile_overlays[1].isVisible())
+        dialog.apply.click()
+        self.assertEqual(set(dialog.result_ids), {2, 3, 4})
+
+    def test_border_switch_includes_disconnected_ownership_and_preserves_outside_choices(self):
+        from src.default_settings import TILE_VIEW_DEFAULTS
         from src.desktop.qt import QtCore
 
         path = self.base / self.records[0]['valid_mask']
@@ -313,15 +426,48 @@ class WallReviewWorkflowTests(unittest.TestCase):
         mask[8:92, :8] = 255
         self.assertTrue(cv2.imwrite(str(path), mask))
         dialog = self.open_dialog()
+        self.assertEqual(dialog.include_border.isChecked(), TILE_VIEW_DEFAULTS['exclude_boundary_tiles'])
         self.click_outline(dialog, [(24, 2), (90, 2), (90, 97), (24, 97)])
         dialog.scan.click()
         self.drain()
-        item = self.proposals(dialog)[1]
-        self.assertFalse(item.flags() & QtCore.Qt.ItemFlag.ItemIsUserCheckable)
-        dialog.tiles.setCurrentItem(item)
+        rows = self.proposals(dialog)
+        self.assertEqual({r.tile_id for r in dialog._checked()}, {1, 2, 3, 4})
+        rows[4].setCheckState(QtCore.Qt.CheckState.Unchecked)
+        dialog.include_border.click()
+        self.assertEqual([r.tile_id for r in dialog._checked()], [3])
+        self.assertFalse(dialog._tile_numbers[1].isVisible())
+        rows[2].setCheckState(QtCore.Qt.CheckState.Checked)
+        self.assertEqual({r.tile_id for r in dialog._checked()}, {2, 3})
+        dialog.include_border.click()
+        self.assertEqual({r.tile_id for r in dialog._checked()}, {1, 2, 3})
+        self.assertTrue(dialog._tile_numbers[1].isVisible())
+        dialog.noise_area.click()
+        self.assertTrue(dialog.include_border.isHidden())
+
+    def test_new_review_includes_restored_outside_and_boundary_tiles(self):
+        from src.desktop import service
+        from src.desktop.qt import QtCore
+
+        service.exclusion(self.project, 'dataset', [1, 2, 3, 4])
+        service.exclusion(self.project, 'dataset', '1-4', excluded=False)
+        dialog = self.open_dialog()
+        self.click_outline(dialog, [(105, 6), (148, 6), (148, 94), (105, 94)])
+        dialog.include_border.click()
+        dialog.scan.click()
         self.drain()
-        self.assertTrue(item.flags() & QtCore.Qt.ItemFlag.ItemIsUserCheckable)
-        self.assertEqual(item.checkState(), QtCore.Qt.CheckState.Unchecked)
+        self.assertEqual({r.tile_id for r in dialog._checked()}, {1, 2, 4})
+        self.assertTrue(dialog.apply.isEnabled())
+        self.assertFalse(dialog._tile_overlays[3].isVisible())
+        dialog.include_border.click()
+        self.assertEqual({r.tile_id for r in dialog._checked()}, {1, 2, 3, 4})
+        self.assertTrue(all(layer.isVisible() for layer in dialog._tile_overlays.values()))
+        dialog.include_border.click()
+        self.assertEqual({r.tile_id for r in dialog._checked()}, {1, 2, 4})
+        dialog.include_border.click()
+        self.proposals(dialog)[1].setCheckState(QtCore.Qt.CheckState.Unchecked)
+        dialog.apply.click()
+        self.assertEqual(set(dialog.result_ids), {2, 3, 4})
+        self.assertFalse(any(row['excluded'] for row in service.tile_records(self.dataset)))
 
     def test_arrow_navigation_keeps_the_latest_selected_crop(self):
         from src.desktop.qt import BINDING, QtCore
@@ -560,9 +706,11 @@ class WallReviewWorkflowTests(unittest.TestCase):
         self.assertEqual(list(rows), [1], dialog.status.text())
         self.assertEqual(rows[1].data(QtCore.Qt.ItemDataRole.UserRole)[0], 'candidate')
         self.assertIsNone(rows[1].data(QtCore.Qt.ItemDataRole.CheckStateRole))
-        dialog.tiles.setCurrentItem(rows[1])
+        dialog.overview.clicked.emit(25, 50)
         self.drain()
-        rows[1].setCheckState(QtCore.Qt.CheckState.Checked)
+        self.assertIs(dialog.tiles.currentItem(), rows[1])
+        self.assertFalse(dialog.apply.isEnabled())
+        dialog.overview.clicked.emit(25, 50)
         self.assertTrue(dialog.apply.isEnabled())
         dialog.keep_area.click()
         self.assertEqual(dialog._geometry(), working)

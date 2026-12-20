@@ -138,10 +138,11 @@ TIFF_VIEW_DEFAULTS = MappingProxyType({
     'preview_sides': (2400, 4000, 6000),
     'region_pixels': 36_000_000,
 })
-TILE_VIEW_DEFAULTS_VERSION = 1
+TILE_VIEW_DEFAULTS_VERSION = 2
 TILE_VIEW_DEFAULTS = MappingProxyType({
     'mode': 'auto',
     'native_pixels': 32_000_000,
+    'exclude_boundary_tiles': True,
 })
 STRAIGHT_SHIFT_FIELDS = ('straight_shift_left', 'straight_shift_right')
 FACTORY_DEFAULTS = MappingProxyType({

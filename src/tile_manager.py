@@ -149,7 +149,7 @@ class TileManager:
         # Move models only. Native crops and validity masks remain at the
         # stable paths referenced by the manifest.
         planned = []
-        moved_count = 0
+        moved_ids = set()
         for ident in sorted(ids):
             filename = filenames[ident]
             for root in roots:
@@ -166,7 +166,9 @@ class TileManager:
                     raise ValueError('Tile files must not be symlinks')
                 planned.append((source, destination))
                 if root == base:
-                    moved_count += 1
+                    moved_ids.add(ident)
+        if not planned and state is None:
+            return 0
         if self.before_write:
             self.before_write(planned)
         with (ExitStack() if self.rollback is None else nullcontext(self.rollback)) as changes:
@@ -184,7 +186,7 @@ class TileManager:
                 manifests = sorted((base/'overview').glob('*_tiles_coords.json'))
                 records = read_manifest(manifests[0])['tiles'] if manifests else []
                 for record in records:
-                    if record['id'] in ids:
+                    if record['id'] in moved_ids:
                         effective = effective_tile_record(base,record)
                         state['tiles'][str(record['id'])] = dict(
                             kind='restored' if restore else 'manual',revision=pixel_revision(base,effective))
@@ -193,7 +195,7 @@ class TileManager:
             # moves become final. A standalone move ends with the sidecar.
             if self.rollback is None:
                 changes.pop_all()
-        return moved_count
+        return len(moved_ids)
 
     def exclude_black(self, dataset_name, progress=None, cancelled=None):
         """Exclude exact-zero native tiles while retaining their bytes and IDs."""

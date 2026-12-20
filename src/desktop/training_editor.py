@@ -55,7 +55,7 @@ register_translations({
 def annotation_targets(project, *, microscopy=False):
     """List explicit TIFF selections and included, active native tiles."""
     result = [(source_display_name(source, number), dict(kind='source', id=source['id']))
-              for number, source in enumerate(project.sources, 1)]
+              for number, source in enumerate(project.active_sources, 1)]
     if microscopy:
         return result
     for number, dataset in enumerate(project.datasets, 1):

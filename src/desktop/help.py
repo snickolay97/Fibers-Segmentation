@@ -114,8 +114,8 @@ _HELP = {
         "Display active, excluded or bright-region tiles. Bright-region flags are review hints, not biological class predictions. Only explicit exclusion changes the active measurement set.",
         "Показать активные, исключённые тайлы или яркие области. Флаг яркой области — подсказка для проверки, а не биологический класс. Только явное исключение меняет набор измерений."),
     "tile_ids": (
-        "Enter comma-separated IDs and ranges, such as 4,12-18, or select rows. Exclude moves only model PNGs to excluded_tiles; Restore returns them. Native crops, ownership masks and metadata remain. IDs belong to this slicing run.",
-        "Введите ID и диапазоны через запятую, например 4,12-18, или выделите строки. Исключение переносит модельные PNG в excluded_tiles, возврат возвращает их. Native, маски принадлежности и метаданные сохраняются. ID относятся к этому запуску нарезки."),
+        "Enter comma-separated IDs and ranges, such as 4,12-18, or select rows. Exclude moves only model PNGs to excluded_tiles; Restore returns them. Native crops, ownership masks and metadata remain. IDs belong to this slicing run. The map updates automatically. Check restored tiles in Active.",
+        "Введите ID и диапазоны через запятую, например 4,12-18, или выделите строки. Исключение переносит модельные PNG в excluded_tiles, возврат возвращает их. Native, маски принадлежности и метаданные сохраняются. ID относятся к этому запуску нарезки. Карта обновляется автоматически. Возвращённые тайлы видны в списке «Активные»."),
     "image_viewer": ("Press the mouse wheel and drag to pan. Scroll the wheel or use +/− to zoom. Double-click opens a resizable window. F11 opens full screen.",
                      "Зажмите колёсико и перетаскивайте изображение. Прокрутка колёсика и +/− меняют масштаб. Двойной щелчок открывает отдельное окно с изменяемым размером, F11 разворачивает на весь экран."),
     "image_zoom": ("Zoom the preview without changing image files or measurement scale.", "Изменяет масштаб просмотра, не меняя файлы и масштаб измерений."),
@@ -154,13 +154,13 @@ _HELP.update({
         'From TIFF metadata reads supported equal X/Y physical pixel sizes separately for each source and displays the selected value read-only. Manual/source pixels uses one entered µm/px scale for the batch; 0 keeps pixels. Missing units, unequal X/Y, print DPI and magnification are not automatic calibration. Area_um2 = native Area × scale²; AR stays dimensionless.',
         'Из TIFF читается поддерживаемый одинаковый физический размер X/Y каждого исходника; значение выбранного файла доступно только для чтения. Ручной режим задаёт один масштаб мкм/px пакету; 0 оставляет пиксели. Неизвестные единицы, разные X/Y, DPI печати и увеличение не служат автоматической калибровкой. Area_um2 = native Area × масштаб²; AR безразмерен.'),
     'source_selection': (
-        'Checked TIFF rows choose the processing batch. The Preparation TIFF selector or row selected in Data chooses the whole image for preview, without changing the checkboxes. Check that every source supports the selected channel and slice/frame.',
-        'Галочки TIFF выбирают пакет обработки. Список TIFF в «Подготовке» или выделенная строка в разделе «Данные» выбирает всё изображение предпросмотра, не меняя галочки. Канал и срез/кадр должны существовать в каждом исходнике.'),
+        'Checked TIFF rows choose the processing batch. The Preparation TIFF selector or row selected in Data chooses the whole image for preview, without changing the checkboxes. Check that every source supports the selected channel and slice/frame. Delete image moves only the highlighted row to trash. Restore image brings it back.',
+        'Галочки TIFF выбирают пакет обработки. Список TIFF в «Подготовке» или выделенная строка в разделе «Данные» выбирает всё изображение предпросмотра, не меняя галочки. Канал и срез/кадр должны существовать в каждом исходнике. В корзину попадает только выделенная строка. Вернуть снимок можно кнопкой «Восстановить изображение…».'),
 })
 HELP_HEBREW.update({
     'plane': 'חתך/פריים מ־0 בערימת עומק Z, זמן T או תמונות I, בנפרד מהערוץ. לדוגמה, 3 בוחר את החתך הרביעי. ב־TIFF רגיל דו־ממדי או RGB יש מישור אחד: 0 לקריאה בלבד. אין הטלה או מיזוג ערימה.',
     'pixel_size_um': 'מטא־נתוני TIFF מספקים גודל פיקסל פיזי נתמך וזהה ב־X/Y לכל מקור בנפרד; הערך הנבחר לקריאה בלבד. מצב ידני משתמש בכיול מיקרומטר לפיקסל אחד לאצווה; 0 שומר פיקסלים. יחידות חסרות, X/Y שונים, DPI הדפסה והגדלת עדשה אינם כיול אוטומטי. Area_um2 שווה לשטח המקורי כפול הכיול בריבוע; AR חסר ממד.',
-    'source_selection': 'שורות TIFF מסומנות בוחרות את אצוות העיבוד. בורר TIFF בהכנה או השורה הנבחרת בנתונים בוחרים את כל התמונה לתצוגה ללא שינוי תיבות הסימון. הערוץ והחתך/פריים הנבחרים חייבים להתקיים בכל מקור.',
+    'source_selection': 'שורות TIFF מסומנות בוחרות את אצוות העיבוד. בורר TIFF בהכנה או השורה הנבחרת בנתונים בוחרים את כל התמונה לתצוגה ללא שינוי תיבות הסימון. הערוץ והחתך/פריים הנבחרים חייבים להתקיים בכל מקור. רק השורה הנבחרת עוברת לסל המחזור. לחצו על ״שחזור תמונה…״ להחזרה.',
 })
 
 

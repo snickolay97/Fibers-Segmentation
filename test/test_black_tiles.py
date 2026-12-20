@@ -1,5 +1,6 @@
 """Exclude exact-zero native tiles without losing faint signal or user overrides."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -143,6 +144,48 @@ class BlackTileTests(unittest.TestCase):
             with self.assertRaises(OSError):manager.exclude_black(self.base.name)
         self.assertTrue(self.model.exists())
         self.assertFalse((self.base/'tile_exclusions.json').exists())
+
+    def test_restore_and_exclude_refresh_list_and_map(self):
+        service.exclude_black_tiles(self.project, 'one')
+        prefs = QtCore.QSettings(str(self.root/'prefs.ini'), QtCore.QSettings.Format.IniFormat)
+        window = self.window = MainWindow(self.project, language='en', preferences=prefs)
+        window.show()
+        window.sidebar.setCurrentRow(2)
+        self.app.processEvents()
+        marker = next((self.base/'overview').glob('*.inclusion.json'))
+        self.assertEqual(json.loads(marker.read_text()), [])
+        for excluded in (False, True):
+            mode = 'active' if excluded else 'excluded'
+            window.tile_filter.setCurrentIndex(window.tile_filter.findData(mode))
+            window.tile_list.selectAll()
+            window.change_exclusion(excluded)
+            deadline = time.monotonic() + 25
+            while window.process is not None and time.monotonic() < deadline:
+                self.app.processEvents()
+                time.sleep(.01)
+            self.assertIsNone(window.process)
+            self.assertEqual(window.tile_list.count(), 0)
+            self.assertEqual(self.model.is_file(), not excluded)
+            self.assertEqual(json.loads(marker.read_text()), [] if excluded else [self.record['id']])
+            self.assertEqual(Path(window.overview_view.filename).with_suffix('.inclusion.json'), marker)
+
+    def test_opening_tiles_repairs_map_saved_before_restore(self):
+        service.exclude_black_tiles(self.project, 'one')
+        service.exclusion(self.project, 'one', [self.record['id']], excluded=False)
+        marker = next((self.base/'overview').glob('*.inclusion.json'))
+        self.assertEqual(json.loads(marker.read_text()), [])
+        prefs = QtCore.QSettings(str(self.root/'prefs.ini'), QtCore.QSettings.Format.IniFormat)
+        window = self.window = MainWindow(self.project, language='en', preferences=prefs)
+        window.show()
+        window.sidebar.setCurrentRow(2)
+        self.app.processEvents()
+        deadline = time.monotonic() + 25
+        while window.process is not None and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(.01)
+        self.assertIsNone(window.process)
+        self.assertEqual(json.loads(marker.read_text()), [self.record['id']])
+        self.assertNotIn('excluded', window.tile_list.item(0).text())
 
     def test_tiles_page_runs_background_check_and_shows_reason(self):
         prefs=QtCore.QSettings(str(self.root/'prefs.ini'),QtCore.QSettings.Format.IniFormat)

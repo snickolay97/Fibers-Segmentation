@@ -164,6 +164,7 @@ class ImagePolygon(QtCore.QObject):
         super().__init__(viewer)
         self.viewer = viewer
         self.active = False
+        self.pass_through = False
         self.cursor_shape = editor_cursor_preference(viewer)
         self.mode = 'path'
         self.points = []
@@ -648,7 +649,7 @@ class ImagePolygon(QtCore.QObject):
             self._redraw()
 
     def handle(self, view, event):
-        if not self.active or not self.ready():
+        if self.pass_through or not self.active or not self.ready():
             return False
         kind = event.type()
         mouse = QtCore.QEvent.Type

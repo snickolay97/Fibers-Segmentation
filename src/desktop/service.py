@@ -585,7 +585,7 @@ def prepare(project, source_ids=None, settings=None, progress=None, cancelled=No
     from src.desktop.provenance import runtime_provenance
     base_options = PipelineSettings.from_dict(settings or project.settings).validate()
     project.settings = base_options.to_dict()
-    selected = [s for s in project.sources if not source_ids or s['id'] in source_ids]
+    selected = [s for s in project.active_sources if not source_ids or s['id'] in source_ids]
     if not selected:
         raise ValueError(tr('Добавьте и выберите исходные снимки.'))
     overall = dict(status='completed', processed=0, skipped=0, failed=0, datasets=[], errors=[])

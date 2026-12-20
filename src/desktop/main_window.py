@@ -61,6 +61,15 @@ _STALE_RESULTS = ('Check the measurement CSV, annotations and active tiles. '
                   'Restore the complete version or measure again.')
 
 _PREVIEW_TEXT = {
+    'Delete image…': ('Удалить изображение…', 'הסרת תמונה…'),
+    'Restore image…': ('Восстановить изображение…', 'שחזור תמונה…'),
+    'Choose an image to restore': ('Выберите изображение для восстановления', 'בחרו תמונה לשחזור'),
+    'Move “{name}” to image trash? Files, annotations and prepared datasets will be kept.': (
+        'Переместить «{name}» в корзину изображений? Файлы, разметка и подготовленные наборы сохранятся.',
+        'להעביר את ״{name}״ לסל המחזור של התמונות? הקבצים, התיוגים והמערכים המוכנים יישמרו.'),
+    'No tiles changed. Check the selected IDs and filter.': (
+        'Состав тайлов не изменился. Проверьте выбранные номера и фильтр.',
+        'לא חל שינוי באריחים. בדקו את המזהים שנבחרו ואת המסנן.'),
     'Create a new dataset version?': ('Создать новую версию набора?', 'ליצור גרסה חדשה של המערך?'),
     'Added IDs ({count}) — {ids}': ('Добавленные ID ({count}) — {ids}', 'מזהים שנוספו ({count}) — {ids}'),
     'Removed IDs ({count}) — {ids}': ('Убранные ID ({count}) — {ids}', 'מזהים שהוסרו ({count}) — {ids}'),
@@ -360,6 +369,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._busy = False
         self._archiving = False
         self._black_scan_attempts = set()
+        self._overview_repair_attempts = set()
+        self._overview_inclusion_stale = False
         self._settings_loading = False
         self._editor_profile = read_profile(self.preferences)
         self._factory_profile = read_factory_profile(self.preferences)
@@ -623,6 +634,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.archive_action.setEnabled(True)
         self.statusBar().clearMessage()
         self._black_scan_attempts.clear()
+        self._overview_repair_attempts.clear()
         self._recovery_report = recovery_report
         self._recovery_logged = False
         self._saved_settings_snapshot = (dict(project.settings), calibration_mode(project))
@@ -1242,6 +1254,10 @@ class MainWindow(QtWidgets.QMainWindow):
         editors.addWidget(attach_help(microscopy, 'microscopy_2d'))
         editors.addWidget(help_label('microscopy_2d'))
         editors.addStretch()
+        self.delete_image_button = self._button(tr('Delete image…'), self.delete_image, button_role='clear')
+        self.restore_image_button = self._button(tr('Restore image…'), self.restore_image, button_role='add')
+        for button in (self.delete_image_button, self.restore_image_button):
+            editors.addWidget(attach_help(button, 'source_selection'))
         layout.addLayout(editors)
         self.source_table = QtWidgets.QTableWidget(0, 6)
         configure_table(self.source_table)
@@ -1621,7 +1637,8 @@ class MainWindow(QtWidgets.QMainWindow):
         actions.addWidget(self.exclude_specs, 1)
         actions.addWidget(help_label("tile_ids"))
         actions.addWidget(self._button(tr("Исключить"), lambda: self.change_exclusion(True), button_role='clear'))
-        actions.addWidget(self._button(tr("Вернуть"), lambda: self.change_exclusion(False), button_role='add'))
+        restore = self._button(tr("Вернуть"), lambda: self.change_exclusion(False), button_role='add')
+        actions.addWidget(attach_help(restore, 'tile_ids'))
         controls_layout.addLayout(actions)
         self.use_saved_edit_button = self._button(tr('Use saved edit…'), self.use_saved_tile_edit)
         self.restore_tile_button = self._button(tr('Restore prepared tile'), self.restore_prepared_tile)
@@ -1770,10 +1787,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self._run_training_editor(dialog)
 
     def _selected_source_id(self):
-        if self.project.sources:
+        if self.source_table.rowCount():
             selection = self.source_table.selectedItems()
             row = selection[0].row() if selection else 0
-            return self.project.sources[row]['id']
+            return self.source_table.item(row, 0).data(QtCore.Qt.ItemDataRole.UserRole)
         return None
 
     def open_microscopy(self):
@@ -2147,6 +2164,8 @@ class MainWindow(QtWidgets.QMainWindow):
         enabled = self._project_selected and not self._busy and not self._reload_required
         for button in (self.add_images_button, self.open_tiles_button, self.open_tiles_in_header):
             button.setEnabled(enabled)
+        self.delete_image_button.setEnabled(enabled and bool(self.source_table.selectedItems()))
+        self.restore_image_button.setEnabled(enabled and any(s.get('trashed_at') for s in self.project.sources))
         self.dataset_actions.sync()
 
     def refresh_project(self, *, preserve_overview=False, preserve_settings=False):
@@ -2164,9 +2183,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.project_name.setToolTip(f"{title}\n{self.project.path}")
         self.project_prompt.setVisible(not self._project_selected)
         self._update_import_buttons()
-        self.source_table.setRowCount(len(self.project.sources))
+        sources = self.project.active_sources
+        self.source_table.setRowCount(len(sources))
         links = source_links(self.project.datasets)
-        for row, source in enumerate(self.project.sources):
+        for row, source in enumerate(sources):
             checked = QtWidgets.QTableWidgetItem()
             checked.setFlags(QtCore.Qt.ItemFlag.ItemIsEnabled | QtCore.Qt.ItemFlag.ItemIsUserCheckable)
             source_id = source.get("id", source.get("path"))
@@ -2187,13 +2207,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.source_table.horizontalHeader().setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.Stretch)
         self.preview_source_combo.blockSignals(True)
         self.preview_source_combo.clear()
-        for number, source in enumerate(self.project.sources, 1):
+        for number, source in enumerate(sources, 1):
             self.preview_source_combo.addItem(source_display_name(source, number), source['id'])
         index = self.preview_source_combo.findData(self._preview_source_id)
         self.preview_source_combo.setCurrentIndex(max(0,index))
         self._set_preview_source(self.preview_source_combo.currentData())
         self.preview_source_combo.blockSignals(False)
-        self.preview_source_combo.setEnabled(bool(self.project.sources) and not self._busy)
+        self.preview_source_combo.setEnabled(bool(sources) and not self._busy)
         self.dataset_combo.blockSignals(True)
         self.dataset_combo.clear()
         choices = dataset_choices(self.project.datasets, status_name)
@@ -2420,10 +2440,50 @@ class MainWindow(QtWidgets.QMainWindow):
         if paths:
             self.start_job('add_sources', paths=paths)
 
+    def delete_image(self):
+        if not self.delete_image_button.isEnabled() or not self.source_table.selectedItems():
+            return
+        row = self.source_table.selectedItems()[0].row()
+        name = self.source_table.item(row, 1).text()
+        source_id = self._selected_source_id()
+        buttons = QtWidgets.QMessageBox.StandardButton
+        if QtWidgets.QMessageBox.question(self, tr('Delete image…'), tr(
+                'Move “{name}” to image trash? Files, annotations and prepared datasets will be kept.', name=name),
+                buttons.Yes | buttons.No, buttons.No) == buttons.Yes:
+            self._change_image_state(source_id, True)
+
+    def restore_image(self):
+        if not self.restore_image_button.isEnabled():
+            return
+        choices = {source_display_name(s, i): s['id'] for i, s in enumerate(self.project.sources, 1)
+                   if s.get('trashed_at')}
+        label, ok = QtWidgets.QInputDialog.getItem(self, tr('Restore image…'), tr('Choose an image to restore'),
+                                                   list(choices), 0, False)
+        if ok and label in choices:
+            self._change_image_state(choices[label], False)
+
+    def _change_image_state(self, source_id, trashed):
+        try:
+            self.project.set_source_trashed(source_id, trashed)
+        except (OSError, ValueError, RuntimeError) as error:
+            self._error(error)
+            return
+        self.source_table.setCurrentItem(None)
+        self.source_details.setText(tr("Выберите строку, чтобы увидеть путь и свойства изображения. Галочки задают пакет обработки."))
+        self.refresh_project(preserve_settings=True, preserve_overview=True)
+        if not trashed:
+            self.source_table.selectRow(self.preview_source_combo.findData(source_id))
+        self._update_source_context()
+        self._update_import_buttons()
+
     def _source_selected(self):
+        if self._refreshing:
+            return
+        self._update_import_buttons()
         row = self.source_table.currentRow()
-        if 0 <= row < len(self.project.sources):
-            source = self.project.sources[row]
+        sources = self.project.active_sources
+        if 0 <= row < len(sources):
+            source = sources[row]
             self.source_details.setText(tr('{v0}\nОси: {v1} · Размеры: {v2} · Тип: {v3}', v0=source.get('path', ''), v1=source.get('axes', '—'), v2=_display(source.get('shape')), v3=source.get('dtype', '—')))
             self._set_preview_source(source['id'])
             if hasattr(self, 'preview_source_combo'):
@@ -2434,7 +2494,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _preview_source_changed(self, *_):
         self._set_preview_source(self.preview_source_combo.currentData())
-        index = next((i for i,s in enumerate(self.project.sources) if s['id'] == self._preview_source_id), -1)
+        index = self.preview_source_combo.currentIndex()
         if index >= 0:
             self.source_table.selectRow(index)
         self._update_source_context()
@@ -2605,13 +2665,14 @@ class MainWindow(QtWidgets.QMainWindow):
                 if self.source_table.item(row, 0).checkState() == QtCore.Qt.CheckState.Checked]
 
     def preview_source(self):
-        row = next((i for i,s in enumerate(self.project.sources) if s['id'] == self._preview_source_id), self.source_table.currentRow())
-        if row < 0 and self.project.sources:
+        sources = self.project.active_sources
+        row = next((i for i,s in enumerate(sources) if s['id'] == self._preview_source_id), self.source_table.currentRow())
+        if row < 0 and sources:
             row = 0
-        if row < 0 or row >= len(self.project.sources):
+        if row < 0 or row >= len(sources):
             self._error(tr("Добавьте изображение для предпросмотра."))
             return
-        source = self.project.sources[row]
+        source = sources[row]
         self._native_preview_request = None
         size = self.preparation_quality.currentData()
         if self.start_job('preview', source_id=source['id'], settings=self.collect_settings(), display_limit=size,
@@ -2844,6 +2905,7 @@ class MainWindow(QtWidgets.QMainWindow):
         from src.partition_geometry import png_shape
         from src.tile_edits import active_tile_edits
 
+        self._overview_inclusion_stale = False
         images = sorted((Path(dataset['path']) / 'overview').glob('*_TILE_INDEX_MAP_*px.png'),
                         key=lambda path: path.stat().st_mtime)
         if not images:
@@ -2863,6 +2925,7 @@ class MainWindow(QtWidgets.QMainWindow):
         active = sorted(record['id'] for record in self._tile_records if not record['excluded'])
         recorded_active = json.loads(inclusion.read_text(encoding='utf-8')) if inclusion.is_file() else None
         if recorded_active != active and (recorded_active is not None or len(active) != len(self._tile_records)):
+            self._overview_inclusion_stale = True
             caption += '\n' + tr('Overview predates tile exclusions. Choose Rebuild overview.')
         if not reload_image and self.overview_view.filename == str(image):
             self.overview_view.set_caption(caption)
@@ -3157,9 +3220,16 @@ class MainWindow(QtWidgets.QMainWindow):
             result = self.service.exclusion(self.project, dataset["id"], specs, excluded=excluded)
             self._log((tr("Исключение: ") if excluded else tr("Возврат: ")) + _display(result))
             self.exclude_specs.clear()
-            self._dataset_changed()
+            self._refresh_after_exclusion(result)
         except Exception as exc:
             self._error(exc)
+
+    def _refresh_after_exclusion(self, result):
+        self._dataset_changed()
+        if result['count'] or self._overview_inclusion_stale:
+            self.rebuild_overview()
+        else:
+            self.statusBar().showMessage(tr('No tiles changed. Check the selected IDs and filter.'), 8000)
 
     def open_wall_review(self):
         from .wall_review import WallReviewDialog
@@ -3175,13 +3245,14 @@ class MainWindow(QtWidgets.QMainWindow):
             finally:
                 dialog.deleteLater()
             self._log(tr('Confirmed tile exclusions: {count}', count=result['count']))
-            self._dataset_changed()
+            self._refresh_after_exclusion(result)
         except (OSError, ValueError, RuntimeError) as error:
             self._error(error)
 
     def rebuild_overview(self):
         dataset = self._require_dataset()
         if dataset:
+            self._overview_repair_attempts.add(dataset['id'])
             self.start_job("overview", dataset_id=dataset["id"])
 
     def _check_black_tiles_automatically(self):
@@ -3198,6 +3269,10 @@ class MainWindow(QtWidgets.QMainWindow):
             if black_scan_needed(base):
                 self._black_scan_attempts.add(dataset['id'])
                 self.start_job('exclude_black',dataset_id=dataset['id'])
+            elif self._overview_inclusion_stale and dataset['id'] not in self._overview_repair_attempts:
+                # Older versions could restore the files without refreshing the map.
+                # Limit automatic attempts so a cancelled rebuild stays cancelled.
+                self.rebuild_overview()
         except (OSError,ValueError,KeyError) as error:
             self._log(tr('Ошибка: ')+str(error))
 
@@ -3907,7 +3982,7 @@ class MainWindow(QtWidgets.QMainWindow):
             # Corrections use the saved measurement's settings, independently
             # of an unfinished draft for a future extraction.
             independent = action in ('add_sources','merge_objects','undo_object_merge','correct_objects','delete_objects','add_object',
-                                     'exclude_black','pick_tile','publish_training_annotations','import_labels','discard_pending_labels')
+                                     'overview','exclude_black','pick_tile','publish_training_annotations','import_labels','discard_pending_labels')
             display_only = action == 'preview' and kwargs.get('display_only')
             self._job_settings_draft = None
             if independent or display_only:
@@ -3993,7 +4068,7 @@ class MainWindow(QtWidgets.QMainWindow):
             not busy and self._manual_report.get("current", False)
             and self._manual_report.get("assigned", 0) > 0)
         self.source_table.setEnabled(not busy)
-        self.preview_source_combo.setEnabled(not busy and bool(self.project.sources))
+        self.preview_source_combo.setEnabled(not busy and bool(self.project.active_sources))
         self.calibration_mode_combo.setEnabled(not busy)
         for field in self._settings_fields.values():
             field.setEnabled(not busy)

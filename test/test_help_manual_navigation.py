@@ -55,7 +55,10 @@ class ManualNavigationTests(unittest.TestCase):
                         topics.setdefault(key, []).append(body)
                 for key, actions in (
                         ('getting_started', ('Prepare selected images',)),
-                        ('sources', ('Delete dataset…', 'Move to trash', 'Dataset trash…', 'Restore dataset')),
+                        ('sources', ('Delete dataset…', 'Move to trash', 'Dataset trash…', 'Restore dataset',
+                                     'Delete image…', 'Restore image…')),
+                        ('wall_review', ('Exclude boundary tiles', 'Edit outline', 'Tile boundaries')),
+                        ('tiles', ('Restore prepared tile', 'Rebuild overview')),
                         ('image_export', ('Save displayed image…', 'Export saved file…'))):
                     for action in actions:
                         self.assertIn(tr(action, language=language), ' '.join(topics[key]))

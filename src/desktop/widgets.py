@@ -1204,6 +1204,9 @@ class ImageViewer(QtWidgets.QWidget):
                 return True
             if event.type() == QtCore.QEvent.Type.MouseButtonPress:
                 if event.button() == QtCore.Qt.MouseButton.LeftButton:
+                    if polygon is not None and polygon.pass_through and self._pending_click is not None:
+                        # A distinct press on the review map must not replace a pending selection.
+                        self._deliver_click()
                     self._press_positions[view] = event.position().toPoint()
             elif event.type() == QtCore.QEvent.Type.MouseMove:
                 origin = self._press_positions.get(view)

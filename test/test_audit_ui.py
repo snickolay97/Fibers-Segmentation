@@ -66,6 +66,61 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertEqual(result['processed'], count, result)
         return [self.project.get_dataset(key) for key in result['datasets']]
 
+    def test_delete_and_restore_highlighted_image_keep_files_and_links(self):
+        from src.desktop.training_editor import annotation_targets
+        from src.desktop.wall_review import review_context
+
+        dataset, = self.prepare()
+        first, second = self.images
+        original = Path(first['path']).read_bytes()
+        win = self.window()
+        win.source_table.selectRow(0)
+        win.source_table.item(0, 0).setCheckState(QtCore.Qt.CheckState.Unchecked)
+        with patch.object(Q.QMessageBox, 'question', return_value=Q.QMessageBox.StandardButton.No):
+            win.delete_image_button.click()
+        self.assertEqual(win.source_table.rowCount(), 2)
+        with patch.object(Q.QMessageBox, 'question', return_value=Q.QMessageBox.StandardButton.Yes):
+            win.delete_image_button.click()
+        self.assertEqual(win.source_table.rowCount(), 1)
+        self.assertEqual(win.selected_source_ids(), [second['id']])
+        self.assertEqual(win.preview_source_combo.currentData(), second['id'])
+        self.assertEqual(win._selected_source_id(), second['id'])
+        reopened = Project.load(self.project.path)
+        self.assertEqual([s['id'] for s in reopened.active_sources], [second['id']])
+        self.assertEqual([t['id'] for _, t in annotation_targets(reopened, microscopy=True)], [second['id']])
+        self.assertEqual(review_context(reopened, dataset)[2]['source_id'], first['id'])
+        self.assertEqual(Path(first['path']).read_bytes(), original)
+        with patch.object(Q.QInputDialog, 'getItem', side_effect=lambda *args: (args[3][0], True)):
+            win.restore_image_button.click()
+        self.assertEqual(win.source_table.rowCount(), 2)
+        self.assertEqual(win.preview_source_combo.currentData(), first['id'])
+        self.assertEqual(Project.load(self.project.path).active_sources, self.images)
+
+    def test_image_trash_rolls_back_on_save_error(self):
+        with patch.object(self.project, 'save', side_effect=OSError('disk full')), self.assertRaises(OSError):
+            self.project.set_source_trashed(self.images[0]['id'], True)
+        self.assertEqual(self.project.active_sources, self.images)
+        self.assertEqual(self.project.history, Project.load(self.project.path).history)
+
+    def test_last_image_can_be_removed_and_restored_in_each_language(self):
+        self.project.set_source_trashed(self.images[0]['id'], True)
+        win = self.window()
+        for language in ('ru', 'he', 'en'):
+            with self.subTest(language=language):
+                win.set_language(language)
+                win.source_table.selectRow(0)
+                with patch.object(Q.QMessageBox, 'question', return_value=Q.QMessageBox.StandardButton.Yes):
+                    win.delete_image_button.click()
+                self.assertEqual(win.source_table.rowCount(), 0)
+                self.assertIsNone(win._selected_source_id())
+                self.assertIsNone(win._preview_source_id)
+                self.assertFalse(win.delete_image_button.isEnabled())
+                self.assertFalse(win.preview_source_combo.isEnabled())
+                with patch.object(Q.QInputDialog, 'getItem', side_effect=lambda *args: (args[3][-1], True)):
+                    win.restore_image_button.click()
+                self.assertEqual(win.selected_source_ids(), [self.images[1]['id']])
+                self.assertEqual(win._preview_source_id, self.images[1]['id'])
+
     def test_csv_replaced_after_initial_status_is_never_shown(self):
         dataset, = self.prepare()
         service.extract(self.project, dataset['id'], 'auto')

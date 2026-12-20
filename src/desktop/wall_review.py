@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 
 from src.black_tiles import STATE_FILE
+from src.default_settings import TILE_VIEW_DEFAULTS
 from src.image_io import _close_mapping, inspect_tiff, open_tiff_array, read_tiff_region, read_tiff_view, tiff_plane
 from src.partition_geometry import find_dataset_manifest
 from src.tile_edits import ACTIVE_EDITS_FILE, tile_artifact_path
@@ -106,6 +107,29 @@ def _preview_ownership(valid, box, step):
     return x1 // step, y1 // step, projected
 
 
+def _boundary_image(base, dataset, step):
+    """Project native ownership edges before downsampling, including excluded tiles."""
+    manifest = service.dataset_manifest(dataset)
+    height, width = manifest['image_shape']
+    edges = np.zeros(((height + step - 1) // step, (width + step - 1) // step), np.uint8)
+    kernel = np.ones((3, 3), np.uint8)
+    for record in service.tile_records(dataset, manifest=manifest):
+        box = tuple(record[key] for key in ('x1', 'y1', 'x2', 'y2'))
+        x1, y1, x2, y2 = box
+        owned = _read_ownership(tile_artifact_path(base, record, 'valid_mask')).astype(np.uint8)
+        if not (0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height and owned.shape == (y2-y1, x2-x1)):
+            raise ValueError(tr('The TIFF and prepared tile grids do not match.'))
+        inside = cv2.erode(owned, kernel, borderType=cv2.BORDER_CONSTANT, borderValue=0)
+        left, top, edge = _preview_ownership(owned != inside, box, step)
+        h, w = edge.shape
+        edges[top:top+h, left:left+w] |= edge
+    rgba = np.zeros((*edges.shape, 4), np.uint8)
+    rgba[cv2.dilate(edges, kernel) != 0] = (0, 24, 36, 155)
+    rgba[edges != 0] = (71, 216, 255, 255)
+    h, w = edges.shape
+    return QtGui.QImage(rgba.data, w, h, w * 4, QtGui.QImage.Format.Format_RGBA8888).copy()
+
+
 def _add_tile_number(viewer, preview, tile_id):
     """Center a screen-sized number inside the tile's projected ownership."""
     left, top, mask = preview
@@ -157,7 +181,9 @@ class ReviewRow(NamedTuple):
     mask_revision: tuple
     training_path: Path
     eligible: bool
-    automatic: bool
+    ready_to_check: bool
+    interior: bool
+    restored: bool
     preview: tuple[int, int, np.ndarray] | None
 
 
@@ -206,19 +232,19 @@ def scan_outline(path, base, dataset, identity, points, guard, project_root, sou
                          or intersects_annotations(box, source_regions))
             action, inside = assess_tile(raw, box, valid, outline, guard, protected=bool(protected), mode=mode,
                                          raster=raster)
+            interior = mode == KEEP_AREA and inside == owned and not touches_outline(valid, box, raster)
             if mode == KEEP_AREA:
-                automatic = inside == 0 or touches_outline(valid, box, raster)
-                eligible = automatic or inside < owned
+                eligible = True
             else:
-                automatic = False
                 eligible = inside == owned and action in ('candidate', 'signal', 'boundary', 'glare')
             if eligible or action not in ('inside', 'outside'):
                 preview = _preview_ownership(valid, box, preview_step) if eligible and preview_step else None
                 rows.append(ReviewRow(action, record['id'], box, 100 * inside / owned,
-                                      mask_path, mask_revision, training, eligible, automatic, preview))
+                                      mask_path, mask_revision, training, eligible, eligible and mode == KEEP_AREA,
+                                      interior, record.get('exclusion_reason') == 'restored', preview))
     if revision != review_revision(path, base, dataset):
         raise ValueError(tr('The review inputs changed. Review the tiles again.'))
-    return revision, sorted(rows, key=lambda row: (not row.automatic, not row.eligible,
+    return revision, sorted(rows, key=lambda row: (row.interior, not row.eligible,
                                                    row.action != 'candidate', row.tile_id))
 
 
@@ -276,7 +302,16 @@ class WallReviewDialog(QtWidgets.QDialog):
         for button, mode in ((self.keep_area, KEEP_AREA), (self.noise_area, NOISE_AREA)):
             button.toggled.connect(lambda checked, mode=mode: self._set_mode(mode) if checked else None)
             modes.addWidget(button)
+        self.include_border = QtWidgets.QCheckBox(tr('Exclude boundary tiles'))
+        self.include_border.setChecked(TILE_VIEW_DEFAULTS['exclude_boundary_tiles'])
+        self.include_border.toggled.connect(self._toggle_border)
+        modes.addWidget(attach_help(self.include_border, 'wall_review'))
         modes.addStretch()
+        self._boundary_layer = self._boundary_task = None
+        self.boundaries = self._button('Tile boundaries', self._toggle_boundaries)
+        self.boundaries.setCheckable(True)
+        self.boundaries.setEnabled(False)
+        modes.addWidget(self.boundaries)
         modes.addWidget(help_label('wall_review'))
         layout.addLayout(modes)
         self.mode_hint = QtWidgets.QLabel()
@@ -289,16 +324,19 @@ class WallReviewDialog(QtWidgets.QDialog):
         editor_layout.setContentsMargins(0, 0, 0, 0)
         self.overview = ImageViewer(show_contour_readout=False)
         self.overview.set_view_help('wall_review')
+        self.overview.clicked.connect(self._map_clicked)
         editor_layout.addWidget(self.overview, 1)
         outline_actions = QtWidgets.QHBoxLayout()
         self.draw = self._button('New outline', self._draw)
         self.draw.setProperty('buttonRole', 'draw')
         self.finish_outline = self._button('Close outline', self._finish)
+        self.edit_outline = self._button('Edit outline', self._edit_outline)
+        self.edit_outline.hide()
         self.finish_outline.setProperty('buttonRole', 'add')
         self.save = self._button('Save outline', self._save)
         self.save.setProperty('buttonRole', 'save')
         self.save.setProperty('primary', True)
-        for button in (self.draw, self.finish_outline, self.save):
+        for button in (self.draw, self.finish_outline, self.edit_outline, self.save):
             outline_actions.addWidget(button)
         outline_actions.addStretch()
         editor_layout.addLayout(outline_actions)
@@ -379,7 +417,37 @@ class WallReviewDialog(QtWidgets.QDialog):
             raise ValueError(tr('The TIFF and prepared tile grids do not match.'))
         self.source_width, self.source_height, self.step = width, height, step
         self.overview.set_image_frame(grayscale_image(pixels), tr('Whole TIFF overview'), original_size=(width, height))
+        self.boundaries.setEnabled(True)
         self._load_outline()
+
+    def _toggle_boundaries(self):
+        if self._boundary_layer is not None:
+            self._boundary_layer.setVisible(self.boundaries.isChecked())
+            return
+        if self._boundary_task is not None or not self.boundaries.isChecked():
+            return
+        base, dataset, step = self.base, self.dataset, self.step
+        task = self._boundary_task = _ReadTask(lambda: _boundary_image(base, dataset, step))
+        queued = QtCore.Qt.ConnectionType.QueuedConnection
+        task.signals.ready.connect(self._boundaries_ready, queued)
+        task.signals.failed.connect(self._boundaries_failed, queued)
+        image_pool().start(task)
+
+    def _boundaries_ready(self, image):
+        self._boundary_task = None
+        if self._closed:
+            return
+        layer = self._boundary_layer = self.overview.scene.addPixmap(QtGui.QPixmap.fromImage(image))
+        layer.setAcceptedMouseButtons(QtCore.Qt.MouseButton.NoButton)
+        layer.setTransformationMode(QtCore.Qt.TransformationMode.SmoothTransformation)
+        layer.setZValue(2)
+        layer.setVisible(self.boundaries.isChecked())
+
+    def _boundaries_failed(self, error):
+        self._boundary_task = None
+        if not self._closed:
+            self.boundaries.setChecked(False)
+            self.status.setText(error)
 
     def _saved_outlines(self):
         saved = (self.source.get('wall_outlines') or {}).get(self.outline_key, {})
@@ -402,9 +470,24 @@ class WallReviewDialog(QtWidgets.QDialog):
         self._load_outline()
 
     def _describe_mode(self):
-        self.mode_hint.setText(tr('Tiles outside or touching the working-area outline are checked automatically.'
+        self.include_border.setVisible(self.mode == KEEP_AREA)
+        self.mode_hint.setText(tr('Outside tiles are checked. Boundary tiles touch or cross the outline. Both groups include restored tiles.'
                                   if self.mode == KEEP_AREA else
                                   'Review tiles wholly inside the noisy area. Keep tiles outside the outline.'))
+
+    def _toggle_border(self, checked):
+        if self.mode != KEEP_AREA:
+            return
+        self.overview._deliver_click()
+        state = QtCore.Qt.CheckState
+        with QtCore.QSignalBlocker(self.tiles):
+            for index in range(self.tiles.count()):
+                item = self.tiles.item(index)
+                row = item.data(QtCore.Qt.ItemDataRole.UserRole)
+                if row.ready_to_check and not row.interior and row.inside > 0:
+                    item.setCheckState(state.Checked if checked else state.Unchecked)
+                    self._sync_overlay(item)
+        self._update_apply()
 
     def _load_outline(self):
         polygon = self.overview.polygon
@@ -423,6 +506,7 @@ class WallReviewDialog(QtWidgets.QDialog):
                                'Click the image to add vertices. Save outline closes it and stores it in the project.'))
 
     def _draw(self):
+        self._clear_review()
         self.overview.polygon.clear()
         self.overview.polygon.start('path')
         self.overview.view.setFocus()
@@ -444,6 +528,10 @@ class WallReviewDialog(QtWidgets.QDialog):
         self._update_apply()
 
     def _clear_review(self):
+        self.overview._cancel_click()
+        self.overview.polygon.pass_through = False
+        self.edit_outline.hide()
+        self.finish_outline.show()
         self.revision = self._review_key = None
         self._inspected.clear()
         for shortcut in self._navigation_shortcuts:
@@ -546,14 +634,16 @@ class WallReviewDialog(QtWidgets.QDialog):
                           'protected': 'Outside · saved annotation, edit or decision'}
         working_area = selection[0] == KEEP_AREA
         for row in rows:
-            if row.automatic and row.inside == 0:
+            if row.interior:
+                title = ('Inside · saved annotation, edit or decision' if row.action == 'protected'
+                         else 'Inside the working area')
+            elif row.ready_to_check and row.restored:
+                title = 'Restored · outside' if row.inside == 0 else 'Restored · boundary'
+            elif row.ready_to_check and row.inside == 0:
                 title = outside_titles[row.action]
-            elif row.automatic:
-                title = ('Touches the outline · saved annotation, edit or decision' if row.action == 'protected'
-                         else 'Touches the outline')
-            elif row.eligible and working_area:
-                title = ('Partly outside · saved annotation, edit or decision' if row.action == 'protected'
-                         else 'Partly outside · inspect before excluding')
+            elif row.ready_to_check:
+                title = ('Boundary · saved annotation, edit or decision' if row.action == 'protected'
+                         else 'Boundary tile')
             elif row.eligible:
                 title = review_titles[row.action]
             elif row.action == 'protected':
@@ -565,21 +655,19 @@ class WallReviewDialog(QtWidgets.QDialog):
             item = QtWidgets.QListWidgetItem(tr('Tile {id} · {reason}', id=row.tile_id, reason=tr(title)))
             item.setToolTip(tr('{inside:.1f}% of owned pixels inside the outline', inside=row.inside))
             item.setData(QtCore.Qt.ItemDataRole.UserRole, row)
-            checked = row.automatic
-            if checked:
-                item.setCheckState(QtCore.Qt.CheckState.Checked)
+            checked = row.ready_to_check and not row.interior and (row.inside == 0 or self.include_border.isChecked())
+            if row.ready_to_check:
+                item.setCheckState(QtCore.Qt.CheckState.Checked if checked else QtCore.Qt.CheckState.Unchecked)
             else:
                 item.setFlags(item.flags() & ~QtCore.Qt.ItemFlag.ItemIsUserCheckable)
-            if row.preview is not None:
-                overlay = _add_exclusion_overlay(self.overview, row.preview)
-                number = _add_tile_number(self.overview, row.preview, row.tile_id)
-                overlay.setVisible(checked)
-                number.setVisible(checked)
-                self._tile_overlays[row.tile_id] = overlay
-                self._tile_numbers[row.tile_id] = number
             self.tiles.addItem(item)
+            if not row.interior:
+                self._sync_overlay(item)
         self.revision = revision
         self._review_key = selection
+        self.overview.polygon.pass_through = bool(rows)
+        self.edit_outline.setVisible(bool(rows))
+        self.finish_outline.setVisible(not rows)
         for shortcut in self._navigation_shortcuts:
             shortcut.setEnabled(bool(rows))
         if rows:
@@ -588,12 +676,49 @@ class WallReviewDialog(QtWidgets.QDialog):
         candidates = sum(row.eligible and row.action == 'candidate' for row in rows)
         manual = sum(row.eligible and row.action != 'candidate' for row in rows)
         if working_area and candidates + manual:
-            self.status.setText(tr('Each checked tile is numbered on the overview. Uncheck a tile to keep it.'))
+            self.status.setText(tr('Click a tile on the map to toggle exclusion. Only checked tiles are highlighted in orange.'))
         elif candidates or manual:
             self.status.setText(tr('Proposals: {candidates}. Manual review: {manual}. Open the original crop before checking a tile.',
                                    candidates=candidates, manual=manual))
         else:
             self.status.setText(tr('No eligible exclusions for this outline.'))
+
+    def _edit_outline(self):
+        self._clear_review()
+        self.status.setText(tr('Outline ready. Save edits or review the tiles.'))
+        self.overview.view.setFocus()
+
+    def _map_clicked(self, x, y):
+        if self._closed or self._task is not None or self.revision is None:
+            return
+        # The TIFF preview samples every step pixels, including a partial last cell.
+        def native(value, size):
+            span = ((size + self.step - 1) // self.step) * self.step
+            return min(size - 1, int(value * span / size))
+
+        x, y = native(x, self.source_width), native(y, self.source_height)
+        for index in range(self.tiles.count()):
+            item = self.tiles.item(index)
+            row = item.data(QtCore.Qt.ItemDataRole.UserRole)
+            x1, y1, x2, y2 = row.box
+            if not row.eligible or not (x1 <= x < x2 and y1 <= y < y2):
+                continue
+            try:
+                if file_revision(row.mask_path) != row.mask_revision:
+                    raise ValueError
+                mask = row.preview[2] if self.step == 1 else _read_ownership(row.mask_path)
+                if not mask[y - y1, x - x1]:
+                    continue
+            except (OSError, ValueError, IndexError, cv2.error):
+                self._clear_review()
+                self.status.setText(tr('The review inputs changed. Review the tiles again.'))
+                return
+            self.tiles.setCurrentItem(item)
+            self.tiles.scrollToItem(item)
+            if row.ready_to_check or row.tile_id in self._inspected:
+                state = QtCore.Qt.CheckState
+                item.setCheckState(state.Unchecked if item.checkState() == state.Checked else state.Checked)
+            return
 
     def _navigate(self, direction):
         row = self.tiles.currentRow()
@@ -649,8 +774,8 @@ class WallReviewDialog(QtWidgets.QDialog):
 
     def _show_detail(self, item, row, result):
         pixels, preview = result
-        if row.automatic:
-            caption = 'Original crop · uncheck to keep this tile'
+        if row.ready_to_check:
+            caption = 'Original crop · only checked tiles will be excluded'
         elif row.eligible:
             caption = 'Original crop · check only when there are no measurable objects'
         else:
@@ -662,21 +787,27 @@ class WallReviewDialog(QtWidgets.QDialog):
             mask_height, mask_width = preview[2].shape
             self._detail_overlay.setTransform(QtGui.QTransform.fromScale(width / mask_width, height / mask_height))
             self._detail_overlay.setVisible(item.checkState() == QtCore.Qt.CheckState.Checked)
-        if row.eligible and not row.automatic and row.tile_id not in self._inspected:
+        if row.eligible and not row.ready_to_check and row.tile_id not in self._inspected:
             self._inspected.add(row.tile_id)
             item.setFlags(item.flags() | QtCore.Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(QtCore.Qt.CheckState.Unchecked)
 
     def _tile_check_changed(self, item):
+        self._sync_overlay(item)
+        self._update_apply()
+
+    def _sync_overlay(self, item):
         row = item.data(QtCore.Qt.ItemDataRole.UserRole)
         checked = item.checkState() == QtCore.Qt.CheckState.Checked
+        if row.preview is not None and row.tile_id not in self._tile_overlays:
+            self._tile_overlays[row.tile_id] = _add_exclusion_overlay(self.overview, row.preview)
+            self._tile_numbers[row.tile_id] = _add_tile_number(self.overview, row.preview, row.tile_id)
         overlay = self._tile_overlays.get(row.tile_id)
         if overlay is not None:
             overlay.setVisible(checked)
             self._tile_numbers[row.tile_id].setVisible(checked)
         if item is self.tiles.currentItem() and self._detail_overlay is not None:
             self._detail_overlay.setVisible(checked)
-        self._update_apply()
 
     def _checked(self):
         rows = []
@@ -684,7 +815,7 @@ class WallReviewDialog(QtWidgets.QDialog):
             item = self.tiles.item(i)
             if item.checkState() == QtCore.Qt.CheckState.Checked:
                 row = item.data(QtCore.Qt.ItemDataRole.UserRole)
-                if row.eligible and (row.automatic or row.tile_id in self._inspected):
+                if row.eligible and (row.ready_to_check or row.tile_id in self._inspected):
                     rows.append(row)
         return rows
 
@@ -694,6 +825,10 @@ class WallReviewDialog(QtWidgets.QDialog):
         self.apply.setText(tr('Exclude checked tiles ({count})', count=count) if count else tr('Exclude checked tiles'))
 
     def _accept_checked(self):
+        if self.overview._pending_click is not None:
+            # Show the last map choice before allowing a batch to be confirmed.
+            self.overview._deliver_click()
+            return
         checked = self._checked()
         try:
             regions = annotated_source_regions(self.project, self.identity)

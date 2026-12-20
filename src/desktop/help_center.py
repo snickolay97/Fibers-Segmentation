@@ -120,6 +120,9 @@ TOPICS = {
     ), parameters=('channel', 'target_size', 'pixel_size_um')),
     'sources': dict(title=_t('Data and projects', 'Данные и проекты', 'נתונים ופרויקטים'), paragraphs=(
         _PROJECT_SELECTION,
+        _t('In Data, highlight one row and choose Delete image… to move it to image trash. Checkboxes only select the processing batch. Files, annotations and prepared datasets remain available. Use Restore image… to return the same image without importing it again.',
+           'В разделе «Данные» выделите строку и нажмите «Удалить изображение…», чтобы переместить снимок в корзину. Галочки выбирают только пакет обработки. Файлы, разметка и подготовленные наборы сохраняются. Кнопка «Восстановить изображение…» возвращает снимок без повторного импорта.',
+           'במסך הנתונים בחרו שורה ולחצו על ״הסרת תמונה…״ להעברה לסל המחזור. תיבות הסימון קובעות רק את אצוות העיבוד. הקבצים, התיוגים והמערכים המוכנים נשמרים. לחצו על ״שחזור תמונה…״ להחזרה ללא ייבוא חוזר.'),
         _t('Each prepared version retains its channel, plane and calibration. Changing the TIFF or a setting does not rescale its tiles. Prepare a new version to change these choices. Importing files leaves unsaved settings in the form. Save the mode and value together to apply them.',
            'У каждой версии подготовки сохраняются канал, плоскость и масштаб. Замена TIFF или изменение настроек не меняет масштаб старых тайлов. Для других параметров подготовьте новую версию. При импорте файлов несохранённые настройки остаются в форме. Сохраните режим и значение вместе.',
            'גרסת ההכנה שומרת את הערוץ, המישור והכיול. החלפת TIFF או שינוי הגדרות אינם משנים את כיול האריחים הקיימים. כדי להחליף אותם הכינו גרסה חדשה. בעת ייבוא קבצים השינויים שלא נשמרו נשארים בטופס. שמרו את המצב ואת הערך יחד.'),
@@ -167,6 +170,9 @@ TOPICS = {
     ), parameters=('enable_bilateral', 'enable_tophat', 'enable_gamma', 'gamma', 'auto_protection', 'otsu_safety_factor', 'bridge_kernel_size', 'buffer_kernel_size')),
     'tiles': dict(title=_t('Tiles, native scale and review', 'Тайлы, native-масштаб и проверка', 'אריחים, קנה מידה מקורי ובדיקה'), paragraphs=(
         _PROJECT_SELECTION,
+        _t('To restore tiles, select Excluded, highlight the rows or enter IDs, and click Restore. Restored tiles disappear from this filter. Check Active or All tiles. The overview rebuilds automatically after exclusion or restoration. If interrupted, choose Rebuild overview. Restore prepared tile only resets pixel edits.',
+           'Чтобы вернуть тайлы, выберите «Исключённые», выделите строки или введите номера и нажмите «Вернуть». Возвращённые тайлы исчезнут из этого списка. Проверьте их в «Активных» или «Все тайлы». После исключения или возврата карта обновится автоматически. Если обновление прервалось, нажмите «Обновить карту». Кнопка «Вернуть подготовленный тайл» только сбрасывает правки пикселей.',
+           'להחזרת אריחים בחרו במסנן האריחים שהוחרגו, בחרו שורות או הזינו מזהים ולחצו על ״החזרה״. האריחים ייעלמו מהרשימה המסוננת ויופיעו באריחים הפעילים ובכל האריחים. המפה מתעדכנת אוטומטית אחרי החרגה או החזרה. אם העדכון נפסק בחרו ״בנייה מחדש של הסקירה״. ״שחזור האריח המוכן״ מאפס רק את עריכת הפיקסלים.'),
         _t('Each v3 tile has a fixed square model PNG, a native crop, an exact valid ownership mask and scale metadata. Large complete crops can be reduced into the model canvas while retaining native pixels for measurement. Padding is added on the right and bottom.',
            'У v3-тайла есть квадратный модельный PNG, native-фрагмент, точная маска принадлежности и масштаб. Большой целый фрагмент может уменьшаться в модельное поле; измерения сохраняют native-пиксели. Поля добавляются справа и снизу.',
            'לכל אריח v3 יש PNG ריבועי קבוע למודל, פרגמנט מקור, מסכת שיוך מדויקת ומטא־נתוני קנה מידה. פרגמנטים גדולים ושלמים יכולים להיות מוקטנים לתמונת המודל תוך שמירת פיקסלי המקור למדידה. ריפוד נוסף מימין ומלמטה.'),

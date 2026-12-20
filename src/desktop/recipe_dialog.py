@@ -96,13 +96,14 @@ class RecipeDialog(Q.QDialog):
         self.status.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
         body.addWidget(self.status)
-        self.table = Q.QTableWidget(len(project.sources), 4)
+        active = project.active_sources
+        self.table = Q.QTableWidget(len(active), 4)
         self.table.setEditTriggers(Q.QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setHorizontalHeaderLabels([tr(k) for k in (
             'Project source', 'Result or reason', 'Native plane', 'Scale X × Y')])
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.setSelectionBehavior(Q.QAbstractItemView.SelectionBehavior.SelectRows)
-        for i, source in enumerate(project.sources):
+        for i, source in enumerate(active):
             item = Q.QTableWidgetItem(Path(source['path']).name)
             item.setToolTip(item.text())
             item.setCheckState(_CHECK.Checked)
@@ -111,7 +112,7 @@ class RecipeDialog(Q.QDialog):
         split.addWidget(panel)
         split.setSizes([360, 680])
         self.inspect = _button('Check files', self._check)
-        self.inspect.setEnabled(bool(project.sources))
+        self.inspect.setEnabled(bool(active))
         self.report = _button('File report…', self._report)
         self.run = _button('Run checked…', self._run)
         self.run.setProperty('primary', True)
@@ -206,7 +207,7 @@ class RecipeDialog(Q.QDialog):
                     for j in range(1, self.table.columnCount()):
                         self.table.takeItem(i, j)
         self.status.setText(tr('Check files before running. This reads the original files without writing results.'
-                               if self.project.sources else 'Add images to the project first.'))
+                               if self.project.active_sources else 'Add images to the project first.'))
         self.report.setEnabled(False)
         self.run.setEnabled(False)
 

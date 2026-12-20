@@ -106,14 +106,15 @@ def preflight(project, recipe, *, progress=None, cancelled=None):
     """Read headers and content hashes. Never create results or change a project here."""
     require_current(project)
     sources = []
-    ids = [item['id'] for item in project.sources]
+    active = project.active_sources
+    ids = [item['id'] for item in active]
     if len(set(ids)) != len(ids) or not isinstance(recipe, Recipe):
         raise ValueError('recipe_invalid')
-    for index, item in enumerate(project.sources):
+    for index, item in enumerate(active):
         _check_cancel(cancelled)
         name = Path(item['path']).name
         if progress:
-            progress(name, index, len(project.sources))
+            progress(name, index, len(active))
         try:
             info = _inspect(project, item, recipe, cancelled)
             source = Source(item['id'], name, info)
