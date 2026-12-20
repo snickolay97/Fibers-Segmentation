@@ -1,8 +1,6 @@
 """Bounded image preview and native-value profile chart for the stack dialog."""
 import math
 
-import numpy as np
-
 from src.stack_settings import STACK_DEFAULTS as D
 from .qt import QtCore, QtWidgets as Q, Signal
 

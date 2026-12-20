@@ -151,8 +151,9 @@ class ProjectRevisionTests(unittest.TestCase):
             request = self.root / 'request.json'
             atomic_json(request, dict(action='add_sources', project_path=str(self.path),
                                       paths=list(map(str, self.sources)), expected_revision=revision))
-            result = subprocess.run([sys.executable, '-B', '-m', 'src.desktop.worker', '--request', str(request)],
-                                    cwd=Path(__file__).resolve().parents[1], capture_output=True, timeout=30)
+            result = subprocess.run(  # noqa: S603 - The worker command is fixed and the test writes the revision request.
+                [sys.executable, '-B', '-m', 'src.desktop.worker', '--request', str(request)],
+                cwd=Path(__file__).resolve().parents[1], capture_output=True, timeout=30)
             events = json.loads(Path(str(request) + '.events.json').read_bytes())
             return result.returncode, events[-1]
 

@@ -2,11 +2,11 @@
 import csv
 import json
 from pathlib import Path
-import tempfile
 import unittest
 
 import numpy as np
 
+from tools.test_workspace import TemporaryWorkspace
 from src.desktop.i18n import get_language, set_language
 from src.desktop.project import Project
 from src.desktop.training_annotations import AnnotationSession
@@ -26,7 +26,7 @@ class ObjectNameTests(unittest.TestCase):
         self.session.undo()
         self.assertEqual(self.session.object_display_name(second), 'Объект 2')
         self.session.redo()
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryWorkspace() as tmp:
             project = Project.create(Path(tmp) / 'project.json')
             loaded = AnnotationSession.load(self.session.save(project))
             self.assertEqual(loaded.object_display_name(loaded.create_object()), 'Объект 3')
@@ -42,7 +42,7 @@ class ObjectNameTests(unittest.TestCase):
         self.session.undo()
         self.assertEqual(self.session.object_display_name(ident), 'Объект 1')
         self.session.redo()
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryWorkspace() as tmp:
             root = Path(tmp)
             project = Project.create(root / 'project.json')
             loaded = AnnotationSession.load(self.session.save(project))
@@ -58,7 +58,7 @@ class ObjectNameTests(unittest.TestCase):
             self.assertEqual(imported.object_display_name(ident), 'עצם 1')
 
     def test_legacy_drafts_and_exports_get_names_in_saved_order(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryWorkspace() as tmp:
             root = Path(tmp)
             project = Project.create(root / 'project.json')
             names = []

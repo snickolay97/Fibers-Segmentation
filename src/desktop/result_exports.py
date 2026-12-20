@@ -124,7 +124,8 @@ def export_ml_bundle(dataset, destination, *, project=None):
                 for name, buffer in zip(('X.csv', 'y.csv', 'objects.csv'), buffers):
                     archive.writestr(name, buffer.getvalue())
                 manifest = {key: report[key] for key in ('rows', 'predictors', 'target',
-                            'class_catalog_version', 'measurement_reference')}
+                            'class_catalog_version', 'measurement_reference', 'source_sha256',
+                            'experiment_group')}
                 source = dataset.get('source_path')
                 manifest.update(version=1, row_alignment='Same order in all CSV files',
                                 classes={item['id']: item['key'] for item in OBJECT_CLASS_CATALOG},

@@ -6,11 +6,13 @@ import json
 import math
 from numbers import Real
 import os
+import re
 import stat
 import subprocess
 import threading
 import time
 import urllib.request
+from urllib.parse import urlsplit
 from zipfile import BadZipFile
 import numpy as np
 
@@ -26,6 +28,15 @@ EFFICIENT_SAM_REVISION = 'd525f622e6f640acf5a0fc37c7ca1f243da5bde0'
 EFFICIENT_SAM_POINT_LIMIT = 6
 MICROSCOPY_PERCENTILE = 'microscopy_percentile'
 _MICROSCOPY_PERCENTILES = MICROSCOPY_DEFAULTS['contrast_percentiles']
+_UNSAFE_WORKER = 'Select a trusted local Python executable outside the data project.'
+_UNSAFE_URL = 'The SAM download address is not approved. Choose verified local weights instead.'
+register_translations({
+    _UNSAFE_WORKER: 'Выберите доверенный локальный интерпретатор Python за пределами проекта с данными.',
+    _UNSAFE_URL: 'Адрес загрузки SAM не разрешён. Выберите проверенные локальные веса.',
+}, hebrew={
+    _UNSAFE_WORKER: 'בחרו קובץ הפעלה מקומי ומהימן של Python מחוץ לתיקיית פרויקט הנתונים.',
+    _UNSAFE_URL: 'כתובת ההורדה של SAM אינה מאושרת. בחרו משקולות מקומיות שנבדקו.',
+})
 
 
 # Keep profile identifiers, display names and architecture selection shared by
@@ -353,6 +364,30 @@ def _microscopy_grayscale(pixels, valid, cutoffs):
     return result
 
 
+def _installation_root(application):
+    """Recognize only an app in the active launcher's versioned package tree."""
+    launcher = Path(os.environ.get('SOLODATA_PILOT_LAUNCHER') or '')
+    if (launcher.is_absolute() and launcher.name.lower() == 'solodata.exe'
+            and application.name == 'app' and application.parent.parent == launcher.parent / 'packages'):
+        return launcher.parent
+    return None
+
+
+def restored_worker_python(saved, device, *, profile):
+    """Refresh only bundled interpreters. Their ._pth files bind them to their own release."""
+    if saved:
+        installation = _installation_root(Path(__file__).resolve().parents[2])
+        if not installation:
+            return saved
+        worker = Path(saved)
+        old_app = worker.parent.parent
+        if old_app != installation / 'app' and _installation_root(old_app) != installation:
+            return saved
+        if worker not in (old_app / '.sam-env/python.exe', old_app / '.sam-gpu-env/python.exe'):
+            return saved
+    return installed_worker_python(device, profile=profile)
+
+
 def installed_worker_python(device, *, profile=None, application_root=None):
     """Find a dedicated interpreter without importing torch or probing hardware."""
     if device not in ('cpu', 'cuda'):
@@ -365,7 +400,8 @@ def installed_worker_python(device, *, profile=None, application_root=None):
     for relative in ('Scripts/python.exe', 'python.exe', 'bin/python'):
         candidate = environment / relative
         if candidate.is_file():
-            return str(candidate.resolve())
+            # Preserve the environment selected by a POSIX bin/python symlink.
+            return str(candidate.absolute())
     return None
 
 
@@ -382,6 +418,9 @@ def installed_model_files(profile, workspace, *, application_root=None):
     application_root = Path(application_root) if application_root is not None else Path(__file__).resolve().parents[2]
     folders = (workspace / 'models' / 'sam', workspace / 'models', workspace / '.sam-models',
                application_root / '.sam-models')
+    installation = _installation_root(application_root)
+    if installation:
+        folders += (installation / 'app' / '.sam-models',)
     for folder in folders:
         checkpoint = folder / OFFICIAL_WEIGHTS[profile]['filename']
         if profile == 'sam3':
@@ -451,17 +490,46 @@ OFFICIAL_WEIGHTS = {
 }
 
 
+_WEIGHT_HOSTS = frozenset({'dl.fbaipublicfiles.com', 'raw.githubusercontent.com', 'uk1s3.embassy.ebi.ac.uk'})
+
+
+def _check_download_url(url, *, redirect=False):
+    """Limit both initial requests and redirects before the next network operation."""
+    try:
+        parsed = urlsplit(url)
+        host = parsed.hostname or ''
+        known = host in _WEIGHT_HOSTS or (
+            redirect and host.endswith(('.fbcdn.net', '.githubusercontent.com', '.embassy.ebi.ac.uk')))
+        if (known and parsed.scheme == 'https' and parsed.netloc.lower() in (host, host + ':443')
+                and re.fullmatch(r'[a-z0-9.-]+', host)):
+            return
+    except ValueError as error:
+        raise SamError(_UNSAFE_URL, 'download') from error
+    raise SamError(_UNSAFE_URL, 'download')
+
+
+class _WeightRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _check_download_url(newurl, redirect=True)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def download_official(profile, destination, *, decoder=False, progress=None, cancelled=None):
     """Download explicitly and verify SHA-256 with the application's standard library."""
     if profile == 'sam3':
         raise SamError('Download SAM 3 with tools/sam3_weights.py after obtaining access to facebook/sam3.',
                        'download')
     asset = OFFICIAL_WEIGHTS[profile + '_decoder' if decoder else profile]
-    target = Path(destination).resolve()
+    url = asset['url']
+    _check_download_url(url)
+    opener = urllib.request.build_opener(_WeightRedirects())
+    target = Path(destination).absolute()
     if target.is_dir() or not target.suffix:
         target = target / asset['filename']
+    target = target.parent.resolve() / target.name
     target.parent.mkdir(parents=True, exist_ok=True)
-    if target.exists():
+    sidecar_path = target.with_suffix(target.suffix + '.json')
+    if os.path.lexists(target) or os.path.lexists(sidecar_path):
         raise SamError('Weights already exist. Select another destination; existing weights are preserved.', 'download')
     temporary = target.with_suffix(target.suffix + '.partial')
     temporary_created = False
@@ -470,7 +538,7 @@ def download_official(profile, destination, *, decoder=False, progress=None, can
         # overwrite nor remove a .partial file owned by another request.
         writer = temporary.open('xb')
         temporary_created = True
-        with writer, urllib.request.urlopen(asset['url'], timeout=30) as source:
+        with writer, opener.open(url, timeout=30) as source:
             total, done = int(source.headers.get('Content-Length', 0)), 0
             while True:
                 if cancelled and cancelled():
@@ -478,8 +546,10 @@ def download_official(profile, destination, *, decoder=False, progress=None, can
                 chunk = source.read(1024 * 1024)
                 if not chunk:
                     break
-                writer.write(chunk)
                 done += len(chunk)
+                if done > asset.get('size_bytes', 4 * 1024**3):
+                    raise SamError('Official SAM checkpoint checksum does not match. Download it again.', 'checksum')
+                writer.write(chunk)
                 if progress:
                     progress(done, total)
         if done != asset.get('size_bytes', done):
@@ -487,9 +557,11 @@ def download_official(profile, destination, *, decoder=False, progress=None, can
         actual = file_hash(temporary)
         if 'sha256:' + actual != asset['checksum']:
             raise SamError('Official SAM checkpoint checksum does not match. Download it again.', 'checksum')
-        os.replace(temporary, target)
+        from .export_safety import publish_new
+        publish_new(temporary, target)
         metadata = dict(asset, path=str(target), sha256=actual, official_checksum_verified=True)
-        target.with_suffix(target.suffix + '.json').write_text(json.dumps(metadata, indent=2), encoding='utf-8')
+        with sidecar_path.open('x', encoding='utf-8') as sidecar:
+            json.dump(metadata, sidecar, indent=2)
         return metadata
     finally:
         if temporary_created and temporary.exists():
@@ -552,12 +624,8 @@ class SamJob:
     def __init__(self, model, request, workdir):
         self._prepare(model, request, workdir)
         self._log = (self.directory / 'worker.log').open('wb')
-        root = Path(__file__).resolve().parents[2]
         try:
-            self.process = subprocess.Popen([model.python, '-B', '-m', 'src.desktop.sam_worker', str(self.directory)],
-                                            cwd=root, stdout=self._log, stderr=subprocess.STDOUT,
-                                            env=_worker_environment(model),
-                                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            self.process = _spawn_sam(self._python, self.directory, log=self._log)
         except OSError as error:
             self._log.close()
             raise SamError(str(error), 'environment') from error
@@ -567,10 +635,9 @@ class SamJob:
         self.key, image_key = request.keys(model_identity)
         if request.mode not in supported_modes(model):
             raise SamError('This model does not support the selected automatic mode or its instance decoder is missing.')
-        if not model.python or not Path(model.python).is_file():
-            raise SamError('Choose the optional SAM Python environment. Manual annotation remains available.', 'environment')
         self.model, self.request = model, request
         self.directory = Path(workdir).resolve()
+        self._python = _worker_python(model.python, self.directory)
         self.directory.mkdir(parents=True, exist_ok=True)
         if (self.directory / 'request.json').exists():
             raise SamError('SAM job directory already contains a request.', 'protocol')
@@ -673,14 +740,44 @@ class SamJob:
             raise self._error from error
 
 
-def _worker_environment(model):
-    environment = dict(os.environ, PYTHONDONTWRITEBYTECODE='1', PYTHONIOENCODING='utf-8',
+def _worker_python(value, directory):
+    """Keep custom environments, but never dispatch project files or shell scripts."""
+    if not value:
+        raise SamError('Choose the optional SAM Python environment. Manual annotation remains available.', 'environment')
+    path = Path(os.path.abspath(value))
+    workspace = directory.parent.parent if directory.parent.name.casefold() == 'jobs' else None
+
+    def permitted(candidate):
+        return (not str(candidate).startswith(('\\\\', '//'))
+                and (workspace is None or not candidate.is_relative_to(workspace))
+                and re.fullmatch(r'python(?:3(?:\.[0-9]+)?)?(?:\.exe)?', candidate.name, re.IGNORECASE)
+                and (os.name != 'nt' or candidate.suffix.lower() == '.exe'))
+
+    if not permitted(path) or not path.is_file() or not os.access(path, os.X_OK) or not permitted(path.resolve()):
+        raise SamError(_UNSAFE_WORKER, 'environment')
+    # Resolving the final symlink here would bypass a POSIX virtual environment.
+    return path
+
+
+def _spawn_sam(python, directory, *, log=None):
+    root = Path(__file__).resolve().parents[2]
+    environment = {k: v for k, v in os.environ.items() if not k.upper().startswith('PYTHON')}
+    environment.update(PYTHONDONTWRITEBYTECODE='1', PYTHONIOENCODING='utf-8',
                        HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1')
     # Conda environments need their DLL search paths without conda activation.
-    prefix = str(Path(model.python).parent)
+    prefix = str(python.parent)
     environment['PATH'] = os.pathsep.join((prefix, str(Path(prefix) / 'Library/bin'),
                                          environment.get('PATH', '')))
-    return environment
+    command = [str(python), '-E', '-s', '-X', 'utf8', '-B', '-u', '-m', 'src.desktop.sam_worker']
+    if log is None:
+        command.append('--session')
+    command.append(str(directory))
+    return subprocess.Popen(  # noqa: S603 - Validated absolute interpreter, fixed application module and argument vector without a shell.
+        command, shell=False, cwd=root, env=environment,
+        stdin=subprocess.PIPE if log is None else subprocess.DEVNULL,
+        stdout=subprocess.PIPE if log is None else log,
+        stderr=subprocess.PIPE if log is None else subprocess.STDOUT,
+        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
 
 
 def _stop_worker(process):
@@ -784,12 +881,12 @@ class SamWorkerSession:
             self._fallback = SamJob(model, request, workdir)
             return self._fallback
         job = SamSessionJob(self, model, request, workdir)
-        python = Path(model.python).resolve()
+        python = job._python
         identity = (digest(model.identity()), str(python), file_revision(python), str(job.directory.parent))
         if (self.process is None or self.process.poll() is not None
                 or self._identity != identity or self._session_error is not None):
             self.close()
-            self._launch(model, job.directory, identity)
+            self._launch(python, job.directory, identity)
         with self._lock:
             job.process = self.process
             self._active = job
@@ -808,13 +905,9 @@ class SamWorkerSession:
             raise SamError('SAM worker failed: ' + str(error), 'protocol') from error
         return job
 
-    def _launch(self, model, directory, identity):
-        root = Path(__file__).resolve().parents[2]
+    def _launch(self, python, directory, identity):
         try:
-            process = subprocess.Popen(
-                [model.python, '-B', '-u', '-m', 'src.desktop.sam_worker', '--session', str(directory)],
-                cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                env=_worker_environment(model), creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            process = _spawn_sam(python, directory)
         except OSError as error:
             raise SamError(str(error), 'environment') from error
         with self._lock:

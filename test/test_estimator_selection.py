@@ -61,8 +61,9 @@ class EstimatorSelectionTests(unittest.TestCase):
                 request = self.root / (key + '.json')
                 atomic_json(request, dict(self.request, project_path=self.project.path, model_ids=[key],
                                           preview=False, planned_signature=plan['signature']))
-                worker = subprocess.run([sys.executable, '-B', '-m', 'src.desktop.worker', '--request', str(request)],
-                                        capture_output=True, encoding='utf-8', timeout=60)
+                worker = subprocess.run(  # noqa: S603 - Fixed worker module and locally generated model request.
+                    [sys.executable, '-B', '-m', 'src.desktop.worker', '--request', str(request)],
+                    cwd=Path(__file__).resolve().parents[1], capture_output=True, encoding='utf-8', timeout=60)
                 self.assertEqual(worker.returncode, 0, worker.stdout + worker.stderr)
                 events = [json.loads(line) for line in worker.stdout.splitlines()]
                 path = Path(events[-1]['summary']['path'])

@@ -1,6 +1,5 @@
 """The measured object's exact tile remains reachable during manual review."""
 import csv
-import json
 import cv2
 import numpy as np
 import os

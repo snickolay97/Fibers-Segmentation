@@ -22,13 +22,14 @@ register_translations({key: value[0] for key, value in _LABELS.items()},
 
 def tool_icon(widget, name):
     """Paint monochrome glyphs using the active theme's button text color."""
+    # Resolving a palette can trigger style events on other controls.
+    color = (QtGui.QColor('white') if widget.property('primary')
+             else widget.palette().color(QtGui.QPalette.ColorGroup.Active, QtGui.QPalette.ColorRole.ButtonText))
     pixmap = QtGui.QPixmap(48, 48)
     pixmap.fill(QtCore.Qt.GlobalColor.transparent)
     painter = QtGui.QPainter(pixmap)
     painter.scale(2, 2)
     painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-    color = (QtGui.QColor('white') if widget.property('primary')
-             else widget.palette().color(QtGui.QPalette.ColorGroup.Active, QtGui.QPalette.ColorRole.ButtonText))
     painter.setPen(QtGui.QPen(color, 1.65,
                              cap=QtCore.Qt.PenCapStyle.RoundCap,
                              join=QtCore.Qt.PenJoinStyle.RoundJoin))
@@ -214,6 +215,11 @@ class ImageActionStrip(QtWidgets.QWidget):
         self.grid.setSpacing(4)
         self._columns = 0
         self._visible_buttons = ()
+        # Coalesce theme events outside the style callback. The strip owns
+        # the timer, so deleting a language-specific view cancels its redraw.
+        self._icon_timer = QtCore.QTimer(self)
+        self._icon_timer.setSingleShot(True)
+        self._icon_timer.timeout.connect(self.refresh_icons)
         for button in self.buttons:
             button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
         self._arrange()
@@ -265,18 +271,20 @@ class ImageActionStrip(QtWidgets.QWidget):
 
     def changeEvent(self, event):
         super().changeEvent(event)
-        if (hasattr(self, 'buttons')
+        if (hasattr(self, '_icon_timer') and self.isVisible()
                 and event.type() in (QtCore.QEvent.Type.PaletteChange, QtCore.QEvent.Type.StyleChange)):
-            self.refresh_icons()
+            self._icon_timer.start(0)
 
     def showEvent(self, event):
         super().showEvent(event)
         self._arrange()
+        self._icon_timer.stop()
         self.refresh_icons()
         self.updateGeometry()
 
     def hideEvent(self, event):
         super().hideEvent(event)
+        self._icon_timer.stop()
         self.updateGeometry()
 
     def resizeEvent(self, event):

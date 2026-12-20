@@ -44,15 +44,25 @@ def main():
         window.show_log.setChecked(False)
         try:
             app.processEvents()
-            stats['invalid_startup_recovered'] = window._recovery_report['changed']
-            stats['exact_original_backup'] = Path(window._recovery_report['backup_path']).read_bytes() == broken_bytes
-            assert stats['invalid_startup_recovered'] and stats['exact_original_backup']
-            assert window.collect_settings()['gamma'] == 1.6
-            assert window.collect_settings()['buffer_kernel_size'] == 5
+            recovery = window._recovery_report or {}
+            stats['invalid_startup_recovered'] = recovery.get('changed', False)
+            if not stats['invalid_startup_recovered']:
+                raise AssertionError('Startup did not repair the invalid buffer kernel size.')
+            if not recovery.get('backup_path'):
+                raise AssertionError('Startup repaired settings without reporting the backup path.')
+            stats['exact_original_backup'] = Path(recovery['backup_path']).read_bytes() == broken_bytes
+            if not stats['exact_original_backup']:
+                raise AssertionError('The recovery backup differs from the original project bytes.')
+            settings = window.collect_settings()
+            if settings['gamma'] != 1.6:
+                raise AssertionError(f"Recovery changed gamma from 1.6 to {settings['gamma']!r}.")
+            if settings['buffer_kernel_size'] != 5:
+                raise AssertionError(f"Recovery returned kernel size {settings['buffer_kernel_size']!r}, expected 5.")
             window.grab().save(str(output/'recovery_en.png'))
             window.sidebar.setCurrentRow(1)
             window._settings_fields['buffer_kernel_size'].setValue(6)
-            assert not window.save_button.isEnabled()
+            if window.save_button.isEnabled():
+                raise AssertionError('Save remained enabled for an invalid even kernel size.')
             window.set_language('ru')
             panel = window._workspaces['preparation'].panels['settings'].widget()
             panel.ensureWidgetVisible(window._settings_fields['buffer_kernel_size'])
@@ -85,7 +95,9 @@ def main():
             saved = Project.load(project.path)
             stats['invalid_draft_not_saved'] = saved.settings['buffer_kernel_size'] == 5
             stats['other_valid_value_preserved'] = saved.settings['gamma'] == 1.6
-            assert all(value for key,value in stats.items() if isinstance(value, bool))
+            failed = [key for key, value in stats.items() if value is False]
+            if failed:
+                raise AssertionError('Help and recovery checks failed for ' + ', '.join(failed))
         finally:
             window.close()
             image_pool().waitForDone(5000)

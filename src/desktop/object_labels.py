@@ -17,7 +17,7 @@ from .project import atomic_json, timestamp
 from .export_safety import publish_new, require_new_export
 from .project_ownership import require_owned_dataset, require_owned_path
 from .i18n import tr
-from . import label_storage_text
+from . import label_storage_text as label_storage_text  # Register storage errors for standalone use.
 from .file_revision import file_revision
 from .label_database import LabelDatabase, DATABASE_FILENAME, STORAGE_FILENAME
 from src.object_classes import OBJECT_CLASS_CATALOG, CLASS_CATALOG_VERSION
@@ -32,7 +32,7 @@ RF_PREDICTORS = ('Area', 'Aspect_Ratio', 'Solidity', 'Euler_Number', 'Endpoints'
 TRACEABILITY_COLUMNS = ('Large_Image', 'Tile_Name', 'Object_ID', 'Class_ID', 'Class_Name',
                         'Measurement_Space', 'Source_Pixels_Per_Output_Pixel')
 MANUAL_COLUMNS = ('Manual_Class_ID', 'Manual_Class', 'Reviewed', 'Dataset_ID',
-                  'Measurement_Reference', 'Class_Catalog_Version')
+                  'Measurement_Reference', 'Class_Catalog_Version', 'Source_ID', 'Source_SHA256', 'Experiment_Group')
 LABELS_FILENAME = 'manual_object_labels.json'
 _MEASUREMENT_CACHE = {}
 
@@ -54,6 +54,7 @@ def object_key(tile_name, object_id):
 
 def _measurement(dataset, *, fresh=False):
     """Index an immutable feature table and bind labels to its byte digest."""
+    from .service import verify_measurement_csv
     dataset_id, signature = dataset.get('id'), dataset.get('measurement_signature')
     if not isinstance(dataset_id, str) or not dataset_id or not isinstance(signature, str) or not signature:
         raise ValueError(tr('Object classification requires a saved measurement version'))
@@ -65,8 +66,11 @@ def _measurement(dataset, *, fresh=False):
     cache_key = (str(source), dataset_id, signature, revision)
     cached = _MEASUREMENT_CACHE.get(cache_key) if revision[-1] is not None else None
     if not fresh and cached is not None:
+        verify_measurement_csv(dataset, digest=cached[-1]['csv_sha256'])
         return cached
     raw_csv = source.read_bytes()
+    digest = hashlib.sha256(raw_csv).hexdigest()
+    verify_measurement_csv(dataset, digest=digest)
     with io.StringIO(raw_csv.decode('utf-8-sig'), newline='') as handle:
         reader = csv.DictReader(handle)
         fields = list(reader.fieldnames or [])
@@ -84,7 +88,7 @@ def _measurement(dataset, *, fresh=False):
     reference = dataset_id + ':' + signature
     identity = dict(dataset_id=dataset_id, measurement_signature=signature,
                     measurement_reference=reference,
-                    csv_sha256=hashlib.sha256(raw_csv).hexdigest())
+                    csv_sha256=digest)
     if file_revision(source) != revision:
         raise ValueError(tr('Measurement CSV changed while being read. Reload measurements.'))
     # Keep one immutable measurement snapshot, not an unbounded project cache.
@@ -137,11 +141,14 @@ def _validate_document(document, indexed, identity):
     return document
 
 
-def _load_document(output, indexed, identity):
+def _load_document(output, indexed, identity, *, project=None):
     store = LabelDatabase(output)
     try:
         if store.present:
-            return _validate_document(store.document(identity), indexed, identity)
+            document = store.document(identity, indexed=indexed, project=project)
+            return _validate_document(document, indexed, identity)
+        store.check_checkpoint(identity['measurement_reference'], (), project=project)
+        store.check_legacy_allowed()
         return _load_legacy_document(output, indexed, identity)
     except sqlite3.Error as error:
         raise ValueError(tr('The manual-label database cannot be read. Restore it from a full project backup.')) from error
@@ -161,7 +168,7 @@ def _report(output, indexed, document, current):
                 storage='sqlite' if LabelDatabase(output).present else 'json', current=bool(current))
 
 
-def load_object_labels(dataset, current=None):
+def load_object_labels(dataset, current=None, *, project=None):
     # A caller may suppress current status, but cannot certify a historical run.
     if current is not False:
         from .service import results_are_current
@@ -172,7 +179,7 @@ def load_object_labels(dataset, current=None):
                     class_catalog_version=CLASS_CATALOG_VERSION,
                     measurement_reference=None, path=None, current=False)
     output, source, fields, rows, indexed, identity = _measurement(dataset)
-    document = _load_document(output, indexed, identity)
+    document = _load_document(output, indexed, identity, project=project)
     return _report(output, indexed, document, current)
 
 
@@ -201,6 +208,8 @@ def _save_object_class(dataset, tile_name, object_id, class_key, *, compact=Fals
     check_storage()
     store = LabelDatabase(output)
     if not store.present:
+        store.check_checkpoint(identity['measurement_reference'], (), project=project)
+        store.check_legacy_allowed()
         legacy = output/LABELS_FILENAME
         legacy_revision = file_revision(legacy) if legacy.exists() else None
         document = _load_legacy_document(output, indexed, identity)
@@ -212,14 +221,15 @@ def _save_object_class(dataset, tile_name, object_id, class_key, *, compact=Fals
             Manual_Class_ID=definition['id'], Manual_Class=class_key, Reviewed=True,
             updated_at=timestamp())
     check_storage()
-    delta = store.assign(identity, key, label, csv_path=source, csv_revision=revision)
+    delta = store.assign(identity, key, label, csv_path=source, csv_revision=revision,
+                         indexed=indexed, project=project)
     if compact:
         report = dict(class_catalog_version=CLASS_CATALOG_VERSION,
                       measurement_reference=identity['measurement_reference'],
                       path=str(store.path), storage='sqlite', current=True,
                       unassigned=delta['total']-delta['assigned'])
     else:
-        report = _report(output, indexed, _load_document(output, indexed, identity), True)
+        report = _report(output, indexed, _load_document(output, indexed, identity, project=project), True)
     report.update(delta)
     return report
 
@@ -238,7 +248,7 @@ def save_object_class(dataset, tile_name, object_id, class_key, *, compact=False
 def export_label_snapshot(dataset, destination, *, project=None):
     """Explicit JSON interchange for older readers; never replace live authority."""
     output, source, fields, rows, indexed, identity = _measurement(dataset, fresh=True)
-    document = _load_document(output, indexed, identity)
+    document = _load_document(output, indexed, identity, project=project)
     target = validate_export_destination(dataset, destination, extension='json', project=project)
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.snapshot_', dir=target.parent) as temporary:
@@ -282,10 +292,11 @@ def validate_export_destination(dataset, destination, *, extension=None, project
 def write_training_csv(dataset, destination, only_labeled=True, *, project=None):
     """Export reviewed targets and numeric features with their source references."""
     from .service import results_are_current
+    from .model_sources import export_source
     if not results_are_current(dataset):
         raise ValueError(tr('Пересчитайте признаки перед экспортом обучающей таблицы.'))
     output, source, fields, rows, indexed, identity = _measurement(dataset, fresh=True)
-    document = _load_document(output, indexed, identity)
+    document = _load_document(output, indexed, identity, project=project)
     target = validate_export_destination(dataset, destination, extension='csv', project=project)
     missing = [name for name in RF_PREDICTORS if name not in fields]
     if missing:
@@ -293,6 +304,7 @@ def write_training_csv(dataset, destination, only_labeled=True, *, project=None)
     # Original Class_ID/Class_Name remain traceable metadata, not predictors;
     # the separately reviewed Manual_Class_ID is the supervised target.
     export_fields = [name for name in fields if name in TRACEABILITY_COLUMNS or name in RF_PREDICTORS or name == 'Area_um2']
+    origin = export_source(dataset, project)
     selected = []
     for row in rows:
         label = document['labels'].get(object_key(row['Tile_Name'], row['Object_ID']))
@@ -301,7 +313,7 @@ def write_training_csv(dataset, destination, only_labeled=True, *, project=None)
         manual = dict(Manual_Class_ID=label['Manual_Class_ID'] if label else '',
                       Manual_Class=label['Manual_Class'] if label else '', Reviewed=bool(label),
                       Dataset_ID=identity['dataset_id'], Measurement_Reference=identity['measurement_reference'],
-                      Class_Catalog_Version=CLASS_CATALOG_VERSION)
+                      Class_Catalog_Version=CLASS_CATALOG_VERSION, **origin)
         selected.append(dict({name:row[name] for name in export_fields}, **manual))
     predictors = list(RF_PREDICTORS) + (['Area_um2'] if 'Area_um2' in fields else [])
     for row in selected:
@@ -331,4 +343,6 @@ def write_training_csv(dataset, destination, only_labeled=True, *, project=None)
     return dict(path=str(target), rows=len(selected), assigned=len(document['labels']),
                 only_labeled=bool(only_labeled), target='Manual_Class_ID', predictors=predictors,
                 class_catalog_version=CLASS_CATALOG_VERSION,
+                source_sha256=origin['Source_SHA256'] or None,
+                experiment_group=origin['Experiment_Group'] or None,
                 measurement_reference=identity['measurement_reference'])

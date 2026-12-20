@@ -1,4 +1,5 @@
 """Offscreen checks of the read-only ROI table and source-sample profile cursor."""
+from functools import partial
 import os
 import unittest
 
@@ -59,7 +60,7 @@ class RoiResultsTests(unittest.TestCase):
                 mean = model.index(0, model.fields.index('intensity_mean'))
                 self.assertEqual(mean.data(QtCore.Qt.ItemDataRole.ToolTipRole), '41.234567895')
                 events = []
-                view.export_requested.connect(lambda: events.append('export'))
+                view.export_requested.connect(partial(events.append, 'export'))
                 view.export_button.click()
                 self.assertEqual(events, ['export'])
 

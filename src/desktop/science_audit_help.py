@@ -1,0 +1,16 @@
+"""Notes on complete dataset validation, map display and standalone measurement versions."""
+
+NOTES = {
+    'tiles': (
+        'When opening older v3 tiles without a preparation revision, SoLoData checks every ownership mask and compares the model images with the native crops. If masks overlap or leave gaps, restore the complete dataset or prepare it again. Rebuild the overview to show colored labels on an older 16-bit map. The display copy uses the high byte and the original pixels stay unchanged.',
+        'При открытии старого набора v3 без записи о ревизии подготовки SoLoData проверяет каждую маску принадлежности и сверяет модельные изображения с native-фрагментами. Если маски пересекаются или оставляют пропуски, восстановите набор целиком или подготовьте его заново. Чтобы увидеть цветные подписи на старой 16-битной карте, нажмите «Обновить карту». Для показа используется старший байт, исходные пиксели сохраняются.',
+        'כשפותחים אריחי v3 ישנים ללא רשומת גרסת הכנה, SoLoData בודקת כל מסכת שיוך ומשווה את תמונות המודל לחיתוכים המקוריים. אם יש חפיפות או פערים בין המסכות, שחזרו את כל המערך או הכינו אותו מחדש. כדי להציג תוויות צבעוניות על מפה ישנה של 16 סיביות, בנו מחדש את המפה. עותק התצוגה משתמש בבית הגבוה והפיקסלים המקוריים נשמרים.'),
+    'segmentation': (
+        'On Windows, the mask reader and publisher support long PNG paths. Keep the full folder structure when moving or restoring a project. If another tool cannot open a deeply nested mask, use a project copy in a shorter folder.',
+        'В Windows чтение и сохранение масок PNG поддерживают длинные пути. При переносе и восстановлении проекта сохраняйте структуру папок. Если внешняя программа не открывает маску, используйте копию проекта в папке с более коротким путём.',
+        'ב־Windows אפשר לקרוא ולשמור מסכות PNG בנתיבים ארוכים. בהעברה או בשחזור של פרויקט שמרו על מבנה התיקיות המלא. אם כלי חיצוני אינו מצליח לפתוח מסכה בתיקייה עמוקה, השתמשו בעותק של הפרויקט בנתיב קצר יותר.'),
+    'results': (
+        'For a standalone run, python main.py --help lists the options without processing data. Use --mode extract_features and repeat --dataset for each selected name. Omitting --dataset selects all prepared sets. In the Python API, dataset_names=[] selects none. Repeated runs create Measurement_002, Measurement_003 and later folders. Check csv_path in the JSON summary. A nonzero exit code indicates an error or cancellation.',
+        'Для автономного запуска команда python main.py --help показывает параметры без обработки данных. В режиме --mode extract_features укажите --dataset для каждого выбранного набора. Без --dataset обрабатываются все готовые наборы. В Python пустой список dataset_names=[] оставляет все наборы без изменений. При повторных запусках создаются папки Measurement_002, Measurement_003 и далее. Путь к таблице указан в csv_path сводки JSON. Ненулевой код завершения означает ошибку или отмену.',
+        'בהפעלה עצמאית, הפקודה python main.py --help מציגה אפשרויות ללא עיבוד נתונים. במצב --mode extract_features הוסיפו --dataset לכל שם שנבחר. אם משמיטים את --dataset, כל המערכים המוכנים נבחרים. בממשק Python הרשימה dataset_names=[] אינה בוחרת אף מערך. הפעלות חוזרות יוצרות תיקיות Measurement_002, Measurement_003 וכן הלאה. הנתיב לטבלה נמצא בשדה csv_path של סיכום JSON. קוד יציאה שאינו אפס מציין שגיאה או ביטול.'),
+}

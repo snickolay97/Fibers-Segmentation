@@ -8,7 +8,7 @@ import shutil
 
 from .dataset_trash import all_datasets
 from .project import atomic_json, timestamp
-from .storage_names import readable_name, unused_file, version_path, new_version
+from .storage_names import readable_name, unused_file, new_version
 
 
 _UUID = re.compile(r'^[0-9a-f]{12,32}$', re.I)

@@ -1,6 +1,7 @@
 """Pixel models use reviewed native masks and publish independent class maps."""
 
 import csv
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -49,6 +50,7 @@ class PixelSegmentationTests(unittest.TestCase):
         added[0, 0] = 255
         _write_png(masks / 'manual_added.png', added)
         entries[0]['manual_added_mask'] = 'manual_added.png'
+        entries[0]['manual_added_sha256'] = hashlib.sha256((masks / 'manual_added.png').read_bytes()).hexdigest()
         atomic_json(masks / 'object_locations.json', dict(schema_version=1, objects=entries))
         _write_png(self.tiles / 'native.png', image)
         _write_png(self.tiles / 'tile.png', (image >> 8).astype(np.uint8))
@@ -58,6 +60,7 @@ class PixelSegmentationTests(unittest.TestCase):
         manifest = dict(schema_version=3, source_name='one', image_shape=shape, tiles=[record])
         atomic_json(self.tiles / 'overview' / 'one_tiles_coords.json', manifest)
         run = dict(local_otsu_method='native-valid-v2', manifest_signature=service.fingerprint(manifest), active_tile_ids=[1],
+                   object_locations_sha256=hashlib.sha256((masks / 'object_locations.json').read_bytes()).hexdigest(),
                    annotation_signature=service.content_signature(None))
         atomic_json(self.results / 'measurement_run.json', run)
         dataset = dict(id='one', name='one', path=str(self.tiles), results_current=True,

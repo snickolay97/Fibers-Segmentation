@@ -1,4 +1,5 @@
 import csv
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -53,6 +54,7 @@ class ModelEvaluationTests(unittest.TestCase):
                 area_um2 = [(8 + obj) * .25**2] if calibrated else []
                 writer.writerow(('tile', obj, 8 + obj, 1 + 3 * (obj % 2), .9, 1, 2, 0, *area_um2))
         dataset = dict(id=ident, name=ident, path=str(tiles), source_id=f'source-{number}',
+                       source_signature={'sha256': hashlib.sha256(source.read_bytes()).hexdigest()},
                        source_path=str(source), status='completed', results_dir=str(output),
                        last_csv=str(table), results_current=True,
                        measurement_signature=service.fingerprint(provenance))
@@ -62,6 +64,27 @@ class ModelEvaluationTests(unittest.TestCase):
             service.assign_object_class(self.project, ident, 'tile', obj, 'fiber' if obj % 2 else 'particle')
         self.project.save()
         return ident
+
+    def test_legacy_origin_is_not_evidence_of_independence(self):
+        from src.desktop.model_evaluation_data import assemble_snapshot
+        from src.desktop.object_prediction import _source_overlap
+
+        ident = self.add_dataset(1)
+        dataset = self.project.get_dataset(ident)
+        dataset.pop('source_signature')
+        snapshot = assemble_snapshot(self.project, [ident], {}, 'Area')
+        self.assertIs(snapshot['datasets'][0]['source_verified'], False)
+        self.assertTrue(plan_split(snapshot['rows'], split_mode='group')['demo'])
+        evaluation = dict(snapshot=snapshot, plan={'train': [0], 'test': [1]})
+        Path(dataset['source_path']).write_bytes(b'replaced legacy file')
+        result, _ = _source_overlap(dataset, {'measurement_reference': 'other'}, evaluation, None)
+        self.assertEqual(result['source_overlap'], 'unknown')
+        second = self.add_dataset(2)
+        combined = assemble_snapshot(self.project, [ident, second], {}, 'Area')
+        self.assertEqual({r['dataset_id'] for r in combined['rows']}, {second})
+        manual = assemble_snapshot(self.project, [ident, second], {ident: 'one', second: 'one'}, 'Area')
+        self.assertEqual({r['dataset_id'] for r in manual['rows']}, {ident, second})
+        self.assertTrue(plan_split(manual['rows'], split_mode='group')['demo'])
 
     def test_grouped_holdout_and_cv_are_disjoint_and_worker_saves_snapshot(self):
         for i in range(5):
@@ -84,7 +107,8 @@ class ModelEvaluationTests(unittest.TestCase):
         atomic_json(request_path, dict(self.request, project_path=self.project.path, preview=False,
                                        planned_signature=plan_file['signature']))
         command = [sys.executable, '-B', '-m', 'src.desktop.worker', '--request', str(request_path)]
-        run = subprocess.run(command, capture_output=True, encoding='utf-8', timeout=60)
+        run = subprocess.run(  # noqa: S603 - Fixed interpreter and worker, with a temporary evaluation plan.
+            command, cwd=Path(__file__).resolve().parents[1], capture_output=True, encoding='utf-8', timeout=60)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         event = json.loads(run.stdout.splitlines()[-1])
         path = Path(event['summary']['path'])

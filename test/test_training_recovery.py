@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import tempfile
 import time
 import unittest
 from unittest.mock import patch
@@ -14,6 +13,7 @@ import numpy as np
 import tifffile
 from PyQt6.QtTest import QTest
 
+from tools.test_workspace import TemporaryWorkspace
 from src.desktop.project import Project
 from src.desktop.qt import QtCore, QtWidgets
 from src.desktop.service import add_sources
@@ -29,7 +29,7 @@ class DraftRecoveryTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
+        temporary = TemporaryWorkspace()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.project = Project.create(self.root / 'P' / 'project.json')

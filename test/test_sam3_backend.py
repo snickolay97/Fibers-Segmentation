@@ -65,7 +65,7 @@ class Sam3TrackerTests(unittest.TestCase):
         import torch
         from safetensors.torch import save_file
         from transformers import (
-            Sam3ImageProcessorFast, Sam3TrackerConfig, Sam3TrackerModel, Sam3TrackerProcessor,
+            Sam3ImageProcessor, Sam3TrackerConfig, Sam3TrackerModel, Sam3TrackerProcessor,
             Sam3ViTConfig, Sam3VisionConfig,
         )
 
@@ -75,7 +75,7 @@ class Sam3TrackerTests(unittest.TestCase):
                                  num_hidden_layers=1, num_attention_heads=4,
                                  intermediate_size=64, window_size=4, global_attn_indexes=[0])
         vision = Sam3VisionConfig(backbone_config=backbone, fpn_hidden_size=32,
-                                  scale_factors=[4, 2, 1], backbone_feature_sizes=[[32, 32], [16, 16], [8, 8]])
+                                  scale_factors=[4.0, 2.0, 1.0], backbone_feature_sizes=[[32, 32], [16, 16], [8, 8]])
         config = Sam3TrackerConfig(vision_config=vision,
                                    prompt_encoder_config=dict(image_size=112, patch_size=14, hidden_size=32),
                                    mask_decoder_config=dict(hidden_size=32, mlp_dim=64, num_hidden_layers=1,
@@ -102,7 +102,7 @@ class Sam3TrackerTests(unittest.TestCase):
                                 detector_config=dict(model_type='sam3', vision_config=vision.to_dict()),
                                 tracker_config=dict(config.to_dict(), model_type='sam3_tracker_video'))
             (bundle / 'config.json').write_text(json.dumps(video_config), encoding='utf-8')
-            processor = Sam3TrackerProcessor(Sam3ImageProcessorFast(size=dict(height=112, width=112)))
+            processor = Sam3TrackerProcessor(Sam3ImageProcessor(size=dict(height=112, width=112)))
             processor_config = dict(processor.to_dict(), processor_class='Sam3VideoProcessor',
                                     video_processor=dict(video_processor_type='Sam3VideoVideoProcessor'))
             (bundle / 'processor_config.json').write_text(json.dumps(processor_config), encoding='utf-8')

@@ -4,7 +4,8 @@ from pathlib import Path
 import sys
 
 from src.default_settings import SEGMENTATION_TRAINING_DEFAULTS as DEFAULTS
-from . import segmentation_runs as runs, segmentation_ui_text
+# Register training and deployment controls.
+from . import segmentation_runs as runs, segmentation_ui_text as segmentation_ui_text
 from .help import image_help_button, install_image_help
 from .i18n import get_language, register_translations, tr
 from .image_controls import tool_icon

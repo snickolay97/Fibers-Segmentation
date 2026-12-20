@@ -3,10 +3,13 @@ from pathlib import Path
 import numpy as np
 import tifffile
 
+from src.ome_metadata import checked_series, read_ome
+
 
 STILL_FORMATS = {'.png': 'PNG', '.jpg': 'JPEG', '.jpeg': 'JPEG', '.bmp': 'BMP', '.webp': 'WEBP'}
 SOURCE_SUFFIXES = ('.tif', '.tiff', *STILL_FORMATS)
 REGION_DECODE_BYTES = 64 * 1024**2
+_DISPLAY_BAND_BYTES = 8_000_000
 
 
 def _still_layout(source):
@@ -92,12 +95,13 @@ def inspect_tiff(path):
         calibration = dict(status='missing', pixel_size_um=None, x_um=None, y_um=None, source=None)
     else:
         with tifffile.TiffFile(source) as tif:
-            if len(tif.series) != 1:
+            ome_root = read_ome(tif, allow_companions=True)
+            if len(checked_series(tif, ome_root)) != 1:
                 raise ValueError('TIFF contains multiple image series; export the intended series separately')
             series = tif.series[0]
             shape, axes, dtype = tuple(series.shape), series.axes, np.dtype(series.dtype)
             from src.tiff_calibration import read_calibration
-            calibration = read_calibration(tif)
+            calibration = read_calibration(tif, ome_root=ome_root)
     channels, planes = _layout(shape, axes)
     if dtype not in (np.dtype('uint8'), np.dtype('uint16')):
         raise ValueError('Supported TIFF data types are uint8 and uint16; found ' + str(dtype))
@@ -162,26 +166,42 @@ def open_tiff_array(info, *, max_decode_bytes=None):
         if max_decode_bytes is not None and prod(info['shape']) * np.dtype(info['dtype']).itemsize > max_decode_bytes:
             raise BufferError('Image exceeds the full decode limit')
         return _read_still(info)
-    # Uncompressed layouts can expose a memory map. Compressed or otherwise
-    # unmappable layouts require decoding the series before slicing the axes.
-    try:
-        return tifffile.memmap(info['path'], series=0, mode='r')
-    except (ValueError, OSError):
-        if max_decode_bytes is not None:
-            from math import prod
-            if prod(info['shape']) * np.dtype(info['dtype']).itemsize > max_decode_bytes:
-                raise BufferError('TIFF cannot be mapped without decoding the entire series')
-        with tifffile.TiffFile(info['path']) as tif:
-            series = tif.series[0]
+    # Map the validated handle directly. tifffile.memmap(path) would reopen the
+    # path and parse another ImageDescription before we could inspect it.
+    with tifffile.TiffFile(info['path']) as tif:
+        root = read_ome(tif, allow_companions=True)
+        series = checked_series(tif, root)[0]
+        external = series.is_multifile or series.keyframe.parent is not tif
+        if series.dataoffset is not None and not external:
+            dtype = series.dtype.newbyteorder(tif.byteorder)
             try:
-                return series.asarray()
-            except ValueError as exc:
-                if str(exc) != f"{tifffile.COMPRESSION.LZW!r} requires the 'imagecodecs' package":
-                    raise
-                pixels = _read_lzw_plane(tif, series, info)
-                if pixels is None:
-                    raise
-                return pixels
+                return tif.filehandle.memmap_array(dtype, series.shape, series.dataoffset, mode='r')
+            except (ValueError, OSError):
+                # A non-mappable file still permits a bounded full decode.
+                pass
+        if max_decode_bytes is not None and series.nbytes > max_decode_bytes:
+            raise BufferError('TIFF cannot be mapped without decoding the entire series')
+        try:
+            if external:
+                # An offset into a companion can point into the main file's
+                # XML. Explicit pages force decoding from their owning files.
+                handle = series.keyframe.parent.filehandle
+                reopen = not series.is_multifile and handle.closed
+                if reopen:
+                    handle.open()
+                try:
+                    return series.asarray(key=slice(None)).reshape(series.shape)
+                finally:
+                    if reopen:
+                        handle.close()
+            return series.asarray()
+        except ValueError as exc:
+            if str(exc) != f"{tifffile.COMPRESSION.LZW!r} requires the 'imagecodecs' package":
+                raise
+            pixels = _read_lzw_plane(tif, series, info)
+            if pixels is None:
+                raise
+            return pixels
 
 
 def tiff_plane(image, info, channel, plane):
@@ -277,6 +297,51 @@ def fit_image_size(width, height, maximum):
     return max(1, round(width * factor)), max(1, round(height * factor))
 
 
+def _area_overview(raw, size, dtype):
+    """Average overlapping source cells on one grid, rounding only the final result."""
+    height, width = raw.shape
+    dw, dh = size
+    pixels = np.empty((dh, dw), dtype=dtype)
+    # Scale edges to integer units. An input cell spans dw by dh, an output
+    # cell spans width by height. All bands use these same global boundaries.
+    left, cut = np.divmod(np.arange(dw, dtype=np.int64) * width, dw)
+    # Bound the working arrays, including conversion of interleaved or
+    # non-native samples and the split column contributions, to a row band.
+    rows = max(1, _DISPLAY_BAND_BYTES // (8 * (width + 3 * dw)))
+    total = np.zeros(dw, np.float64)
+    for top in range(0, height, rows):
+        bottom = min(top + rows, height)
+        source = raw[top:bottom]
+        # Initially assign each split column to the right-hand cell, then
+        # move the fraction before its left edge back to the preceding cell.
+        band = np.add.reduceat(source, left, axis=1, dtype=np.float64)
+        band *= dw
+        if width % dw:
+            shared = source[:, left] * cut
+            band -= shared
+            band[:, :-1] += shared[:, 1:]
+            del shared
+
+        # Carry a partially accumulated output row across band boundaries.
+        start = top * dh
+        while start < bottom * dh:
+            out = start // height
+            stop = min((out + 1) * height, bottom * dh)
+            first, skip = divmod(start, dh)
+            last, tail = divmod(stop, dh)
+            total += band[first - top:last - top].sum(axis=0) * dh
+            if skip:
+                total -= band[first - top] * skip
+            if tail:
+                total += band[last - top] * tail
+            if stop == (out + 1) * height:
+                pixels[out] = np.rint(total / (height * width))
+                total.fill(0)
+            start = stop
+        del band
+    return pixels
+
+
 def _display_pixels(raw, size, *, binary=False):
     """Render one rectangle, keeping the native dtype and the mask values."""
     height, width = raw.shape
@@ -291,22 +356,7 @@ def _display_pixels(raw, size, *, binary=False):
         y = np.arange(dh, dtype=np.int64) * height // dh
         return np.asarray(raw[np.ix_(y, x)], dtype=dtype, order='C')
 
-    import cv2
-    try:
-        if raw.dtype == dtype and raw.strides[1] == dtype.itemsize and raw.strides[0] > 0:
-            return cv2.resize(raw, size, interpolation=cv2.INTER_AREA)
-
-        # Bound the contiguous scratch storage for interleaved channels and
-        # non-native byte order to a row band.
-        pixels = np.empty((dh, dw), dtype=dtype)
-        rows = max(1, 4_000_000 * dh // (width * height))
-        for top in range(0, dh, rows):
-            bottom = min(dh, top + rows)
-            band = np.ascontiguousarray(raw[top * height // dh:bottom * height // dh], dtype=dtype)
-            cv2.resize(band, (dw, bottom - top), dst=pixels[top:bottom], interpolation=cv2.INTER_AREA)
-        return pixels
-    except cv2.error as error:
-        raise ValueError(str(error)) from error
+    return _area_overview(raw, size, dtype)
 
 
 def read_tiff_overview(path, channel, plane, maximum):

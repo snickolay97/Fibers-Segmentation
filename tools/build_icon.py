@@ -9,7 +9,7 @@ from src.desktop.qt import QtCore, QtGui, QtWidgets
 
 def build():
     # Keep a reference to the Qt application while painting the SVG.
-    application = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    _application = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     try:
         from PyQt6.QtSvg import QSvgRenderer
     except ImportError:

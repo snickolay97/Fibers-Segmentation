@@ -16,16 +16,18 @@ from src.object_classes import OBJECT_CLASS_CATALOG, CLASS_CATALOG_VERSION
 from src.partition_geometry import checked_imwrite, png_shape
 from src.tile_edits import tile_artifact_path, tile_edit_signature
 from .i18n import tr, register_translations
-from .label_database import LabelDatabase
+from .label_database import LabelDatabase, bind_initial_labels
 from .mask_connection import component_count
-from .object_corrections import _check_child_masks, _replacement
+from .object_corrections import _check_child_masks, _replacement, write_manual_layer
 from .object_labels import _measurement, _load_document, object_key
-from .object_merging import exact_objects
+from .object_merging import exact_objects, verified_locations
 from .project import atomic_json, timestamp
 from .source_options import measurement_matches_preparation, source_options
-from .storage_names import next_measurement_path
+from .storage_names import filesystem_path, next_measurement_path
 
+_DISPUTED = 'A reviewed mask overlaps an unresolved crossing. Resolve the crossing before publishing.'
 register_translations({
+    _DISPUTED: 'Проверенная маска перекрывает спорное пересечение. Устраните пересечение перед публикацией.',
     'Publish training masks from an active native tile. Source TIFF annotations can be exported for training.':
         'Публикуйте маски активного native-тайла. Разметку исходного TIFF можно экспортировать для обучения.',
     'Confirm at least one training object before publication.': 'Перед публикацией подтвердите хотя бы один обучающий объект.',
@@ -39,11 +41,13 @@ register_translations({
         'Маска «{name}» должна быть одной связной областью в допустимых границах и вне исключённых пикселей.',
     'Mask {name} touches or overlaps another object. Leave at least one pixel between objects, including diagonally.':
         'Маска «{name}» касается другого объекта или перекрывает его. Оставьте зазор хотя бы в один пиксель, в том числе по диагонали.',
+}, hebrew={
+    _DISPUTED: 'מסכה שנבדקה חופפת להצטלבות שלא נפתרה. יש לפתור את ההצטלבות לפני הפרסום.',
 })
 
 
 def _read(path, flag):
-    result = cv2.imdecode(np.frombuffer(Path(path).read_bytes(), np.uint8), flag)
+    result = cv2.imdecode(np.frombuffer(filesystem_path(path).read_bytes(), np.uint8), flag)
     if result is None:
         raise ValueError(tr('Mask and tile dimensions do not match.'))
     return result
@@ -51,7 +55,8 @@ def _read(path, flag):
 
 def measurement_ready(obj):
     """Both reviews are required, including after a change to a confirmed mask."""
-    return obj['reviewed'] and obj['shape_reviewed'] and obj['class_id'] is not None
+    return (obj['reviewed'] and obj['shape_reviewed'] and obj['class_id'] is not None
+            and not obj.get('ambiguous_crossing'))
 
 
 def validate_publication(project, dataset_id, tile_name, session, expected_signature=None):
@@ -80,6 +85,7 @@ def _verify_dataset(dataset):
 def _process_publication(project, dataset_id, tile_name, session, expected_signature, progress, cancelled, *, check_only):
     session.require_current_draft()
     from . import service
+    from .training_annotations import excluded_crossings
     from .segmentation_measurements import (
         annotation_origin, archive_measurement_input, archive_sam_proposal, commit_measurement, file_sha256,
         publication_batches, publication_inputs, publication_relations, record_lineage)
@@ -145,8 +151,8 @@ def _process_publication(project, dataset_id, tile_name, session, expected_signa
         if not service.results_are_current(dataset):
             raise ValueError(tr('Existing measurements are stale. Recalculate or restore the matching active tile version before publication.'))
         output, source, fields, rows, indexed, identity = _measurement(dataset)
-        labels = _load_document(output, indexed, identity)['labels']
-        old_run = json.loads((output/'measurement_run.json').read_text(encoding='utf8'))
+        labels = _load_document(output, indexed, identity, project=project)['labels']
+        old_run = json.loads(filesystem_path(output/'measurement_run.json').read_text(encoding='utf8'))
         if not measurement_matches_preparation(dataset, old_run):
             raise ValueError(tr('Existing measurements are stale. Recalculate or restore the matching active tile version before publication.'))
         previous = {k:deepcopy(dataset.get(k)) for k in ('results_dir','last_csv','measurement_signature','objects','measured_at')}
@@ -175,6 +181,7 @@ def _process_publication(project, dataset_id, tile_name, session, expected_signa
                   for obj in selected}
     replaced_ids = set().union(*source_ids.values())
     local_masks = {}
+    disputed = excluded_crossings(session)
     for obj in selected:
         mask = np.asarray(obj['mask'], dtype=bool)
         if type(obj['class_id']) is not int or obj['class_id'] not in range(6):
@@ -183,6 +190,8 @@ def _process_publication(project, dataset_id, tile_name, session, expected_signa
                 or np.any(mask & (~session.valid | session.ignore))):
             raise ValueError(tr('Mask {name} must be a single connected region inside the valid area and outside ignored pixels.',
                                 name=session.object_display_name(obj['id'])))
+        if np.any(mask & disputed):
+            raise ValueError(tr(_DISPUTED))
         local_masks[obj['id']] = mask
     occupancy = np.zeros(image.shape, np.uint8)
     for old in old_objects:
@@ -243,16 +252,17 @@ def _process_publication(project, dataset_id, tile_name, session, expected_signa
             Manual_Class_ID=definition['id'], Manual_Class=definition['key'], Reviewed=True,
             updated_at=timestamp(), training_annotation_id=obj['id'])
     target = next_measurement_path(project, dataset)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='.training_measurement_', dir=target.parent) as temporary:
+    # Keep the version reference portable. Only physical I/O needs the Win32 prefix.
+    filesystem_path(target.parent).mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.training_measurement_', dir=filesystem_path(target.parent)) as temporary:
         staged = Path(temporary)/'measurement'; staged.mkdir()
         verification = staged/'verification_masks'
         if previous:
             def copy_checked(source_file, target_file):
                 service._check_cancel(cancelled)
                 return shutil.copy2(source_file, target_file)
-            shutil.copytree(output/'verification_masks', verification, copy_function=copy_checked)
-            locations = json.loads((verification/'object_locations.json').read_text(encoding='utf8'))
+            shutil.copytree(filesystem_path(output/'verification_masks'), verification, copy_function=copy_checked)
+            locations = verified_locations(dataset, base=verification)
             locations['objects'] = [entry for entry in locations['objects']
                                     if not (entry['tile_name'] == tile_name and entry['object_id'] in replaced_ids)]
         else:
@@ -263,10 +273,10 @@ def _process_publication(project, dataset_id, tile_name, session, expected_signa
             relative = Path('object_locations')/tile_name/f'obj_{ident:03d}.png'
             (verification/relative).parent.mkdir(parents=True, exist_ok=True)
             checked_imwrite(verification/relative, replacement['mask'])
-            manual = relative.with_name(f'obj_{ident:03d}_manual.png')
-            checked_imwrite(verification/manual, replacement['manual'])
-            locations['objects'].append(dict(tile_name=tile_name, object_id=ident, origin_xy=replacement['origin'],
-                tile_shape=list(image.shape), mask=relative.as_posix(), manual_added_mask=manual.as_posix(), measurement_space='source_pixels'))
+            entry = dict(tile_name=tile_name, object_id=ident, origin_xy=replacement['origin'],
+                         tile_shape=list(image.shape), mask=relative.as_posix(), measurement_space='source_pixels')
+            write_manual_layer(verification, entry, replacement['manual'])
+            locations['objects'].append(entry)
             review = verification/tile_name; review.mkdir(exist_ok=True)
             checked_imwrite(review/f'obj_{ident:03d}_Unknown.png', replacement['gray'])
         _check_child_masks(new_rows, locations, records, verification, cancelled)
@@ -278,7 +288,7 @@ def _process_publication(project, dataset_id, tile_name, session, expected_signa
         for ident, object_id in mapping.items():
             links[ident] = dict(tile_name=tile_name, object_id=object_id, annotation_id=session.id)
         run = dict(old_run, operation='publish_training_annotations', time=timestamp(), parent_measurement=previous,
-                   training_annotation_links=links, contains_manual_mask_edits=True,
+                   training_annotation_links=links, contains_manual_mask_edits=True, manual_labels_storage='sqlite',
                    training_annotation=dict(id=session.id, image_fingerprint=session.image_fingerprint, context=deepcopy(session.context),
                        replacement_events=replacement_events,
                        objects=[{k:deepcopy(v) for k,v in obj.items() if k != 'mask'} for obj in selected]))
@@ -306,6 +316,7 @@ def _process_publication(project, dataset_id, tile_name, session, expected_signa
             variant='active', image_sha256=native_hash, validity_sha256=validity_hash)
         from .provenance import runtime_provenance
         run['runtime'] = runtime_provenance()
+        bind_initial_labels(run, new_labels)
         signature = service.fingerprint(run)
         atomic_json(staged/'measurement_run.json', run)
         identity = dict(dataset_id=dataset_id, measurement_signature=signature, measurement_reference=dataset_id+':'+signature,
@@ -330,5 +341,6 @@ def _process_publication(project, dataset_id, tile_name, session, expected_signa
                        objects=len(new_rows), measured_at=run['time'], results_current=True, status='completed')
         session.require_current_draft()
         commit_measurement(project, dataset, updates, 'publish_training_annotations',
-                           dict(annotation_id=session.id, tile_name=tile_name, objects=mapping), staged=staged, target=target)
+                           dict(annotation_id=session.id, tile_name=tile_name, objects=mapping),
+                           staged=staged, target=filesystem_path(target))
     return summary

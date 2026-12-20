@@ -10,7 +10,7 @@ from .i18n import register_translations, tr
 from .image_controls import size_action, tool_icon
 from .image_levels import display_image, grayscale_image
 from .input_safety import install_parameter_wheel_guard
-from . import roi_text  # Register the shared region action.
+from . import roi_text as roi_text  # Register the shared region action.
 from .qt import QtCore, QtGui, QtWidgets, Signal
 from .widgets import ImageViewer, image_pool
 

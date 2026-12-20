@@ -2,7 +2,7 @@
 import cv2
 import numpy as np
 
-from . import segmentation_ui_text
+from . import segmentation_ui_text as segmentation_ui_text  # Register split validation messages.
 from .i18n import tr
 from .mask_connection import footprint
 

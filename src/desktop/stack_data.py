@@ -4,12 +4,12 @@ from dataclasses import dataclass, replace
 import hashlib
 import math
 from pathlib import Path
-from xml.etree import ElementTree
 
 import numpy as np
 import tifffile
 
 from src.app_settings import PipelineCancelled
+from src.ome_metadata import read_ome
 from src.stack_settings import STACK_DEFAULTS as D
 from src.tiff_calibration import read_calibration
 from .file_revision import file_revision
@@ -93,15 +93,14 @@ def check_source(series, cancelled):
 
 
 def _ome_images(tif):
-    if not tif.ome_metadata:
-        return []
     try:
-        root = ElementTree.fromstring(tif.ome_metadata)
-    except ElementTree.ParseError as exc:
+        root = read_ome(tif)
+    except ValueError as exc:
         raise StackError('metadata') from exc
-    if (not root.tag.startswith(('{http://www.openmicroscopy.org/Schemas/OME/',
-                                 '{https://www.openmicroscopy.org/Schemas/OME/'))
-            or any(item.text != root.get('UUID') for item in root.findall('.//{*}TiffData/{*}UUID'))):
+    if root is None:
+        return []
+    if not root.tag.startswith(('{http://www.openmicroscopy.org/Schemas/OME/',
+                                '{https://www.openmicroscopy.org/Schemas/OME/')):
         raise StackError('metadata')
     images = root.findall('./{*}Image/{*}Pixels')
     if not images or len(images) != len(tif.series):
@@ -267,6 +266,7 @@ def read_stack(series, selection=Selection(), *, cancelled=None, progress=None, 
         # Last axis permits in-place partition without another full stack copy.
         stack = np.empty((*values.shape, len(indices)), dtype=series.dtype)
     with tifffile.TiffFile(series.path, _multifile=False) as tif:
+        _ome_images(tif)
         source = tif.series[series.index]
         if (source.axes != series.axes or source.shape != series.shape
                 or np.dtype(source.dtype).name != series.dtype):

@@ -1363,8 +1363,20 @@ class CsvTable(QtWidgets.QWidget):
     def load_csv(self, filename):
         with open(filename, encoding='utf-8-sig', newline='') as handle:
             reader = csv.DictReader(handle)
-            self._source_headers = reader.fieldnames or []
-            self._source_rows = list(reader)
+            self.set_csv_rows(filename, reader.fieldnames or [], list(reader))
+
+    def load_measurement(self, dataset, *, historical=False):
+        """Read the exact bytes verified against the measurement record."""
+        from .service import CSV_CHANGED, read_results
+        headers, rows = read_results(dataset, allow_historical=historical)
+        if not headers:
+            self.clear()
+            raise ValueError(tr(CSV_CHANGED))
+        self.set_csv_rows(dataset['last_csv'], headers, rows)
+
+    def set_csv_rows(self, filename, headers, rows):
+        self._source_headers = list(headers)
+        self._source_rows = list(rows)
         self.headers = list(self._source_headers)
         self.rows = [dict(row) for row in self._source_rows]
         self._manual_enabled = 'Manual_Class' in self.headers

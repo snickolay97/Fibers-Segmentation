@@ -6,7 +6,7 @@ from pathlib import Path
 # Initialize OpenCV's native DLLs before Qt and background image decoders.
 # On Windows, a fresh GUI process can otherwise fail its first late cv2 import.
 if os.name == 'nt':
-    import cv2
+    import cv2  # noqa: F401 - Preserve the native DLL load order.
 
 try:
     # Keep all widgets and signal declarations on one binding. Downstream

@@ -7,7 +7,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import cv2
 import numpy as np
 
 from src.block3_feature_extractor import TopologicalFeatureExtractor

@@ -91,6 +91,7 @@ class TrainingGestureTests(unittest.TestCase):
     def test_class_color_remains_distinguishable_for_selected_objects(self):
         editor = self.editor
         ident = editor.create_contour([(10, 11), (18, 11), (18, 19), (10, 19)])
+        self.assertEqual(editor.session.selected_id, ident)
         unclassified = tuple(annotation_overlay(editor.session, None)[14, 14, :3])
         colors = set()
         for class_id in (0, 1, 2, 3, 4, 5):

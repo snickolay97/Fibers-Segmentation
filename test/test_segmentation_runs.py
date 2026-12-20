@@ -242,6 +242,32 @@ class SegmentationRunTests(unittest.TestCase):
         self.assertEqual(self.run_cli('activate', '--run', second.name, '--reviewed')['run'], second.name)
         self.assertEqual(self.base.read_bytes(), b'original baseline')
 
+    def test_activation_checks_paired_validation_evidence_and_strict_booleans(self):
+        path = self.published()
+        with patch.object(comparison, '_predictor', return_value=lambda row, image, points: image > 0):
+            result = self.run_cli('compare', '--run', path.name, '--device', 'cpu')
+        self.assertIs(result['eligible_for_review'], True)
+        report = Path(result['report'])
+        original = runs.read_json(report)
+        broken = runs.read_json(report)
+        broken['rows'][0]['candidate']['false_negative_pixels'] = 1
+        for key, value in (
+                ('eligible_for_review', 'false'), ('eligible_for_review', 1), ('split', 'test'),
+                ('split_mode', 'within_source_demo'), ('policy', {}), ('reference_run', path.name),
+                ('snapshot_sha256', ''), ('reference_sha256', ''), ('independent_groups', 10),
+                ('rows', []), ('rows', [{**original['rows'][0], 'group': 'training'}, *original['rows'][1:]]),
+                ('rows', broken['rows']), ('groups', {}), ('macro', {}), ('run', 'Run_099')):
+            with self.subTest(field=key, value=value):
+                atomic_json(report, {**original, key: value})
+                with self.assertRaisesRegex(ValueError, 'independent comparison'):
+                    runs.activate(self.root, path.name, reviewed=True)
+        atomic_json(report, original)
+        for reviewed, experimental in (('false', False), (True, 'false')):
+            with self.assertRaisesRegex(ValueError, 'Explicit review'):
+                runs.activate(self.root, path.name, reviewed=reviewed, experimental=experimental)
+        self.assertIsNone(runs.selected_model(self.root))
+        self.assertEqual(runs.activate(self.root, path.name, reviewed=True)['run'], path.name)
+
     def test_invalid_replay_and_tampered_run_spec_fail_without_new_run(self):
         old = self.published()
         missing = self.make_snapshot('missing', {'new':'train','east':'validation','reserved':'test'})

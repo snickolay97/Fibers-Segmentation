@@ -1,5 +1,4 @@
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -35,9 +34,9 @@ class WorkerProtocolTests(unittest.TestCase):
         path.write_text(json.dumps(dict(project_path=self.project.path, **request)), encoding='utf-8')
         if cancelled:
             Path(str(path)+'.cancel').touch()
-        process = subprocess.run([sys.executable, '-B', '-u', '-m', 'src.desktop.worker', '--request', str(path)],
-                                 cwd=Path(__file__).resolve().parents[1], capture_output=True,
-                                 encoding='utf-8', timeout=40)
+        process = subprocess.run(  # noqa: S603 - The real worker protocol uses a fixed module and a temporary request file.
+            [sys.executable, '-B', '-u', '-m', 'src.desktop.worker', '--request', str(path)],
+            cwd=Path(__file__).resolve().parents[1], capture_output=True, encoding='utf-8', timeout=40)
         events = [json.loads(line) for line in process.stdout.splitlines() if line.strip()]
         self.assertTrue(Path(str(path)+'.events.json').is_file())
         return process, events
@@ -69,7 +68,7 @@ class WorkerProtocolTests(unittest.TestCase):
         self.assertEqual(process.returncode, 0, process.stderr + process.stdout)
         self.assertEqual(events[-1]['summary']['added'], 1)
         loaded = Project.load(self.project.path)
-        imported = next(item for item in loaded.sources if item['original_path'] == str(source))
+        imported = next(item for item in loaded.sources if Path(item['original_path']) == source)
         self.assertEqual(Path(imported['path']).read_bytes(), source.read_bytes())
         self.assertIn(Path(loaded.workspace) / 'sources', Path(imported['path']).parents)
 

@@ -1,13 +1,13 @@
 import csv
 import json
 from pathlib import Path
-import tempfile
 import unittest
 
 import numpy as np
 from PIL import Image
 import tifffile
 
+from tools.test_workspace import TemporaryWorkspace
 from src.app_settings import PipelineCancelled, PipelineSettings
 from src.block2_slicer import SmartSlicer
 from src.desktop.project import Project
@@ -19,7 +19,7 @@ from src.desktop.training_editor import read_annotation_region
 
 class TrainingDatasetExportTests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
+        temporary = TemporaryWorkspace()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.native = np.arange(32*80, dtype=np.uint16).reshape(32, 80) * 19

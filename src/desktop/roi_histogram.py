@@ -4,7 +4,7 @@ import numpy as np
 from .help import image_help_button, install_image_help
 from .i18n import get_language, tr
 from .qt import QtCore, QtGui, QtWidgets
-from . import roi_text  # Register the controls for standalone use.
+from . import roi_text as roi_text  # Register the controls for standalone use.
 
 _RECT = QtCore.QRectF
 _ALIGN = QtCore.Qt.AlignmentFlag

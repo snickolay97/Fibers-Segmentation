@@ -6,18 +6,18 @@ from pathlib import Path
 
 import numpy as np
 
-from . import mask_correction_text, segmentation_text
+# Register mask tools and review actions.
+from . import mask_correction_text as mask_correction_text, segmentation_text as segmentation_text
 from .help import attach_help
 from .i18n import register_translations, tr
 from .image_comparison import add_comparison
 from .image_controls import size_action, tool_icon
 from .image_ruler import tile_ruler_scale
-from .object_merging import exact_objects
+from .object_merging import UNVERIFIED_MANUAL, exact_objects
 from .qt import QtCore, QtGui, QtWidgets, Signal
 from .result_tile import resolve_tile_image
 from .widgets import ImageViewer, image_pool
 from src.object_classes import OBJECT_CLASS_CATALOG
-from src.partition_geometry import dataset_path
 from src.tile_edits import tile_artifact_path
 
 
@@ -46,7 +46,8 @@ class _MasksTask(QtCore.QRunnable):
 
     def run(self):
         try:
-            self.signals.ready.emit(self.token, exact_objects(self.dataset, self.tile, self.rows), '')
+            objects = exact_objects(self.dataset, self.tile, self.rows, allow_unverified_manual=True)
+            self.signals.ready.emit(self.token, objects, '')
         except Exception as error:
             self.signals.ready.emit(self.token, [], str(error))
 
@@ -476,6 +477,7 @@ class SegmentationReview(QtWidgets.QWidget):
         self._preview_signature = signature
         self.objects_view._cancel_click()
         self._native = False
+        self._unverified_manual = False
         self._objects = []
         with QtCore.QSignalBlocker(self.list):
             self.list.clear()
@@ -523,6 +525,7 @@ class SegmentationReview(QtWidgets.QWidget):
         self._tasks.pop(token, None)
         if token != self._token: return
         self._objects = objects
+        self._unverified_manual = any(not obj.get('manual_verified', True) for obj in objects)
         self.list.blockSignals(True)
         for obj in objects:
             ident, area = int(obj['row']['Object_ID']), float(obj['row']['Area'])
@@ -606,7 +609,9 @@ class SegmentationReview(QtWidgets.QWidget):
         self.class_colors.setEnabled(overlay and bool(self._objects))
         if not self._objects:
             return
-        if not overlay:
+        if self._unverified_manual:
+            self.status.setText(tr(UNVERIFIED_MANUAL))
+        elif not overlay:
             self.status.setText(tr('Open Masks to select objects on the image.'))
         elif len(self._pending_ids) == 1:
             self.status.setText(tr('Selected object #{id}', id=self._pending_ids[0]))
@@ -619,7 +624,7 @@ class SegmentationReview(QtWidgets.QWidget):
         if not hasattr(self,'undo_button'):
             return
         masks = self.object_panels.currentIndex() == 0
-        editable = masks and self._current and not self._busy
+        editable = masks and self._current and not self._busy and not self._unverified_manual
         ready = bool(editable and self._native and self.record
                      and self.objects_view._pixmap_item is not None and not self.objects_view._loading)
         self.draw_button.setEnabled(ready)

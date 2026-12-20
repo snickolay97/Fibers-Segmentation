@@ -23,7 +23,7 @@ from .image_polygon import contour_geometry
 from .qt import QtCore, QtGui, QtWidgets, Signal
 from .storage_names import filesystem_path
 from .widgets import ImageViewer, image_pool
-from . import wall_review_text  # Register translations for the dialog and errors.
+from . import wall_review_text as wall_review_text  # Register translations for the dialog and errors.
 
 
 def review_context(project, dataset):

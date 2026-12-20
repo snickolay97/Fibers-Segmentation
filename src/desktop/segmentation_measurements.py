@@ -12,8 +12,9 @@ import numpy as np
 from src.partition_geometry import checked_imwrite, dataset_path
 from .i18n import register_translations, tr
 from .object_labels import _measurement, _load_document, object_key
-from .object_merging import exact_objects
+from .object_merging import decode_locations, exact_objects, read_exact_masks
 from .project import atomic_json
+from .storage_names import filesystem_path
 
 
 _BAD = 'The measurement feedback reference no longer matches its saved pixels or version.'
@@ -32,7 +33,7 @@ register_translations({
 
 def file_sha256(path):
     digest = hashlib.sha256()
-    with Path(path).open('rb') as handle:
+    with filesystem_path(path).open('rb') as handle:
         for block in iter(lambda: handle.read(1024 * 1024), b''):
             digest.update(block)
     return digest.hexdigest()
@@ -78,7 +79,7 @@ def _replay_input(folder, archive):
         if key not in archive:
             continue
         path = dataset_path(folder, archive[key]['path'])
-        raw = path.read_bytes()
+        raw = filesystem_path(path).read_bytes()
         if hashlib.sha256(raw).hexdigest() != archive[key]['sha256']:
             raise ValueError(tr(_BAD))
         if key == 'image' and archive['decoding'] == 'native':
@@ -97,7 +98,7 @@ def _load_run(project, folder, signature, dataset_id):
     folder = Path(folder).resolve()
     if (Path(project.workspace)/'measurements').resolve() not in folder.parents:
         raise ValueError(tr(_BAD))
-    doc = json.loads((folder/'measurement_run.json').read_text(encoding='utf8'))
+    doc = json.loads(filesystem_path(folder/'measurement_run.json').read_text(encoding='utf8'))
     if doc.get('dataset_id') != dataset_id or fingerprint(doc) != signature:
         raise ValueError(tr(_BAD))
     if doc.get('object_locations_sha256') and file_sha256(
@@ -146,7 +147,8 @@ def _verified_crop(project, ref):
         raise ValueError(tr(_BAD))
     if doc.get('csv_sha256') and doc['csv_sha256'] != ref['csv_sha256']:
         raise ValueError(tr(_BAD))
-    locations = json.loads((folder/'verification_masks'/'object_locations.json').read_text(encoding='utf8'))
+    base = folder/'verification_masks'
+    locations = decode_locations(filesystem_path(base/'object_locations.json').read_bytes(), doc)
     matches = [entry for entry in locations['objects'] if
                entry['object_id'] == ref['object_id'] and entry['tile_name'] == ref['tile_name']]
     if len(matches) != 1 or any(matches[0][key] != ref[key] for key in
@@ -163,14 +165,10 @@ def _verified_crop(project, ref):
                    ('input_image_sha256', 'input_validity_sha256', 'input_region_fingerprint', 'sam_proposal'))
             or (trusted and entry.get('mask_sha256') not in (None,ref['mask_sha256']))):
         raise ValueError(tr(_BAD))
-    data = dataset_path(folder/'verification_masks', ref['mask']).read_bytes()
-    if hashlib.sha256(data).hexdigest() != ref['mask_sha256']:
+    mask, _, digest = read_exact_masks(base, entry)
+    if digest != ref['mask_sha256']:
         raise ValueError(tr(_BAD))
-    pixels = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
-    if (pixels is None or pixels.dtype != np.uint8 or pixels.ndim != 2
-            or not np.isin(pixels, [0, 255]).all() or not pixels.any()):
-        raise ValueError(tr(_BAD))
-    return pixels != 0
+    return mask
 
 
 def _in_region(mask, origin, bounds):
@@ -395,6 +393,7 @@ def record_lineage(project, dataset, staged, run, tile, parent_objects, parent_l
         events.append(dict(relation=kind, inputs=before, outputs=after))
     atomic_json(path, manifest)
     run.update(segmentation_lineage=dict(schema_version=1, tile_name=tile, relations=events),
+               manual_added_hashes=True,
                object_locations_sha256=file_sha256(path), csv_sha256=file_sha256(staged/csv_name))
 
 
@@ -418,7 +417,7 @@ def import_measurement_masks(project, session):
     run = _load_run(project, folder, dataset['measurement_signature'], dataset['id'])
     if run.get('csv_sha256') not in (None, identity['csv_sha256']):
         raise ValueError(tr(_BAD))
-    labels = _load_document(folder, indexed, identity)['labels']
+    labels = _load_document(folder, indexed, identity, project=project)['labels']
     tile = context['tile_name']
     held = {(ref['measurement_signature'], ref['object_id']) for obj in session.objects.values()
             for ref in _refs(obj) if ref['tile_name']==tile and ref['dataset_id']==dataset['id']}
@@ -497,7 +496,7 @@ def replay_measurement_feedback(project, dataset_id, *, version=None, signature=
     _, _, _, rows, indexed, identity = _measurement(view, fresh=True)
     if identity['csv_sha256'] != run['csv_sha256']:
         raise ValueError(tr(_BAD))
-    labels = _load_document(folder, indexed, identity)['labels']
+    labels = _load_document(folder, indexed, identity, project=project)['labels']
     objects = {int(o['row']['Object_ID']):o for o in exact_objects(view, tile, rows)}
     native_input = _replay_input(folder, lineage.get('native_input'))
     events = []
@@ -531,7 +530,7 @@ def _legacy_replay(project, dataset, folder, sig, run):
     old_folder, _, _, old_rows, old_index, old_identity = _measurement(old, fresh=True)
     if old_identity['csv_sha256'] != operation['source_csv_sha256']:
         raise ValueError(tr(_BAD))
-    old_labels = _load_document(old_folder, old_index, old_identity)['labels']
+    old_labels = _load_document(old_folder, old_index, old_identity, project=project)['labels']
     orig = {int(o['row']['Object_ID']):o for o in exact_objects(old,tile,old_rows)}
     recorded = {}
     for item in operation['input_masks']:
@@ -544,7 +543,7 @@ def _legacy_replay(project, dataset, folder, sig, run):
     view = dict(dataset, results_dir=str(folder), last_csv=str(csv_path), measurement_signature=sig)
     _, _, _, rows, index, identity = _measurement(view, fresh=True)
     # Historical class labels can have been updated since publication.
-    labels = _load_document(folder, index, identity)['labels']
+    labels = _load_document(folder, index, identity, project=project)['labels']
     now = {int(o['row']['Object_ID']):o for o in exact_objects(view,tile,rows)}
     if operation.get('method') == 'separate_mask_edits':
         groups = [('revision',[n],[n]) for n in operation['changed_object_ids']]

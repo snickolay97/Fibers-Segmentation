@@ -2,7 +2,6 @@ import tempfile,unittest,json
 from pathlib import Path
 import numpy as np
 from PIL import Image,ImageChops
-from src import config
 from src.block2_slicer import SmartSlicer
 from src.search_animation import save_search_animation
 

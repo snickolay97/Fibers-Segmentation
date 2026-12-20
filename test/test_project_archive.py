@@ -3,7 +3,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import tempfile
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -13,6 +12,7 @@ import numpy as np
 import tifffile
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+from tools.test_workspace import TemporaryWorkspace, copy_workspace
 from src.app_settings import PipelineCancelled
 from src.desktop import service
 from src.desktop.main_window import MainWindow
@@ -30,7 +30,7 @@ class ProjectArchiveTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
+        temporary = TemporaryWorkspace()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
         self.source_root = self.root / 'source'
@@ -108,7 +108,7 @@ class ProjectArchiveTests(unittest.TestCase):
         with patch.object(ContentStore, '_link_file', side_effect=shutil.copyfile):
             saved = draft.save(self.project)
         standalone = self.root/'standalone'
-        shutil.copytree(saved, standalone)
+        copy_workspace(saved, standalone)
         with forbid_roots([self.source_root]) as attempts:
             imported = AnnotationSession.load(standalone)
             np.testing.assert_array_equal(imported.feedback_for_object(ident)['p0'], before)
@@ -169,8 +169,8 @@ class ProjectArchiveTests(unittest.TestCase):
         current = original.save(self.project)
         old = self.root/'old-format-project'
         restored = old/current.relative_to(self.source_root)
-        shutil.copytree(current, restored, ignore=shutil.ignore_patterns('feedback_masks'))
-        shutil.copytree(self.source_root/'segmentation_feedback', old/'segmentation_feedback')
+        copy_workspace(current, restored, ignore=shutil.ignore_patterns('feedback_masks'))
+        copy_workspace(self.source_root/'segmentation_feedback', old/'segmentation_feedback')
         feedback = json.loads((restored/'feedback.json').read_bytes())
         feedback['schema_version'] = 2
         data = json.dumps(feedback).encode('utf8')
@@ -319,7 +319,7 @@ class ProjectArchiveTests(unittest.TestCase):
     def test_open_archive_preserves_pending_relocation_and_refuses_external_source(self):
         dataset, _ = self.prepared_measurement()
         copied = self.root / 'copied'
-        shutil.copytree(self.source_root, copied)
+        copy_workspace(self.source_root, copied)
         save_project_archive(copied / 'project.json', self.archive)
         with forbid_roots([self.source_root, copied]) as attempts:
             path = restore_project_archive(self.archive, self.destination)

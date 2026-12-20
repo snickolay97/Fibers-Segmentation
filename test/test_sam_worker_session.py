@@ -226,8 +226,10 @@ class SamWorkerSessionTests(unittest.TestCase):
                 (directory / 'request.json').write_text('{}', encoding='utf-8')
                 np.savez(directory / 'input.npz', image=np.zeros((2, 2), np.uint8), valid=np.ones((2, 2), bool))
             commands = ''.join(json.dumps({'job_directory': str(directory)}) + '\n' for directory in jobs)
-            process = subprocess.run([sys.executable, '-B', '-m', 'src.desktop.sam_worker', '--session', str(jobs[0])],
-                                     input=commands, capture_output=True, text=True, encoding='utf-8', timeout=15)
+            process = subprocess.run(  # noqa: S603 - Fixed session executable and module, test jobs arrive on stdin.
+                [sys.executable, '-B', '-m', 'src.desktop.sam_worker', '--session', str(jobs[0])],
+                cwd=Path(__file__).resolve().parents[1], input=commands, capture_output=True,
+                text=True, encoding='utf-8', timeout=15)
             self.assertEqual(process.returncode, 0, process.stderr)
             events = [json.loads(line) for line in process.stdout.splitlines()]
             self.assertEqual([event['type'] for event in events], ['ready', 'complete', 'complete'])

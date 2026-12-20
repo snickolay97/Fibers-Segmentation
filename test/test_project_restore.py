@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 import shutil
 import sqlite3
-import tempfile
 import unittest
 
 import cv2
@@ -13,13 +12,14 @@ import tifffile
 
 from tools.verify_project_restore import (copy_tree, directories, external_active_locations,
                                           forbid_roots, manifest, mapped_document, verify_content)
+from tools.test_workspace import TemporaryWorkspace, copy_workspace
 from src.desktop.project import Project
 from src.desktop.training_annotations import AnnotationSession
 
 
 class ProjectRestoreTests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix='project_restore_')
+        temporary = TemporaryWorkspace(prefix='project_restore_')
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
 
@@ -77,7 +77,7 @@ class ProjectRestoreTests(unittest.TestCase):
         tifffile.imwrite(original / 'image.tif', np.ones((12, 12), np.uint8))
         project.sources = [dict(path=str(original / 'image.tif'))]
         project.save()
-        shutil.copytree(original, restored)
+        copy_workspace(original, restored)
         report = verify_content(restored, project.to_dict(), [original])
         self.assertTrue(report['portable_reopening_passed'])
         self.assertFalse(report['diagnostic_in_memory_remap'])
@@ -115,7 +115,7 @@ class ProjectRestoreTests(unittest.TestCase):
         for problem in ('intact', 'missing manifest', 'ambiguous manifest', 'missing mask'):
             with self.subTest(problem=problem):
                 copy_root = restored / problem
-                shutil.copytree(original, copy_root)
+                copy_workspace(original, copy_root)
                 restored_dataset = copy_root / dataset.relative_to(original)
                 coords = restored_dataset / coord_file
                 if problem == 'missing manifest':
@@ -143,7 +143,7 @@ class ProjectRestoreTests(unittest.TestCase):
         object_id = session.create_object(mask=mask)
         saved = session.save(project)
         restored = self.root / 'restored_draft'
-        shutil.copytree(saved, restored)
+        copy_workspace(saved, restored)
         reopened = AnnotationSession.load(restored)
         np.testing.assert_array_equal(reopened.image, image)
         np.testing.assert_array_equal(reopened.objects[object_id]['mask'], mask)

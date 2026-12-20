@@ -8,7 +8,9 @@ import numpy as np
 from src.partition_geometry import dataset_path
 from src.tile_edits import tile_artifact_path
 from .i18n import tr, register_translations
+from .object_merging import decode_locations, read_exact_masks, verified_locations
 from .qt import QtCore, Signal
+from .storage_names import filesystem_path
 
 register_translations({
     'Highlight object': 'Подсветить объект',
@@ -43,7 +45,7 @@ class ObjectHighlightTask(QtCore.QRunnable):
 
 
 def _gray(path):
-    return cv2.imdecode(np.frombuffer(Path(path).read_bytes(), dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
+    return cv2.imdecode(np.frombuffer(filesystem_path(path).read_bytes(), dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
 
 
 def resolve_object_highlight(dataset, row, record, space):
@@ -56,19 +58,23 @@ def resolve_object_highlight(dataset, row, record, space):
         return None
     base = Path(dataset['results_dir'])/'verification_masks'
     tile, object_id = str(row['Tile_Name']), int(row['Object_ID'])
-    manifest = base/'object_locations.json'
+    manifest = filesystem_path(base/'object_locations.json')
     if manifest.is_file():
-        data = json.loads(manifest.read_text(encoding='utf-8'))
-        entries = [r for r in data.get('objects', []) if r.get('tile_name') == tile and r.get('object_id') == object_id]
-        if data.get('schema_version') != 1 or len(entries) != 1:
+        try:
+            data = (verified_locations(dataset) if dataset.get('measurement_signature')
+                    else decode_locations(manifest.read_bytes(), {}))
+            entries = [r for r in data['objects'] if r.get('tile_name') == tile and r.get('object_id') == object_id]
+            if len(entries) != 1:
+                return None
+            entry = entries[0]
+            mask, _, _ = read_exact_masks(base, entry)
+        except (OSError, ValueError):
             return None
-        entry = entries[0]
-        mask = _gray(dataset_path(base, entry['mask']))
         origin = entry['origin_xy']
         height, width = entry['tile_shape']
-        if mask is None or len(origin) != 2 or not all(isinstance(v, int) for v in [*origin, height, width]):
+        if len(origin) != 2 or not all(type(v) is int for v in [*origin, height, width]):
             return None
-        if not mask.any() or abs(np.count_nonzero(mask) - float(row.get('Area', np.count_nonzero(mask)))) > .01:
+        if 'Area' in row and np.count_nonzero(mask) != float(row['Area']):
             return None
         ys, xs = np.nonzero(mask)
         if (height <= 0 or width <= 0 or origin[0]+xs.min() < 0 or origin[1]+ys.min() < 0
@@ -77,7 +83,12 @@ def resolve_object_highlight(dataset, row, record, space):
         coordinate_size = (width, height)
         if space == 'model' and entry['measurement_space'] == 'source_pixels':
             coordinate_size = tuple(record['transform']['padded_native_shape'][::-1])
-        return dict(mask=mask > 0, origin=origin, coordinate_size=coordinate_size, recovered=False)
+        return dict(mask=mask, origin=origin, coordinate_size=coordinate_size, recovered=False)
+    if dataset.get('measurement_signature'):
+        from .service import fingerprint
+        run = json.loads(filesystem_path(base.parent/'measurement_run.json').read_bytes())
+        if fingerprint(run) != dataset['measurement_signature'] or 'object_locations_sha256' in run:
+            return None
     # Older grayscale review crops preserve foreground intensities but discard
     # their position. Match those known pixels exactly; ignore synthetic zeros.
     files = sorted(dataset_path(base, tile).glob(f'obj_{object_id:03d}_*.png'))

@@ -1,4 +1,5 @@
 """Persistent local project state, independent of the Qt interface."""
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -8,10 +9,12 @@ import logging
 import os
 import sqlite3
 import stat
+import threading
 import uuid
 
 from .i18n import register_translations, tr
 from .segmentation_lock import OperationLock
+from .storage_names import filesystem_path
 
 register_translations({
     'The project file already exists. Open it or choose a different filename.':
@@ -60,8 +63,12 @@ def _json_bytes(text):
 def atomic_json(path, value, *, check=None, create=False):
     """Stage JSON beside its destination so readers see one complete version."""
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + '.tmp-' + uuid.uuid4().hex)
+    # Even an ordinary destination can acquire an overlong staging filename.
+    # Win32 counts UTF-16 code units, including the terminating NUL.
+    if os.name == 'nt' and len(os.path.abspath(temporary).encode('utf-16-le', 'surrogatepass')) >= 2 * 260:
+        path, temporary = filesystem_path(path), filesystem_path(temporary)
+    path.parent.mkdir(parents=True, exist_ok=True)
     try:
         text = json.dumps(value, ensure_ascii=False, indent=2)
         temporary.write_text(text, encoding='utf-8')
@@ -215,7 +222,20 @@ class Project:
         issues = inspect_settings(self.settings)
         if issues:
             raise SettingsValidationError(issues)
+        with self.write_guard():
+            self._publish()
+
+    @contextmanager
+    def write_guard(self):
+        """Keep related file changes and their JSON commit under one writer lock."""
         path = self._check_target()
+        owner = threading.get_ident()
+        if getattr(self, '_writer_thread', None) == owner:
+            # The enclosing operation owns this handle's lock. A second
+            # handle, including one on the same thread, must still acquire it.
+            self.require_current()
+            yield
+            return
         # The desktop retains the session lock while delegating jobs. A separate
         # short OS lock serializes all participating writers, including workers.
         lock = OperationLock(path.with_name('.' + path.name + '.write.lock'))
@@ -226,9 +246,11 @@ class Project:
         except RuntimeError as error:
             raise ValueError(tr('Another operation is saving this project. Try again.')) from error
         try:
+            self._writer_thread = owner
             self.require_current()
-            self._publish()
+            yield
         finally:
+            self._writer_thread = None
             lock.close()
 
     def _publish(self):
@@ -238,7 +260,7 @@ class Project:
         try:
             self._revision = atomic_json(self.path, document, check=self.require_current,
                                          create=self.revision is None)
-        except OSError:
+        except BaseException as error:
             # A failed acknowledgment can follow a successful replacement.
             # Accept only the complete, changed document we intended to write.
             if self.revision is None:
@@ -248,6 +270,11 @@ class Project:
             if digest == self.revision or self._check_target().read_bytes() != expected:
                 raise
             self._revision = digest
+            if not isinstance(error, OSError):
+                # An interrupt must propagate, but file rollback must know that
+                # the new manifest is already authoritative.
+                acknowledge_relocation_save(self, relocation)
+                raise
         acknowledge_relocation_save(self, relocation)
         # The JSON commit remains sufficient even if a derived index is locked,
         # corrupt, from a newer release, or cannot fit on the current disk.
@@ -282,7 +309,7 @@ class Project:
         self.history.append(event)
         try:
             self.save()
-        except Exception:
+        except BaseException:
             if self.revision == previous and self.history and self.history[-1] is event:
                 self.history.pop()
             raise

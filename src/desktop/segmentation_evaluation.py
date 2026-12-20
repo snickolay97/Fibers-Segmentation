@@ -4,6 +4,8 @@ from collections import defaultdict
 import numpy as np
 from scipy import ndimage as ndi
 
+from src.default_settings import SEGMENTATION_TRAINING_DEFAULTS
+
 
 def _mask(value, shape):
     value = np.asarray(value)
@@ -99,7 +101,7 @@ def _group_metrics(rows, group_key, seed, intervals):
     return groups, macro
 
 
-def summarize_pairs(rows, *, seed=42, independent=True):
+def summarize_pairs(rows, *, seed=SEGMENTATION_TRAINING_DEFAULTS['seed'], independent=True):
     """Report image-source and class strata alongside equal-weight independent-group means."""
     rows = list(rows)
     groups, macro = _group_metrics(rows,'group',seed,independent)

@@ -3,7 +3,6 @@ from copy import deepcopy
 import os
 from pathlib import Path
 import sys
-import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -11,6 +10,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 import numpy as np
 
+from tools.test_workspace import TemporaryWorkspace
 from src.desktop.project import Project
 from src.desktop.qt import QtCore, QtWidgets
 from src.desktop.sam_backend import SamError, SamResult
@@ -80,7 +80,7 @@ class SamSessionEditorTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix='sam_session_ui_')
+        temporary = TemporaryWorkspace(prefix='sam_session_ui_')
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.project = Project.create(self.root / 'project.json')

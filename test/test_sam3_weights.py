@@ -1,3 +1,4 @@
+import hashlib
 import sys
 import tempfile
 import unittest
@@ -22,6 +23,10 @@ class Sam3WeightInstallTests(unittest.TestCase):
         self.destination = Path(stack.enter_context(tempfile.TemporaryDirectory())) / "sam3"
         self.download = Mock()
         stack.enter_context(patch.object(sam3_weights, "FILES", self.manifest))
+        stack.enter_context(patch.object(sam3_weights, "CONTENT_SHA256", {
+            self.manifest["config.json"][1]: hashlib.sha256(b"hello\n").hexdigest(),
+            self.manifest["model.safetensors"][1]: hashlib.sha256(b"abc").hexdigest(),
+        }))
         stack.enter_context(patch.dict(sys.modules, {
             "huggingface_hub": SimpleNamespace(hf_hub_download=self.download),
             "filelock": SimpleNamespace(FileLock=nullcontext),

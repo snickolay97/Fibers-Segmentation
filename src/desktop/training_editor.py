@@ -13,8 +13,9 @@ from src.image_io import inspect_tiff, read_tiff_region, _processing_uint8
 from src.object_classes import OBJECT_CLASS_CATALOG
 from src.partition_geometry import png_shape
 from src.tile_edits import tile_artifact_path
-from . import training_text
-from . import segmentation_ui_text
+# Register editor and segmentation controls.
+from . import training_text as training_text
+from . import segmentation_ui_text as segmentation_ui_text
 from .annotation_effort_capture import AnnotationEffort
 from .training_annotations import MICROSCOPY_WORKFLOW
 from .training_publication import measurement_ready
@@ -2234,7 +2235,10 @@ class TrainingEditor(QtWidgets.QDialog):
             self.objects.clear()
             if self.session:
                 for ident,obj in self.session.objects.items():
-                    state = tr('Reviewed') if measurement_ready(obj) else tr('Shape reviewed') if obj.get('shape_reviewed') else tr('Draft')
+                    if obj.get('ambiguous_crossing'):
+                        state = tr('Exclude uncertain shape' if self.microscopy else 'Unresolved crossing')
+                    else:
+                        state = tr('Reviewed') if measurement_ready(obj) else tr('Shape reviewed') if obj.get('shape_reviewed') else tr('Draft')
                     class_name = self.classes.itemText(max(0, self.classes.findData(obj['class_id'])))
                     name = self.session.object_display_name(ident)
                     text = f'{name} · {state}' if self.microscopy else f'{name} · {class_name} · {state}'
@@ -2242,7 +2246,7 @@ class TrainingEditor(QtWidgets.QDialog):
                     item.setData(QtCore.Qt.ItemDataRole.UserRole, ident); self.objects.addItem(item)
                     if ident == selected: self.objects.setCurrentItem(item)
         obj = self.session.objects.get(selected) if self.session else None
-        for control in (self.shape_button,self.ambiguous,self.missed_button):
+        for control in (self.ambiguous,self.missed_button):
             control.setEnabled(obj is not None)
         self.merge_button.setEnabled(bool(obj and len(self.session.objects)>1))
         if self.guide:
@@ -2265,7 +2269,9 @@ class TrainingEditor(QtWidgets.QDialog):
             self.classes.setCurrentIndex(max(0, self.classes.findData(obj['class_id'] if obj else None)))
         with QtCore.QSignalBlocker(self.complete):
             self.complete.setChecked(self.session.complete if self.session else False)
-        self.confirm_button.setEnabled(bool(obj and obj['class_id'] is not None))
+        can_confirm = bool(obj and not obj.get('ambiguous_crossing'))
+        self.shape_button.setEnabled(can_confirm)
+        self.confirm_button.setEnabled(can_confirm and obj['class_id'] is not None)
         for button in (self.classes, self.rename_button, self.delete_button):
             button.setEnabled(obj is not None)
         self.save_button.setEnabled(self.session is not None)
@@ -2617,7 +2623,7 @@ class TrainingEditor(QtWidgets.QDialog):
 
     def _restore_settings(self, settings):
         from .project_relocation import resolve_project_path
-        from .sam_backend import SAM_PROFILES, has_sam3_bundle, installed_model_files, installed_worker_python
+        from .sam_backend import SAM_PROFILES, has_sam3_bundle, installed_model_files, restored_worker_python
         profile = settings.get('profile') or ['micro_sam',DEFAULTS['sam_profile']]
         checkpoint = resolve_project_path(self.project, settings.get('checkpoint') or '')
         if profile == ['sam3', 'sam3']:
@@ -2636,10 +2642,11 @@ class TrainingEditor(QtWidgets.QDialog):
         else:
             return
         self.device.setCurrentText(settings.get('device', DEFAULTS['sam_device']))
-        python = settings.get('python') or installed_worker_python(self.device.currentText(),profile=profile[1])
+        saved = resolve_project_path(self.project, settings.get('python') or '')
+        python = restored_worker_python(saved, self.device.currentText(), profile=profile[1])
         self.sam_checkpoint.setText(checkpoint)
-        for field,value in ((self.sam_python,python),(self.sam_decoder,settings.get('decoder'))):
-            field.setText(resolve_project_path(self.project,value or ''))
+        self.sam_python.setText(python or '')
+        self.sam_decoder.setText(resolve_project_path(self.project, settings.get('decoder') or ''))
         self.auto_preview.setChecked(settings.get('auto_preview',DEFAULTS['sam_auto_preview']) is True)
         installed = installed_model_files(profile[1],self.project.workspace)
         self._managed_checkpoint = installed['checkpoint'] if installed and installed['checkpoint']==self.sam_checkpoint.text() else None

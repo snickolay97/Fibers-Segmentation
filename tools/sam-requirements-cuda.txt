@@ -1,5 +1,5 @@
-# CUDA 12.8 worker for NVIDIA GPUs, including Blackwell (sm_120).
+# CUDA 13.0 worker for NVIDIA GPUs, including Blackwell (sm_120).
 # Install with install_sam.ps1; generic PyPI wheels are not the tested runtime.
-torch==2.7.1+cu128
-torchvision==0.22.1+cu128
+torch==2.14.1+cu130
+torchvision==0.29.1+cu130
 -r sam-requirements-common.txt

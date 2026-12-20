@@ -1,6 +1,5 @@
 """Verified, portable snapshots of a SoLoData project directory."""
 from contextlib import closing
-import csv
 import hashlib
 import json
 import os
@@ -12,15 +11,16 @@ from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
 from src.app_settings import PipelineCancelled
-from src.partition_geometry import dataset_path, png_shape, validate_dataset
+from src.partition_geometry import dataset_path, validate_dataset
 from src.tile_edits import tile_edit_signature
 from .dataset_trash import all_datasets
 from .i18n import register_translations, tr
 from .label_database import DATABASE_FILENAME, STORAGE_FILENAME, LabelDatabase
-from .object_labels import load_object_labels
+from .object_labels import _load_document, _measurement
+from .object_merging import exact_objects
 from .project import Project, is_unfinished_preparation
-from .project_relocation import DATASET_PATHS, PREVIEW_PATHS, resolve_project_path
-from .service import measurement_status
+from .project_relocation import DATASET_PATHS, PREVIEW_PATHS, pending_label_path, resolve_project_path
+from .service import _measurement_labels, measurement_status
 from .storage_names import filesystem_path
 
 
@@ -60,6 +60,9 @@ _TEXT = {
         'קובץ הפרויקט חסר או נמצא מחוץ לתיקיית הפרויקט. שחזרו או ייבאו אותו תחילה: {path}'),
     'Project file verification failed: {path}': (
         'Файл проекта не прошёл проверку: {path}', 'בדיקת קובץ הפרויקט נכשלה: {path}'),
+    'Check the mask index {path} and its images. Restore the complete measurement.': (
+        'Проверьте индекс масок {path} и связанные изображения. Восстановите версию измерения целиком.',
+        'בדקו את אינדקס המסכות {path} ואת התמונות המשויכות. שחזרו את גרסת המדידה המלאה.'),
     'The project files changed during archiving. Try again when the project is idle.': (
         'Файлы проекта изменились при архивации. Повторите операцию после завершения обработки.',
         'קובצי הפרויקט השתנו במהלך יצירת הארכיון. נסו שוב לאחר סיום העיבוד.'),
@@ -152,8 +155,10 @@ def _validate_locations(project):
         if value is None:
             return
         path = Path(value) if isinstance(value, str) else None
-        if (path is None or not path.is_absolute() or not path.resolve().is_relative_to(root)
-                or not (path.is_dir() if directory else path.is_file())):
+        # Resolving a stale absolute path can itself contact the former location.
+        if (path is None or not path.is_absolute() or not path.is_relative_to(root)
+                or '..' in path.parts or not path.resolve().is_relative_to(root)
+                or not (filesystem_path(path).is_dir() if directory else filesystem_path(path).is_file())):
             raise ValueError(tr(
                 'A project file is missing or outside the project. Restore or import it first: {path}', path=value))
 
@@ -165,6 +170,8 @@ def _validate_locations(project):
                 check(preview.get(key))
     for dataset in all_datasets(project):
         unfinished = is_unfinished_preparation(dataset)
+        if 'pending_labels' in dataset:
+            check(str(pending_label_path(project, dataset)), directory=True)
         for key in DATASET_PATHS:
             if unfinished and key in ('path', 'raw_path'):
                 continue
@@ -172,14 +179,14 @@ def _validate_locations(project):
                   directory=key in ('path', 'raw_path', 'labels_dir', 'results_dir'))
 
 
-def _validate_project(project, filenames, cancelled):
+def _validate_project(project, files, cancelled):
     """Check prepared data and current measurements through the normal readers."""
     from src.image_io import inspect_tiff
 
     root = Path(project.workspace)
     _validate_locations(project)
     # Read each authoritative store before a normal reader can recover a hot journal.
-    for name in filenames:
+    for name in files:
         leaf = Path(name).name
         if Path(name).parts[0] != 'measurements':
             continue
@@ -192,9 +199,16 @@ def _validate_project(project, filenames, cancelled):
                 if ([row[0] for row in db.execute('PRAGMA integrity_check')] != ['ok']
                         or db.execute('PRAGMA foreign_key_check').fetchone() is not None):
                     raise _failed(name)
-                store.validate(db)
+                db.execute('BEGIN')
+                store.checked_contents(db, project=project)
     for source in project.sources:
         _check_cancel(cancelled)
+        # Unpacking already checked these SHA-256 values against the extracted bytes.
+        # Also bind each source to the original import, when the project recorded it.
+        if 'sha256' in source:
+            relative = Path(source['path']).resolve().relative_to(root).as_posix()
+            if relative not in files or files[relative][2] != source['sha256']:
+                raise _failed(relative)
         inspect_tiff(source['path'])
     for dataset in all_datasets(project):
         _check_cancel(cancelled)
@@ -203,14 +217,16 @@ def _validate_project(project, filenames, cancelled):
                 if dataset.get(key):
                     validate_dataset(dataset[key], require_v3=False)
                     tile_edit_signature(dataset[key])
+        if 'pending_labels' in dataset:
+            _measurement_labels(project, dataset)
         if dataset.get('last_csv') or dataset.get('results_current'):
             csv_path = dataset.get('last_csv')
             # A prior algorithm does not invalidate a restorable historical archive.
             status = measurement_status(dataset)
-            if not csv_path or dataset.get('results_current') and status == 'stale':
+            if (not csv_path or not dataset.get('results_dir')
+                    or dataset.get('results_current') and status == 'stale'):
                 raise _failed(csv_path or dataset.get('results_dir'))
-            load_object_labels(dataset, current=status == 'current')
-            _validate_object_files(dataset, cancelled)
+            _validate_measurement_chain(project, dataset, cancelled)
     verify_segmentation_files(project, cancelled)
 
 
@@ -307,41 +323,71 @@ def verify_segmentation_files(project, cancelled=None):
     return report
 
 
-def _validate_object_files(dataset, cancelled):
-    measurement = Path(dataset['results_dir'])
-    verification = measurement / 'verification_masks'
+def _validate_measurement_chain(project, dataset, cancelled):
+    """Check the active table and the immutable parent bundles required by Undo."""
+    managed = Path(project.workspace) / 'measurements'
+    seen = set()
+    while True:
+        _check_cancel(cancelled)
+        run_path = Path(dataset['results_dir']) / 'measurement_run.json'
+        location = run_path.relative_to(project.workspace).as_posix()
+        if run_path in seen or not filesystem_path(run_path).is_file():
+            raise _failed(location)
+        seen.add(run_path)
+        measurement, _, fields, rows, indexed, identity = _measurement(dataset, fresh=True)
+        _load_document(measurement, indexed, identity, project=project)
+        run = json.loads(filesystem_path(run_path).read_bytes())
+        if run.get('dataset_id', dataset['id']) != dataset['id']:
+            raise _failed(location)
+        _validate_object_files(dataset, run, fields, rows, cancelled, root=project.workspace)
+        parent = run.get('parent_measurement')
+        if parent is None:
+            return
+        # Never read an absolute locator from the previous computer. The ZIP
+        # extraction tree is link-free, and both paths must map into this copy.
+        if not isinstance(parent, dict) or not all(
+                isinstance(parent.get(k), str) and parent[k]
+                for k in ('results_dir', 'last_csv', 'measurement_signature')):
+            raise _failed(location)
+        folder = Path(resolve_project_path(project, parent['results_dir']))
+        csv = Path(resolve_project_path(project, parent['last_csv']))
+        if managed not in folder.parents or csv.parent != folder or '..' in folder.parts:
+            raise _failed(location)
+        dataset = dict(id=identity['dataset_id'], results_dir=str(folder), last_csv=str(csv),
+                       measurement_signature=parent['measurement_signature'])
+
+
+def _validate_object_files(dataset, run, fields, rows, cancelled, *, root):
+    from PIL import Image
+
+    verification = Path(dataset['results_dir']) / 'verification_masks'
     index = verification / 'object_locations.json'
-    run_path = measurement / 'measurement_run.json'
-    run = json.loads(run_path.read_bytes()) if run_path.is_file() else {}
-    index_bytes = index.read_bytes() if index.is_file() else None
-    if index_bytes is None:
+    if filesystem_path(index).is_file():
+        try:
+            # Preserve older manual layers without inferring a new digest or
+            # allowing new versions to skip their required checksums.
+            exact_objects(dataset, None, rows, cancelled=cancelled, allow_unverified_manual=True)
+        except ValueError as error:
+            raise ValueError(tr('Check the mask index {path} and its images. Restore the complete measurement.',
+                                path=index.relative_to(root).as_posix())) from error
+    else:
         # Tile-edit provenance and exact object locations were introduced together.
         if ('object_locations_sha256' in run or 'tile_edit_signature' in run
-                or (verification / 'object_locations').exists()):
-            raise _failed(index)
-    elif ('object_locations_sha256' in run
-            and hashlib.sha256(index_bytes).hexdigest() != run['object_locations_sha256']):
-        raise _failed(index)
-    with Path(dataset['last_csv']).open(encoding='utf-8-sig', newline='') as stream:
-        reader = csv.DictReader(stream)
-        if index_bytes is None and 'Measurement_Space' not in (reader.fieldnames or []):
+                or filesystem_path(verification / 'object_locations').exists()):
+            raise _failed(index.relative_to(root).as_posix())
+        if 'Measurement_Space' not in fields:
             return  # Older measurements may also predate the current crop layout.
-        expected = {(row['Tile_Name'], int(row['Object_ID'])): row['Class_Name'] for row in reader}
-    for (tile, ident), class_name in expected.items():
+    for row in rows:
         _check_cancel(cancelled)
-        png_shape(dataset_path(verification, f'{tile}/obj_{ident:03d}_{class_name}.png'))
-    if index_bytes is None:
-        return  # The first native-space measurements saved crops without exact locations.
-    for entry in json.loads(index_bytes)['objects']:
-        _check_cancel(cancelled)
-        tile, ident = entry['tile_name'], entry['object_id']
-        if expected.pop((tile, ident), None) is None:
-            raise _failed(index)
-        png_shape(dataset_path(verification, entry['mask']))
-        if entry.get('manual_added_mask'):
-            png_shape(dataset_path(verification, entry['manual_added_mask']))
-    if expected:
-        raise _failed(index)
+        tile, ident, class_name = row['Tile_Name'], int(row['Object_ID']), row['Class_Name']
+        crop = dataset_path(verification, f'{tile}/obj_{ident:03d}_{class_name}.png')
+        try:
+            # Historical results may have only the crop. Check its PNG chunks
+            # and checksums without retaining another full-size pixel array.
+            with Image.open(filesystem_path(crop), formats=('PNG',)) as image:
+                image.verify()
+        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as error:
+            raise _failed(crop.relative_to(root).as_posix()) from error
 
 
 def _write_archive(source, project_name, archive_path, directories, files, progress, cancelled):
@@ -429,6 +475,10 @@ def _unpack_verified(archive_path, folder, progress, cancelled):
     _notify(progress, 'Checking project data…')
     project = Project.load(folder / project_name, recover_labels=False)
     _validate_project(project, files, cancelled)
+    # Only run normal recovery after all paths and hot journals were checked.
+    opened = Project.load(folder / project_name)
+    if getattr(opened, '_label_history_error', None):
+        raise ValueError(opened._label_history_error)
     _check_cancel(cancelled)
     return project_name, len(files)
 
@@ -473,7 +523,10 @@ def restore_project_archive(archive_path, destination, *, progress=None, cancell
     destination = Path(destination).resolve()
     _require_new(destination)
     with TemporaryDirectory(prefix='.solodata_restore_', dir=filesystem_path(destination.parent)) as temporary:
-        folder = destination.parent / Path(temporary).name / 'restored'
+        # Exercise paths at least as long as the final ones, accounting for
+        # the staging directory already present in the temporary path.
+        staging = destination.parent / Path(temporary).name
+        folder = staging / ('r' * max(8, len(destination.name) - len(staging.name) - 1))
         project_name, _ = _unpack_verified(archive_path, folder, progress, cancelled)
         if os.name == 'nt':
             filesystem_path(folder).rename(filesystem_path(destination))

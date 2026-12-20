@@ -4,6 +4,7 @@ from pathlib import Path
 from threading import Event
 
 from src.channel_composite import composite
+from .export_safety import require_new_export
 from .help import attach_help, image_help_button, install_image_help
 from .i18n import register_translations, tr
 from .image_controls import tool_icon
@@ -198,7 +199,8 @@ class ChannelCompositeDialog(QtWidgets.QDialog):
             return
         self._timer.stop()
         path, selected = QtWidgets.QFileDialog.getSaveFileName(
-            self, tr('Save full-resolution composite…'), Path(self.info['path']).stem + '_composite', ';;'.join(_FORMATS))
+            self, tr('Save full-resolution composite…'), Path(self.info['path']).stem + '_composite', ';;'.join(_FORMATS),
+            options=QtWidgets.QFileDialog.Option.DontConfirmOverwrite)
         if not path:
             if self._pending:
                 self._timer.start()
@@ -206,9 +208,10 @@ class ChannelCompositeDialog(QtWidgets.QDialog):
         destination = Path(path)
         if not destination.suffix:
             destination = destination.with_suffix(_FORMATS.get(selected, '.tif'))
-        if destination != Path(path) and destination.exists() and QtWidgets.QMessageBox.question(
-                self, self.windowTitle(), tr('Replace the existing file {path}?', path=str(destination))
-        ) != QtWidgets.QMessageBox.StandardButton.Yes:
+        try:
+            destination = require_new_export(destination, source=self.info['path'])
+        except (OSError, ValueError) as error:
+            self.status.setText(tr('Could not save image: {message}', message=str(error)))
             if self._pending:
                 self._timer.start()
             return

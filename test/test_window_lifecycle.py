@@ -221,7 +221,7 @@ class WindowLifecycleTests(unittest.TestCase):
             for original in (False, True):
                 popup = ImageViewer.open_image_window(self.filename, self.window, original=original)
                 self.extra_windows.append(popup)
-                self.wait_for(lambda: not popup.viewer._loading)
+                self.wait_for(lambda dialog=popup: not dialog.viewer._loading)
                 self.exercise_geometry(popup)
                 self.assertEqual(popup.viewer.original_size, (1500, 900))
                 popup.close()
@@ -250,7 +250,7 @@ class WindowLifecycleTests(unittest.TestCase):
             with patch.object(QtWidgets.QFileDialog, 'getOpenFileName', return_value=(str(self.filename), 'PNG')):
                 popup = viewer.open_file_comparison(self.window)
             self.extra_windows.append(popup)
-            self.wait_for(lambda: not popup.viewers[1]._loading)
+            self.wait_for(lambda dialog=popup: not dialog.viewers[1]._loading)
             self.exercise_geometry(popup)
             popup.overlay_button.click()
             self.assertTrue(popup.overlay_button.isChecked())
@@ -268,7 +268,7 @@ class WindowLifecycleTests(unittest.TestCase):
             popup = SourceViewer(self.window, source, 0, 0)
             self.extra_windows.append(popup)
             show_centered_window(popup)
-            self.wait_for(lambda: popup.detail._pixmap_item is not None)
+            self.wait_for(lambda dialog=popup: dialog.detail._pixmap_item is not None)
             self.exercise_geometry(popup)
             popup.close()
             self.drain()

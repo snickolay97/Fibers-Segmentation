@@ -58,8 +58,9 @@ class SettingsSafetyTests(unittest.TestCase):
                   'config.BUFFER_KERNEL_SIZE=11; config.TARGET_SIZE=4096; '
                   'from src.app_settings import PipelineSettings; '
                   's=PipelineSettings(); assert (s.gamma,s.buffer_kernel_size,s.target_size)==(1.2,5,1500)')
-        completed=subprocess.run([sys.executable,'-B','-c',script],cwd=Path(__file__).resolve().parents[1],
-                                 capture_output=True,text=True,timeout=15)
+        completed = subprocess.run(  # noqa: S603 - A literal Python snippet tests defaults in a fresh interpreter.
+            [sys.executable, '-B', '-c', script], cwd=Path(__file__).resolve().parents[1],
+            capture_output=True, text=True, timeout=15)
         self.assertEqual(completed.returncode,0,completed.stderr)
 
     def test_repair_only_invalid_kernel_keeps_gamma_data_and_exact_backup(self):
@@ -87,6 +88,7 @@ class SettingsSafetyTests(unittest.TestCase):
         settings=dict(gamma=1.6,buffer_kernel_size=6)
         before,original,project=self.write_document(settings)
         first=recover_project_settings(project)
+        self.assertTrue(first['changed'])
         recovered=self.path.read_bytes()
         second=recover_project_settings(project)
         self.assertFalse(second['changed'])

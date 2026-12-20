@@ -3,7 +3,6 @@
 The application uses the immutable catalogue in default_settings.py to create
 PipelineSettings. These constants also support direct calls to older helpers.
 """
-import os
 
 # Standalone pipeline directories, relative to the working directory.
 INPUT_DIR = 'data/1_raw_large_images'

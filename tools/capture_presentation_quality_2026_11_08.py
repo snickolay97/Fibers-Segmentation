@@ -36,9 +36,9 @@ from src.desktop.branding import configure_application_branding
 from src.desktop.i18n import set_language
 from src.desktop.main_window import MainWindow
 from src.desktop.project import Project
-from src.desktop.qt import QtCore, QtGui, QtWidgets, configure_font
+from src.desktop.qt import QtCore, QtWidgets, configure_font
 from src.desktop.storage_names import new_version
-from src.desktop.tile_edit import TileEdit, TileEditContext
+from src.desktop.tile_edit import TileEditContext
 from src.desktop.widgets import ImageViewer, image_pool
 from src.overview_reconstructor import HighResOverviewReconstructor
 from src.partition_geometry import (find_dataset_manifest, read_manifest,
@@ -186,7 +186,8 @@ def main():
             state='exact measured masks and IDs, no expert biological labels')
     selected=[int(o['row']['Object_ID']) for o in review._objects
               if float(o['row']['Area']) in (1421,1019)]
-    assert len(selected)==2,'Expected the independently reproduced split candidate'
+    if len(selected) != 2:
+        raise RuntimeError('Expected exactly two components of the reproduced split candidate')
     review.select_ids(selected);pump(.2)
     capture(window,'04_segmentation_merge_selection.png',role='Segmentation page',tile_id=record['id'],
             selected_ids=selected,state='two components of one candidate contour; merge selection preview, biological belonging unconfirmed')
@@ -345,7 +346,8 @@ def capture_merge_details():
             states=states,frame_count=2,duration_ms=[1600,1900]))
     MANIFEST['capture_script_sha256']=sha(Path(__file__))
     MANIFEST['assets']=list({asset['path']:asset for asset in MANIFEST['assets']}.values())
-    assert sha(SOURCE)==MANIFEST['source_sha256'],'Read-only source changed'
+    if sha(SOURCE) != MANIFEST['source_sha256']:
+        raise RuntimeError('Read-only source changed before saving merge details')
     META.write_text(json.dumps(MANIFEST,indent=2,ensure_ascii=False),encoding='utf8')
     print('Added merge detail screenshots and actual UI GIFs',flush=True)
 
@@ -381,7 +383,8 @@ def capture_numeric_table():
     QtCore.QCoreApplication.sendPostedEvents(None,QtCore.QEvent.Type.DeferredDelete)
     MANIFEST['capture_script_sha256']=sha(Path(__file__))
     MANIFEST['assets']=list({asset['path']:asset for asset in MANIFEST['assets']}.values())
-    assert sha(SOURCE)==MANIFEST['source_sha256'],'Read-only source changed'
+    if sha(SOURCE) != MANIFEST['source_sha256']:
+        raise RuntimeError('Read-only source changed before saving the results table')
     META.write_text(json.dumps(MANIFEST,indent=2,ensure_ascii=False),encoding='utf8')
     print('Added numeric Results table screenshot',flush=True)
 
@@ -401,9 +404,12 @@ def capture_presentation_boundaries():
         h,w=manifest['image_shape']
         owners=np.zeros((h,w),np.int32)
         restore_ownership(base,manifest,owners)
-        assert (owners>0).all(),'Demonstration requires complete exact pixel ownership'
+        if not (owners > 0).all():
+            raise ValueError(f'Incomplete pixel ownership in the {kind} overview')
         first_path=base/manifest['tiles'][0]['native_filename']
         sample=cv2.imread(str(first_path),cv2.IMREAD_UNCHANGED)
+        if sample is None:
+            raise ValueError(f'Unreadable first tile for the {kind} overview')
         shape=(h,w) if sample.ndim==2 else (h,w,sample.shape[2])
         canvas=np.zeros(shape,dtype=sample.dtype)
         records=[]
@@ -411,12 +417,15 @@ def capture_presentation_boundaries():
             tile_path=base/rec['native_filename'];valid_path=base/rec['valid_mask']
             inputs[str(tile_path)]=sha(tile_path);inputs[str(valid_path)]=sha(valid_path)
             tile=cv2.imread(str(tile_path),cv2.IMREAD_UNCHANGED)
-            valid=cv2.imread(str(valid_path),cv2.IMREAD_GRAYSCALE)>0
+            mask=cv2.imread(str(valid_path),cv2.IMREAD_GRAYSCALE)
             x1,y1,x2,y2=[rec[k] for k in ('x1','y1','x2','y2')]
-            assert tile is not None and valid.shape==(y2-y1,x2-x1)
+            if tile is None or mask is None or mask.shape != (y2-y1, x2-x1) or tile.shape[:2] != mask.shape:
+                raise ValueError(f"Unreadable tile or invalid mask dimensions for {kind} tile {rec['id']}")
+            valid=mask>0
             canvas[y1:y2,x1:x2][valid]=tile[:y2-y1,:x2-x1][valid]
             records.append(rec)
-        assert canvas.dtype==np.uint8,'This documented demonstration has 8-bit source values'
+        if canvas.dtype != np.uint8:
+            raise ValueError(f'Expected an 8-bit {kind} overview for this demonstration')
         original=cv2.cvtColor(canvas,cv2.COLOR_GRAY2BGR) if canvas.ndim==2 else canvas.copy()
         result=original.copy()
         edge=ownership_boundary(owners).astype(np.uint8)
@@ -435,17 +444,20 @@ def capture_presentation_boundaries():
             (tw,th),baseline=cv2.getTextSize(text,font,scale,3)
             at=(x1+int(xx)-tw//2,y1+int(yy)+th//2)
             tx,ty=at
-            assert np.all(owners[max(0,ty-th-5):min(h,ty+baseline+5),max(0,tx-5):min(w,tx+tw+5)]==rec['id'])
+            if not np.all(owners[max(0,ty-th-5):min(h,ty+baseline+5),max(0,tx-5):min(w,tx+tw+5)] == rec['id']):
+                raise ValueError(f'Label {text} extends outside its tile in the {kind} overview')
             cv2.putText(display_mask,text,at,font,scale,255,9,cv2.LINE_AA)
             cv2.putText(result,text,at,font,scale,(0,0,0),9,cv2.LINE_AA)
             cv2.putText(result,text,at,font,scale,(0,255,0),3,cv2.LINE_AA)
             labels.append(dict(tile_id=rec['id'],text=text,baseline_xy=list(at),glyph_height_native_px=th))
-        assert np.array_equal(result[display_mask==0],original[display_mask==0]),'Pixels outside display marks changed'
+        if not np.array_equal(result[display_mask==0], original[display_mask==0]):
+            raise RuntimeError(f'Pixels outside display marks changed in the {kind} overview')
         name='overview_{}_boundaries_presentation.png'.format(kind)
         path=ASSETS/name
         encoded=cv2.imencode('.png',result)[1].tobytes()
         if path.exists():
-            assert path.read_bytes()==encoded,'Refusing to overwrite an existing presentation asset'
+            if path.read_bytes() != encoded:
+                raise FileExistsError(f'Refusing to overwrite a different presentation asset {name}')
         else:
             path.write_bytes(encoded)
         MANIFEST['assets'].append(dict(path=path.relative_to(PRESENTATION/'presentation_source').as_posix(),
@@ -459,12 +471,15 @@ def capture_presentation_boundaries():
             coordinate_manifest=str(coordinate_path),native_dataset=str(base)))
         geometry.append(owners)
         print('Rendered',name,flush=True)
-    assert np.array_equal(geometry[0],geometry[1]),'Raw and processed ownership must match'
-    assert all(sha(Path(path))==value for path,value in inputs.items()),'Scientific input changed'
+    if not np.array_equal(geometry[0], geometry[1]):
+        raise ValueError('Raw and processed pixel ownership maps differ')
+    if not all(sha(Path(path)) == value for path, value in inputs.items()):
+        raise RuntimeError('Scientific input changed while rendering the overviews')
     MANIFEST['presentation_boundary_inputs_sha256']=inputs
     MANIFEST['capture_script_sha256']=sha(Path(__file__))
     MANIFEST['assets']=list({asset['path']:asset for asset in MANIFEST['assets']}.values())
-    assert sha(SOURCE)==MANIFEST['source_sha256'],'Read-only source changed'
+    if sha(SOURCE) != MANIFEST['source_sha256']:
+        raise RuntimeError('Read-only source changed before saving the boundary overview metadata')
     META.write_text(json.dumps(MANIFEST,indent=2,ensure_ascii=False),encoding='utf8')
     print('Added two presentation boundary assets; scientific source values and ownership unchanged',flush=True)
 

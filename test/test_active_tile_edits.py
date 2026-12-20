@@ -1,6 +1,5 @@
 """Active tile edits must feed preview, source-scale measurement and new labels."""
 
-import csv
 import json
 import os
 from pathlib import Path
@@ -269,7 +268,7 @@ class ActiveTileEditTests(unittest.TestCase):
             time.sleep(.01)
         dialog = window.model_view.open_original()
         self.addCleanup(dialog.close)
-        self.assertEqual(dialog.viewer.filename, str(self.base / self.record['native_filename']))
+        self.assertEqual(Path(dialog.viewer.filename), self.base / self.record['native_filename'])
         native_frame = window.native_view._pixmap_item
         self.assertIsNotNone(native_frame)
         directory = self.save_cut()

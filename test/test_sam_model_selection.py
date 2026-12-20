@@ -21,6 +21,26 @@ from src.desktop.training_editor import TrainingEditor
 
 
 class InstalledModelTests(unittest.TestCase):
+    def test_packaged_upgrade_checks_legacy_weights_last_and_only_for_its_own_launcher(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            app = root / 'packages' / 'new' / 'app'
+            workspace = root / 'Study'
+            legacy = root / 'app' / '.sam-models' / OFFICIAL_WEIGHTS['vit_b']['filename']
+            legacy.parent.mkdir(parents=True)
+            legacy.write_bytes(b'old weights')
+            with patch.dict(os.environ, SOLODATA_PILOT_LAUNCHER=str(root / 'SoLoData.exe')):
+                self.assertIsNone(installed_model_files('vit_b', workspace, application_root=root / 'Other'))
+                selected = installed_model_files('vit_b', workspace, application_root=app)
+                self.assertIsNotNone(selected)
+                self.assertEqual(Path(selected['checkpoint']), legacy.resolve())
+                current = app / '.sam-models' / legacy.name
+                current.parent.mkdir(parents=True)
+                current.write_bytes(b'new weights')
+                selected = installed_model_files('vit_b', workspace, application_root=app)
+                self.assertEqual(Path(selected['checkpoint']), current.resolve())
+                self.assertEqual(legacy.read_bytes(), b'old weights')
+
     def test_project_weights_take_priority_and_decoder_stays_with_checkpoint(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -188,6 +208,48 @@ class InstalledModelUiTests(unittest.TestCase):
         self.assertEqual(self.editor.device.currentText(), 'cpu')
         self.assertEqual(self.editor._token, token)
         self.assertTrue(self.editor.status.text())
+
+    def test_packaged_upgrade_restores_current_worker_without_rewriting_preferences(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            app = root / 'packages' / 'new' / 'app'
+            prefs = self.editor._sam_settings_path()
+            prefs.parent.mkdir(exist_ok=True)
+            with (patch.dict(os.environ, SOLODATA_PILOT_LAUNCHER=str(root / 'SoLoData.exe')),
+                  patch('src.desktop.sam_backend.__file__', str(app / 'src/desktop/sam_backend.py'))):
+                for device, env in (('cpu', '.sam-env'), ('cuda', '.sam-gpu-env')):
+                    previous = root / 'app' / env / 'python.exe'
+                    previous.parent.mkdir(parents=True)
+                    previous.touch()
+                    current = app / env / 'python.exe'
+                    current.parent.mkdir(parents=True)
+                    current.touch()
+                    older = root / 'packages' / 'older' / 'app' / env / 'python.exe'
+                    external = root / 'external' / 'app' / env / 'python.exe'
+                    for saved, expected in ((previous, current), (older, current), (external, external)):
+                        with self.subTest(device=device, saved=saved):
+                            prefs.write_text(json.dumps(dict(python=str(saved), device=device)), encoding='utf-8')
+                            original = prefs.read_bytes()
+                            self.reopen()
+                            self.assertEqual(self.editor.device.currentText(), device)
+                            self.assertEqual(self.editor.sam_python.text(), str(expected))
+                            self.assertEqual(prefs.read_bytes(), original)
+
+    def test_packaged_upgrade_without_cuda_never_uses_old_gpu_or_falls_back_to_cpu(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            app = root / 'packages' / 'new' / 'app'
+            cpu = app / '.sam-env' / 'python.exe'
+            cpu.parent.mkdir(parents=True)
+            cpu.touch()
+            previous = root / 'app' / '.sam-gpu-env' / 'python.exe'
+            previous.parent.mkdir(parents=True)
+            previous.touch()
+            with (patch.dict(os.environ, SOLODATA_PILOT_LAUNCHER=str(root / 'SoLoData.exe')),
+                  patch('src.desktop.sam_backend.__file__', str(app / 'src/desktop/sam_backend.py'))):
+                self.editor._restore_settings(dict(python=str(previous), device='cuda'))
+                self.assertEqual(self.editor.device.currentText(), 'cuda')
+                self.assertEqual(self.editor.sam_python.text(), '')
 
     def test_sam3_uses_dedicated_runtime_folder_picker_and_setup_help(self):
         bundle = Path(self.project.workspace) / 'models' / 'sam' / 'sam3'

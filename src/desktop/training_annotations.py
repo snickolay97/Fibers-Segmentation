@@ -12,7 +12,6 @@ from pathlib import Path
 import tempfile
 import uuid
 
-import cv2
 import numpy as np
 import tifffile
 
@@ -31,6 +30,26 @@ from .training_versions import (
 )
 
 MICROSCOPY_WORKFLOW = 'microscopy_2d'
+_RESOLVE_CROSSING = 'Resolve the crossing and clear its flag before confirming the mask.'
+register_translations({
+    _RESOLVE_CROSSING: 'Уточните границы объектов и снимите отметку о неразрешённом пересечении перед подтверждением маски.',
+}, hebrew={
+    _RESOLVE_CROSSING: 'יש לפתור את ההצטלבות ולהסיר את הסימון שלה לפני אישור המסכה.',
+})
+
+
+def reviewed_instance(obj):
+    """Require both reviews even for older drafts with conflicting flags."""
+    return obj['reviewed'] and obj.get('shape_reviewed', True) and not obj.get('ambiguous_crossing')
+
+
+def excluded_crossings(session):
+    """Return disputed pixels, including historic cases with revoked shape review."""
+    excluded = np.zeros(session.valid.shape, bool)
+    for obj in session.objects.values():
+        if obj.get('ambiguous_crossing') or (obj['reviewed'] and not obj.get('shape_reviewed', True)):
+            excluded |= obj['mask']
+    return excluded
 
 
 def _standalone_draft(path):
@@ -664,8 +683,8 @@ class AnnotationSession:
         if obj['ambiguous_crossing'] != value:
             self._remember()
             obj['ambiguous_crossing'] = value
-            obj['shape_reviewed'] = False
-            self.shape_complete = False
+            obj['reviewed'] = obj['shape_reviewed'] = False
+            self.complete = self.shape_complete = False
             self._revision(obj, 'crossing_flag_changed')
 
     def mark_missed_object(self, *, request_id=None):
@@ -792,6 +811,8 @@ class AnnotationSession:
 
     def confirm(self):
         obj = self._selected()
+        if obj.get('ambiguous_crossing'):
+            raise ValueError(tr(_RESOLVE_CROSSING))
         if obj['class_id'] is None:
             raise ValueError(tr('Choose one of the six classes before confirming the object.'))
         if not obj['mask'].any() or np.any(obj['mask'] & (~self.valid | self.ignore)):
@@ -805,6 +826,8 @@ class AnnotationSession:
 
     def confirm_shape(self):
         obj = self._selected()
+        if obj.get('ambiguous_crossing'):
+            raise ValueError(tr(_RESOLVE_CROSSING))
         if not obj['mask'].any() or np.any(obj['mask'] & (~self.valid | self.ignore)):
             raise ValueError(tr('The training object is empty or outside valid pixels.'))
         if not obj['shape_reviewed']:
@@ -836,7 +859,8 @@ class AnnotationSession:
     def set_complete(self, complete):
         if type(complete) is not bool:
             raise ValueError(tr('Invalid training annotation format.'))
-        if complete and (self.pending_proposals or any(not obj['reviewed'] for obj in self.objects.values())):
+        if complete and (self.pending_proposals or any(not reviewed_instance(obj) and not obj['ambiguous_crossing']
+                                                      for obj in self.objects.values())):
             raise ValueError(tr('This region still contains unreviewed objects.'))
         self._remember()
         self.complete = complete
@@ -1088,7 +1112,8 @@ class AnnotationSession:
                     if (event.get('proposal_id') != ident or event.get('target', event.get('p0')) != mask_key(mask)):
                         raise ValueError(tr('Invalid training annotation format.'))
                 session.pending_proposals.append(dict(id=ident,mask=mask,provenance=metadata,revision_id=revision))
-            if session.complete and (session.pending_proposals or any(not obj['reviewed'] for obj in session.objects.values())):
+            if session.complete and (session.pending_proposals or any(not obj['reviewed'] and not obj['ambiguous_crossing']
+                                                                      for obj in session.objects.values())):
                 raise ValueError(tr('Invalid training annotation format.'))
             if session.shape_complete and (session.pending_proposals or any(not obj['shape_reviewed'] and
                     not obj['ambiguous_crossing'] for obj in session.objects.values())):
@@ -1202,8 +1227,9 @@ class AnnotationSession:
         if project is not None:
             self._require_draft_owner(project)
         target = require_new_export(destination, project=project, source=self.saved_path)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix='.training_export_', dir=target.parent) as temporary:
+        parent = filesystem_path(target.parent)
+        parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='.training_export_', dir=parent) as temporary:
             staged = Path(temporary)/'export'
             count = self._stage_export(staged)
             self.require_current_draft()
@@ -1217,22 +1243,30 @@ class AnnotationSession:
         # The caller already checked sibling histories for this region or the full dataset.
         self._require_local_draft()
         instances = np.zeros(self.image.shape, np.uint32)
-        selected = [obj for obj in self.objects.values() if obj['reviewed']]
+        # Exclusions must survive a portable round trip even though their
+        # objects are omitted. Do not alter the original user ignore mask.
+        excluded = self.ignore | excluded_crossings(self)
+        selected = [obj for obj in self.objects.values() if reviewed_instance(obj)]
         rows = []
-        for ident, obj in enumerate(selected, 1):
+        for obj in selected:
             mask = obj['mask']
             if np.any(mask & ((instances > 0) | self.ignore | ~self.valid)) or not mask.any():
                 raise ValueError(tr('Training export requires non-overlapping reviewed objects.'))
+            if np.any(mask & excluded):
+                # A partial instance would misrepresent the reviewed boundary.
+                excluded |= mask
+                continue
+            ident = len(rows) + 1
             instances[mask] = ident
             rows.append(dict(instance_id=ident, object_id=obj['id'], class_id=obj['class_id'],
                              object_number=obj['number'], object_name=self.object_display_name(obj['id'])))
-        unknown = (~self.valid) | self.ignore
+        unknown = (~self.valid) | excluded
         if not self.complete:
             unknown |= instances == 0
         staged.mkdir(parents=True)
         tifffile.imwrite(staged/'image.tif', self.image, metadata={'axes': 'YX'})
         tifffile.imwrite(staged/'instances.tif', instances, metadata={'axes': 'YX'})
-        tifffile.imwrite(staged/'ignore.tif', self.ignore.astype(np.uint8), metadata={'axes': 'YX'})
+        tifffile.imwrite(staged/'ignore.tif', excluded.astype(np.uint8), metadata={'axes': 'YX'})
         tifffile.imwrite(staged/'valid.tif', self.valid.astype(np.uint8), metadata={'axes': 'YX'})
         tifffile.imwrite(staged/'unknown.tif', unknown.astype(np.uint8), metadata={'axes': 'YX'})
         with (staged/'objects.csv').open('w', newline='', encoding='utf8') as handle:
@@ -1240,19 +1274,21 @@ class AnnotationSession:
             writer.writeheader()
             writer.writerows(rows)
         manifest = self._manifest()
+        included = {row['object_id'] for row in rows}
         manifest.update(format='solodata-instance-tiff-v1', instance_dtype='uint32',
                         background_instance_id=0, background_requires_complete_region=True,
+                        ignore_sha256=_mask_hash(excluded),
                         shape_complete=self.complete and self.shape_complete,
                         instances=rows, class_catalog=list(OBJECT_CLASS_CATALOG),
                         proposals=[],
-                        objects=[dict(item, reviewed=True) for item in manifest['objects'] if item['reviewed']])
+                        objects=[item for item in manifest['objects'] if item['id'] in included])
         atomic_json(staged/'manifest.json', manifest)
         return len(rows)
 
     @classmethod
     def import_export(cls, path):
         """Read the documented instance export without polygonizing its masks."""
-        path = Path(path)
+        path = filesystem_path(path)
         doc = _json_provenance(json.loads((path/'manifest.json').read_text(encoding='utf8')))
         if (doc.get('format') != 'solodata-instance-tiff-v1' or type(doc.get('schema_version')) is not int
                 or doc['schema_version'] != 1 or type(doc.get('class_catalog_version')) is not int

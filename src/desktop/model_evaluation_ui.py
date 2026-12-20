@@ -12,7 +12,8 @@ from .export_safety import publish_new, require_new_export
 from .help import attach_help, help_label
 from .i18n import get_language, tr
 from .input_safety import install_parameter_wheel_guard
-from . import model_chart_text, model_evaluation_text
+# Register model evaluation controls.
+from . import model_chart_text, model_evaluation_text as model_evaluation_text
 from .model_evaluation import CLASS_IDS, FOREST_TREE_COUNT_RANGE
 from .model_catalog import models_for, LEGACY_OBJECT_MODEL_IDS
 from .model_workspace import ModelWorkspace
@@ -74,6 +75,40 @@ def _comparison_table():
     _configure_comparison_view(table)
     table.setProperty('fitNewColumns', True)
     return table
+
+
+def evaluation_tile(project, audit, row):
+    """Resolve the report's original native tile, independent of current edits."""
+    from src.partition_geometry import dataset_path
+    from src.tile_edits import effective_tile_record, file_sha256, tile_artifact_path
+    from .dataset_identity import tile_matches
+    from .result_tile import find_result_tile_record
+    from .service import dataset_manifest, fingerprint
+
+    root = Path(project.workspace).resolve()
+    directory = (root / audit['results_dir']).resolve()
+    dataset = project.get_dataset(row['dataset_id'])
+    if root not in directory.parents or root not in Path(dataset['path']).resolve().parents:
+        raise ValueError()
+    run = json.loads((directory / 'measurement_run.json').read_bytes())
+    manifest = dataset_manifest(dataset)
+    if (run['dataset_id'] != dataset['id'] or audit['dataset_id'] != dataset['id']
+            or audit['measurement_reference'] != dataset['id'] + ':' + fingerprint(run)
+            or run['manifest_signature'] != fingerprint(manifest)):
+        raise ValueError()
+    record = find_result_tile_record({'Tile_Name': row['tile_name']}, manifest['tiles'])
+    edits = run.get('tile_edit_signature', {})
+    edit = edits.get(str(record['id']))
+    if edit:
+        saved = effective_tile_record(dataset['path'], record, edits)
+        image = tile_artifact_path(dataset['path'], saved, 'native_filename')
+        if file_sha256(image) != edit['sha256'][image.name]:
+            raise ValueError()
+        return image
+    pinned = dict(dataset, content_revision=run.get('content_revision'))
+    if not tile_matches(pinned, record):
+        raise ValueError()
+    return dataset_path(dataset['path'], record['native_filename'])
 
 
 class ModelEvaluationPage(QtWidgets.QWidget):
@@ -142,7 +177,7 @@ class ModelEvaluationPage(QtWidgets.QWidget):
                                      QtWidgets.QAbstractItemView.EditTrigger.EditKeyPressed)
         self.datasets.itemChanged.connect(self.invalidate)
         inputs.addWidget(self.datasets)
-        hint = QtWidgets.QLabel(tr('Select one measured dataset per TIFF. Enter the same group for related TIFFs. Imported tiles require a confirmed group.'))
+        hint = QtWidgets.QLabel(tr('Select one dataset per TIFF. Saved experiment groups stay together. Enter a shared group for other related TIFFs and confirm groups for imported tiles.'))
         hint.setWordWrap(True)
         inputs.addWidget(hint)
         controls = QtWidgets.QGridLayout()
@@ -151,7 +186,7 @@ class ModelEvaluationPage(QtWidgets.QWidget):
         self.area.addItem(tr('Area in µm²'), 'Area_um2')
         self.seed = QtWidgets.QSpinBox()
         self.seed.setRange(0, 2**31 - 1)
-        self.seed.setValue(42)
+        self.seed.setValue(MODEL_DEFAULTS['seed'])
         self.cv = QtWidgets.QComboBox()
         self.cv.addItem(tr('Cross-validation off'), 0)
         for k in range(2, 11):
@@ -637,8 +672,12 @@ class ModelEvaluationPage(QtWidgets.QWidget):
 
     def show_comparison(self):
         report = self.current_result['report']
-        self.evaluation_scope.setText(tr('Same-source object test. Scores apply to these TIFFs.')
-                                      if report.get('split_mode') == 'object' else '')
+        scope = ''
+        if report.get('split_mode') == 'object':
+            scope = tr('Same-source object test. Scores apply to these TIFFs.')
+        elif model_chart_text.unverified_sources(self.current_result):
+            scope = tr(model_chart_text.SOURCE_WARNING)
+        self.evaluation_scope.setText(scope)
         self.evaluation_scope.setVisible(bool(self.evaluation_scope.text()))
         self.performance_button.setEnabled(True)
         self.report_gallery.setEnabled(bool(self.current_result.get('plan')))
@@ -901,7 +940,9 @@ class ModelEvaluationPage(QtWidgets.QWidget):
         source = self._model_artifact()
         if source is None:
             return
-        alias = model_alias(self.current_result_path, self.models.currentData())
+        key = self.models.currentData()
+        result = self.current_result['report']['models'][key] if self.current_result_path else {}
+        alias = model_alias(self.current_result_path, key)
         filename = readable_name(alias) + '.joblib' if alias else source.name
         path, _ = QtWidgets.QFileDialog.getSaveFileName(
             self, tr('Save selected model…'), str(Path(self.window.project.workspace) / filename),
@@ -920,9 +961,21 @@ class ModelEvaluationPage(QtWidgets.QWidget):
         try:
             project = self.window.project
             target = require_new_export(target, project=project, extension='joblib')
+            if self.current_result_path and 'artifact_sha256' not in result:
+                button = QtWidgets.QMessageBox.StandardButton
+                choice = QtWidgets.QMessageBox.warning(
+                    self, tr('Save selected model…'),
+                    tr('The report has no model checksum. The file cannot be verified against the evaluation. Save an unverified copy?'),
+                    button.Save | button.Cancel, button.Cancel)
+                if choice != button.Save:
+                    return
             with tempfile.TemporaryDirectory(prefix='.model_', dir=target.parent) as temp:
                 staged = Path(temp) / target.name
                 shutil.copyfile(source, staged)
+                if 'artifact_sha256' in result:
+                    from .model_sources import _sha256
+                    if _sha256(staged, None) != result['artifact_sha256']:
+                        raise ValueError(tr('The model file does not match the saved evaluation. Restore the original and retry.'))
                 publish_new(staged, target, project=project)
             self.status.setText(tr('Model saved.'))
         except (ValueError, OSError) as exc:
@@ -1008,20 +1061,22 @@ class ModelEvaluationPage(QtWidgets.QWidget):
             layout.addWidget(QtWidgets.QLabel(tr('Saved object image unavailable.')))
         if dataset.get('results_dir'):
             tile = QtWidgets.QPushButton(tr('Open object tile'))
-            tile.clicked.connect(lambda: self.open_tile(row, dlg))
+            # The selected evaluation may change while this dialog is open.
+            tile.clicked.connect(lambda: self.open_tile(row, dlg, dataset))
             layout.addWidget(tile)
         dlg.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
         dlg.open()
 
-    def open_tile(self, row, dialog):
-        from .result_tile import resolve_result_tile
-        from .service import tile_records
+    def open_tile(self, row, dialog, audit=None):
         try:
-            dataset = self.window.project.get_dataset(row['dataset_id'])
-            path, space = resolve_result_tile(dataset, {'Tile_Name': row['tile_name']}, tile_records(dataset))
-            ImageViewer.open_image_window(str(path), dialog, language=get_language(), caption=space, original=True)
-        except (OSError, ValueError, KeyError) as exc:
-            QtWidgets.QMessageBox.warning(dialog, tr('Open object tile'), str(exc))
+            if audit is None:
+                audit = next(d for d in self.current_result['snapshot']['datasets']
+                             if d['dataset_id'] == row['dataset_id'])
+            path = evaluation_tile(self.window.project, audit, row)
+            ImageViewer.open_image_window(str(path), dialog, language=get_language(), caption='native', original=True)
+        except (OSError, ValueError, KeyError, TypeError, StopIteration, AttributeError, RuntimeError):
+            QtWidgets.QMessageBox.warning(dialog, tr('Open object tile'),
+                tr('Cannot verify the native tile saved with this report. Restore its measurement and tile files.'))
 
     def show_data_charts(self):
         from .model_evaluation_charts import DataChartsDialog
@@ -1041,6 +1096,9 @@ class ModelEvaluationPage(QtWidgets.QWidget):
     def show_performance_charts(self):
         from .model_evaluation_charts import PerformanceChartsDialog
 
-        dialog = PerformanceChartsDialog(self, self.current_result['report'], _class_name)
+        report = self.current_result['report']
+        if model_chart_text.unverified_sources(self.current_result):
+            report = dict(report, source_identity_verified=False)
+        dialog = PerformanceChartsDialog(self, report, _class_name)
         show_centered_window(dialog)
         return dialog

@@ -106,6 +106,10 @@ class ObjectLabelsTests(unittest.TestCase):
         (output/STORAGE_FILENAME).unlink()
         path = output/LABELS_FILENAME
         path.write_bytes(exported.read_bytes())
+        # The legacy project predates SQL events. Reopen its saved manifest
+        # without the in-memory ledger used to synthesize this JSON fixture.
+        self.project = Project.load(self.project.path)
+        self.dataset = self.project.get_dataset(self.dataset['id'])
         return path
 
     def test_canonical_classes_have_stable_ids_and_localization(self):
@@ -319,7 +323,7 @@ class ObjectLabelsTests(unittest.TestCase):
         self.assertEqual(validate_export_destination(minimal,destination),destination)
 
     def test_legacy_catalog_migrates_by_semantic_key_without_readonly_write(self):
-        report=self.assign(key='agglomeration')
+        self.assign(key='agglomeration')
         self.assign(ident=2,key='self_crossed_tube')
         path=self.legacy_fixture()
         legacy=json.loads(path.read_text())
@@ -353,7 +357,7 @@ class ObjectLabelsTests(unittest.TestCase):
         self.assertEqual(saved['migrated_from_class_catalog_version'],1)
 
     def test_legacy_catalog_rejects_mismatched_key_id_and_object_version(self):
-        report=self.assign(key='agglomeration')
+        self.assign(key='agglomeration')
         path=self.legacy_fixture()
         legacy=json.loads(path.read_text()); legacy['class_catalog_version']=1
         # The old agglomeration ID was 2, not the new 4.

@@ -1,6 +1,5 @@
 """Publish immutable mask unions, connected corrections and object deletions."""
 import csv
-from collections import defaultdict
 from copy import deepcopy
 import hashlib
 import json
@@ -20,7 +19,7 @@ from src.default_settings import MASK_EDITOR_DEFAULTS, MASK_EDITOR_DEFAULTS_VERS
 from .i18n import register_translations, tr
 from .mask_connection import MaskBatchCorrection, MaskCorrection, MaskCrop
 from .project import atomic_json, timestamp
-from .storage_names import next_measurement_path
+from .storage_names import filesystem_path, next_measurement_path
 
 
 _DUPLICATE = ('Objects {first} and {second} on tile {tile} cover exactly the same pixels. '
@@ -34,48 +33,39 @@ register_translations({
 })
 
 
+def write_manual_layer(verification, entry, pixels):
+    """Bind the encoded addition layer to its index before validation and signing."""
+    path = Path(entry['mask'])
+    manual_path = path.with_name(path.stem + '_manual.png')
+    ok, encoded = cv2.imencode('.png', pixels)
+    if not ok:
+        raise ValueError(tr('Exact object masks are unavailable or inconsistent. Recalculate measurements.'))
+    filesystem_path(verification / manual_path).write_bytes(memoryview(encoded))
+    entry.update(manual_added_mask=manual_path.as_posix(), manual_added_sha256=hashlib.sha256(encoded).hexdigest())
+
+
 def _check_child_masks(rows, locations, records, verification, cancelled):
-    """Match every child row to its native tile. Compare pixels only for equal-area candidates."""
-    from . import service
+    """Check all staged layers, including copied files on otherwise untouched tiles."""
+    from .object_merging import iter_exact_masks, read_exact_masks
 
-    def invalid():
-        return ValueError(tr('Exact object masks are unavailable or inconsistent. Recalculate measurements.'))
-
-    def tight_mask(entry):
-        data = dataset_path(verification, entry['mask']).read_bytes()
-        mask = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE)
-        if mask is None or not mask.any():
-            raise invalid()
-        x, y, w, h = cv2.boundingRect(mask)
-        ox, oy = entry['origin_xy']
-        return (ox+x, oy+y, w, h), mask[y:y+h, x:x+w] > 0
+    def tight(mask):
+        x, y, w, h = cv2.boundingRect(mask.view(np.uint8))
+        return x, y, np.ascontiguousarray(mask[y:y+h, x:x+w])
 
     shapes = {Path(r['filename']).stem: r['transform']['native_crop_shape'] for r in records if not r['excluded']}
-    pending = {(row['Tile_Name'], int(row['Object_ID'])): row for row in rows}
-    if len(pending) != len(rows):
-        raise invalid()
-    groups = defaultdict(list)
-    for entry in locations['objects']:
+    seen = {}
+    for obj in iter_exact_masks(verification, locations, rows, cancelled=cancelled):
+        entry = obj['entry']
         tile = entry['tile_name']
-        row = pending.pop((tile, entry['object_id']), None)
-        if (row is None or shapes.get(tile) != entry['tile_shape']
-                or entry['measurement_space'] != row['Measurement_Space']):
-            raise invalid()
-        groups[tile, float(row['Area'])].append(entry)
-    if pending:
-        raise invalid()
-    for (tile, _), group in groups.items():
-        if len(group) < 2:
-            continue
-        seen = {}
-        for entry in group:
-            service._check_cancel(cancelled)
-            bounds, mask = tight_mask(entry)
-            key = bounds, hashlib.sha256(mask).digest()
-            prior = seen.get(key)
-            if prior is not None and np.array_equal(mask, tight_mask(prior)[1]):
-                raise ValueError(tr(_DUPLICATE, first=prior['object_id'], second=entry['object_id'], tile=tile))
-            seen[key] = entry
+        if shapes.get(tile) != entry['tile_shape']:
+            raise ValueError(tr('Exact object masks are unavailable or inconsistent. Recalculate measurements.'))
+        x, y, mask = tight(obj['mask'])
+        ox, oy = obj['origin']
+        key = tile, ox+x, oy+y, mask.shape, hashlib.sha256(mask).digest()
+        prior = seen.get(key)
+        if prior is not None and np.array_equal(mask, tight(read_exact_masks(verification, prior)[0])[2]):
+            raise ValueError(tr(_DUPLICATE, first=prior['object_id'], second=entry['object_id'], tile=tile))
+        seen[key] = entry
 
 
 def correction_context(dataset, tile_name, identifiers, rows, *, editable=True, keep_separate=False):
@@ -100,7 +90,7 @@ def correction_context(dataset, tile_name, identifiers, rows, *, editable=True, 
     origin=(0,0)
     pixel_um = None
     valid_path = tile_artifact_path(dataset['path'], record, 'valid_mask')
-    valid_data = valid_path.read_bytes()
+    valid_data = filesystem_path(valid_path).read_bytes()
     validity_hash = hashlib.sha256(valid_data).hexdigest()
     if editable:
         try:
@@ -163,7 +153,7 @@ def add_object(project, dataset_id, tile_name, expected_signature, points, progr
 
 
 def _read_tile_image(path):
-    data = path.read_bytes()
+    data = filesystem_path(path).read_bytes()
     return cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE), hashlib.sha256(data).hexdigest()
 
 
@@ -179,7 +169,7 @@ def contour_context(dataset, tile_name, rows, points, cancelled=None):
     path, space = resolve_tile_image(dataset, record)
     image, input_hash = _read_tile_image(path)
     valid_path = tile_artifact_path(dataset['path'], record, 'valid_mask')
-    valid_data = valid_path.read_bytes()
+    valid_data = filesystem_path(valid_path).read_bytes()
     valid = cv2.imdecode(np.frombuffer(valid_data, np.uint8), cv2.IMREAD_GRAYSCALE)
     if space != 'native' or image is None or valid is None or image.shape != valid.shape or image.size > MASK_EDITOR_DEFAULTS['max_editor_pixels']:
         raise ValueError(tr('Mask and tile dimensions do not match.'))
@@ -245,8 +235,9 @@ def _replacement(row, pixels, manual, gray, x, y, fields, old_run):
 def change_objects(project, dataset_id, tile_name, object_ids, expected_signature, *, action='merge_objects',
                    operations=None, progress=None, cancelled=None, keep_separate=False, mask_operations=None):
     from . import service
-    from .object_labels import _measurement, _load_document, LABELS_FILENAME, object_key
-    from .object_merging import exact_objects
+    from .label_database import LabelDatabase, bind_initial_labels
+    from .object_labels import _measurement, _load_document, object_key
+    from .object_merging import exact_objects, verified_locations
     dataset = project.get_dataset(dataset_id)
     service._check_cancel(cancelled)
     if not service.results_are_current(dataset):
@@ -258,10 +249,10 @@ def change_objects(project, dataset_id, tile_name, object_ids, expected_signatur
             any(type(i) is not int or i <= 0 for i in object_ids) or len(set(object_ids)) != len(object_ids)):
         raise ValueError(tr('Merge at least two objects from one tile.' if minimum == 2 else 'Select one or more masks from one tile.'))
     output, source, fields, rows, indexed, identity = _measurement(dataset)
-    labels = _load_document(output, indexed, identity)
+    labels = _load_document(output, indexed, identity, project=project)
     keys = {object_key(tile_name,i) for i in object_ids}
     if not keys <= indexed.keys(): raise ValueError(tr('Select one or more masks from one tile.'))
-    old_run = json.loads((output/'measurement_run.json').read_text(encoding='utf8'))
+    old_run = json.loads(filesystem_path(output/'measurement_run.json').read_text(encoding='utf8'))
     records = service.tile_records(dataset)
     contexts = native_contexts(dataset['name'], records, {tile_name, *(row['Tile_Name'] for row in rows)})
     deleting = action == 'delete_objects'
@@ -346,7 +337,7 @@ def change_objects(project, dataset_id, tile_name, object_ids, expected_signatur
         new_rows.extend(replacement['row'] for replacement in replacements)
     new_rows = child_rows(new_rows, contexts)
     target = next_measurement_path(project, dataset)
-    target.parent.mkdir(parents=True,exist_ok=True)
+    filesystem_path(target.parent).mkdir(parents=True, exist_ok=True)
     parent = {k:deepcopy(dataset.get(k)) for k in ('results_dir','last_csv','measurement_signature','objects','measured_at')}
     operation = dict(method='separate_mask_edits' if keep_separate else
         {'merge_objects':'pixelwise_union','correct_objects':'manual_mask','delete_objects':'delete_masks','add_object':'manual_contour'}[action],
@@ -365,13 +356,13 @@ def change_objects(project, dataset_id, tile_name, object_ids, expected_signatur
                          editor_defaults_version=MASK_EDITOR_DEFAULTS_VERSION,
                          polygon_profile='pixel_edges', coordinate_space='native_pixel_edges',
                          rasterization='half_open_pixel_centres_v1')
-    with tempfile.TemporaryDirectory(prefix='.merge_',dir=target.parent) as temporary:
+    with tempfile.TemporaryDirectory(prefix='.merge_', dir=filesystem_path(target.parent)) as temporary:
         staged = Path(temporary)/'measurement'; staged.mkdir()
         def copy_checked(src,dst):
             service._check_cancel(cancelled); return shutil.copy2(src,dst)
-        shutil.copytree(output/'verification_masks',staged/'verification_masks',copy_function=copy_checked)
+        shutil.copytree(filesystem_path(output/'verification_masks'), staged/'verification_masks', copy_function=copy_checked)
         verification = staged/'verification_masks'
-        manifest = json.loads((verification/'object_locations.json').read_text(encoding='utf8'))
+        manifest = verified_locations(dataset, base=verification)
         manifest['objects'] = [e for e in manifest['objects'] if not(e['tile_name'] == tile_name and e['object_id'] in changed_ids)]
         for obj in selected:
             if int(obj['row']['Object_ID']) not in changed_ids:
@@ -389,8 +380,7 @@ def change_objects(project, dataset_id, tile_name, object_ids, expected_signatur
             entry = dict(tile_name=tile_name,object_id=ident,origin_xy=replacement['origin'],tile_shape=list(context['tile_shape']),
                          mask=mask_path.as_posix(),measurement_space='source_pixels')
             if replacement['manual'].any():
-                manual_path = mask_path.with_name(f'obj_{ident:03d}_manual.png')
-                checked_imwrite(verification/manual_path,replacement['manual']); entry['manual_added_mask'] = manual_path.as_posix()
+                write_manual_layer(verification, entry, replacement['manual'])
             manifest['objects'].append(entry)
             review_dir = dataset_path(verification,tile_name); review_dir.mkdir(exist_ok=True)
             mode = old_run.get('settings',{}).get('mask_save_mode','gray_3filter')
@@ -401,7 +391,8 @@ def change_objects(project, dataset_id, tile_name, object_ids, expected_signatur
         with (staged/source.name).open('w',encoding='utf8',newline='') as handle:
             writer=csv.DictWriter(handle,fieldnames=fields); writer.writeheader(); writer.writerows(new_rows)
         run = deepcopy(old_run)
-        run.update(time=timestamp(),operation=action,parent_measurement=parent,merge=operation)
+        run.update(time=timestamp(), operation=action, parent_measurement=parent, merge=operation,
+                   manual_labels_storage='sqlite')
         if action in ('correct_objects', 'add_object'):
             run['contains_manual_mask_edits'] = True
             run['mask_corrections'] = run.get('mask_corrections',[])+[operation]
@@ -440,14 +431,18 @@ def change_objects(project, dataset_id, tile_name, object_ids, expected_signatur
             run['training_annotation_links'] = {k:v for k,v in run['training_annotation_links'].items()
                 if not (v['tile_name'] == tile_name and v['object_id'] in changed_ids)}
         from .provenance import runtime_provenance
+        inherited = {k:v for k,v in labels['labels'].items() if k not in keys}
+        bind_initial_labels(run, inherited)
         run['runtime'] = runtime_provenance(); signature = service.fingerprint(run)
         atomic_json(staged/'measurement_run.json',run)
         atomic_json(staged/'object_merges.json',dict(schema_version=1,parent_measurement=parent,operation=operation,
                                                    source_rows=[o['row'] for o in selected]))
         labels.update(measurement_signature=signature,measurement_reference=dataset_id+':'+signature,
                       csv_sha256=hashlib.sha256((staged/source.name).read_bytes()).hexdigest(),
-                      labels={k:v for k,v in labels['labels'].items() if k not in keys},object_count=len(new_rows),updated_at=timestamp())
-        labels['assigned_count'] = len(labels['labels']); atomic_json(staged/LABELS_FILENAME,labels)
+                      labels=inherited,object_count=len(new_rows),updated_at=timestamp())
+        labels['assigned_count'] = len(labels['labels'])
+        child_index = {object_key(row['Tile_Name'], row['Object_ID']): row for row in new_rows}
+        LabelDatabase(staged).initialize(labels, child_index, legacy_revision=None)
         service._check_cancel(cancelled)
         if not service.results_are_current(dataset) or dataset.get('measurement_signature') != expected_signature:
             raise ValueError(tr('Measurements changed. Reload the tile before merging.'))
@@ -456,5 +451,6 @@ def change_objects(project, dataset_id, tile_name, object_ids, expected_signatur
             raise ValueError(tr('Measurements changed. Reload the tile before merging.'))
         updates = dict(results_dir=str(target),last_csv=str(target/source.name),measurement_signature=signature,
                        objects=len(new_rows),measured_at=run['time'],results_current=True,status='completed')
-        commit_measurement(project, dataset, updates, action, dict(merge=operation), staged=staged, target=target)
+        commit_measurement(project, dataset, updates, action, dict(merge=operation),
+                           staged=staged, target=filesystem_path(target))
     return summary

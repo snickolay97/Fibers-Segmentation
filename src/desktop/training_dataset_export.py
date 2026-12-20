@@ -16,10 +16,12 @@ from src.object_classes import CLASS_CATALOG_VERSION, OBJECT_CLASS_CATALOG
 from .i18n import register_translations, tr
 from .project import atomic_json
 from .service import _check_cancel
+from .segmentation_groups import GroupConnections, SourceGroups
 from .storage_names import filesystem_path
 from .export_safety import publish_new, require_new_export
 from .training_versions import context_key, require_recorded_heads, token, version_folders
-from .training_annotations import AnnotationSession, StaleAnnotationError, image_fingerprint, reopen_active
+from .training_annotations import (AnnotationSession, StaleAnnotationError, image_fingerprint, reopen_active,
+                                   reviewed_instance)
 
 
 _EMPTY = 'No current saved regions have reviewed training pixels.'
@@ -121,6 +123,10 @@ def _window(image, bounds):
 
 def _overlaps(bounds, region, previous):
     """Describe shared supervision in source coordinates without changing either review."""
+    def pair(layer, old_region, new_slice, old_slice):
+        return (tifffile.memmap(filesystem_path(region / layer), mode='r')[new_slice],
+                tifffile.memmap(filesystem_path(old_region / layer), mode='r')[old_slice])
+
     pairs = []
     for old_bounds, old_region in previous:
         shared = _intersection(bounds, old_bounds)
@@ -130,40 +136,46 @@ def _overlaps(bounds, region, previous):
         new_slice = np.s_[y0-bounds[1]:y1-bounds[1], x0-bounds[0]:x1-bounds[0]]
         old_slice = np.s_[y0-old_bounds[1]:y1-old_bounds[1], x0-old_bounds[0]:x1-old_bounds[0]]
 
-        def pair(layer):
-            return (tifffile.memmap(region / layer, mode='r')[new_slice],
-                    tifffile.memmap(old_region / layer, mode='r')[old_slice])
-
-        new_valid, old_valid = pair('valid.tif')
+        new_valid, old_valid = pair('valid.tif', old_region, new_slice, old_slice)
         count = int(np.count_nonzero(new_valid & old_valid))
         if count:
-            new_unknown, old_unknown = pair('unknown.tif')
+            new_unknown, old_unknown = pair('unknown.tif', old_region, new_slice, old_slice)
             known = (new_unknown == 0) & (old_unknown == 0)
-            new_fg, old_fg = pair('foreground.tif')
+            new_fg, old_fg = pair('foreground.tif', old_region, new_slice, old_slice)
             pairs.append(dict(regions=[old_region.name, region.name], source_bounds_xyxy=list(shared),
                               shared_valid_pixels=count, jointly_known_pixels=int(np.count_nonzero(known)),
                               foreground_disagreement_pixels=int(np.count_nonzero(known & (new_fg != old_fg)))))
     return pairs
 
 
-def _split_groups(regions):
+def _split_groups(project, regions):
     """Keep every common source/experiment connected, including linked tile variants."""
-    groups = []
+    from .segmentation_snapshot import _previous
+
+    connections = GroupConnections()
+    current_aliases = {}
     for row in regions:
         context = row['context']
-        identifiers = {(kind, str(context[key])) for kind, key in
+        identifiers = {f'{kind}:{context[key]}' for kind, key in
                        [('source', 'source_id'), ('experiment', 'experiment_id'), ('dataset', 'dataset_id')]
                        if context.get(key)}
-        members = [row]
-        for group in groups.copy():
-            if identifiers & group[0]:
-                identifiers.update(group[0])
-                members.extend(group[1])
-                groups.remove(group)
-        groups.append((identifiers, members))
+        identifiers.update('experiment:' + value for value in row['linked_experiment_ids'])
+        if row['source_sha256']:
+            identifiers.add('tiff-sha256:' + row['source_sha256'])
+        current_aliases[row['id']] = sorted(identifiers) or ['region:' + row['id']]
+        connections.connect(current_aliases[row['id']])
+    # A previous snapshot can connect two current groups even after a rename.
+    # Only the frozen manifest is needed, never the stored sample files.
+    for prior in _previous(project):
+        for group in prior['groups']:
+            connections.connect(group['aliases'])
+    groups = defaultdict(list)
+    for row in regions:
+        groups[connections.root(current_aliases[row['id']][0])].append(row)
     result = []
-    for number, (identifiers, members) in enumerate(groups, 1):
+    for number, members in enumerate(groups.values(), 1):
         name = f'group_{number:06d}'
+        identifiers = {tuple(key.split(':', 1)) for row in members for key in current_aliases[row['id']]}
         for row in members:
             row['split_group'] = name
         result.append(dict(id=name, regions=sorted(row['id'] for row in members),
@@ -172,6 +184,7 @@ def _split_groups(regions):
                            dataset_ids=sorted(key for kind, key in identifiers if kind == 'dataset'),
                            requires_group_confirmation=any(
                                row['context'].get('source_identity', {}).get('requires_group_confirmation', False)
+                               or (bool(row['context'].get('source_id')) and not row['source_sha256'])
                                or not (row['context'].get('source_id') or row['context'].get('experiment_id'))
                                for row in members)))
     return result
@@ -228,10 +241,11 @@ def _coco_rle(mask):
     return {'size': list(mask.shape), 'counts': encoded.decode('ascii')}
 
 
-def _write_coco(session, rows, region_id, root, coco):
+def _write_coco(session, rows, region_id, root, coco, *, region):
     if not session.complete:
         return set(), 'partial_region'
-    known = session.valid & ~session.ignore
+    # Use exactly the semantic supervision domain, including excluded crossings.
+    known = tifffile.imread(region / 'unknown.tif') == 0
     crops = _object_crops(known, [row['rect'] for row in rows])
     included = set()
     for crop in crops:
@@ -285,7 +299,7 @@ def _write_region(session, region_id, staged, selection, coco):
                          area_px=int(np.count_nonzero(obj['mask'])), native_image=prefix+'image.tif',
                          instance_mask=prefix+'instances.tif', source_id=session.context.get('source_id'),
                          experiment_id=session.context.get('experiment_id')))
-    included, reason = _write_coco(session, rows, region_id, staged/'coco', coco)
+    included, reason = _write_coco(session, rows, region_id, staged/'coco', coco, region=region)
     summary = dict(id=region_id, annotation_id=session.id, saved_version=selection,
                    image_fingerprint=session.image_fingerprint, context=session.context,
                    complete=session.complete, objects=len(rows), native_image=prefix+'image.tif',
@@ -302,6 +316,7 @@ def export_training_dataset(project, destination, *, progress=None, cancelled=No
     target = require_new_export(destination, project=project)
     _check_cancel(cancelled)
     entries = _catalog(root)
+    sources = SourceGroups(project, cancelled)
     require_recorded_heads(project)
     selected = _latest(project, entries, cancelled)
     regions, skipped, overlaps = [], [], []
@@ -328,15 +343,23 @@ def export_training_dataset(project, destination, *, progress=None, cancelled=No
                     skipped.append(dict(saved_version=selection, reason='unavailable_or_stale', detail=str(error)))
                     continue
                 if not (session.complete and np.any(session.valid & ~session.ignore)
-                        or any(obj['reviewed'] for obj in session.objects.values())):
+                        or any(reviewed_instance(obj) for obj in session.objects.values())):
                     skipped.append(dict(saved_version=selection, reason='no_reviewed_pixels'))
                     continue
                 context = session.context
-                coordinate_space = (('source', context['source_id']) if context.get('source_id')
-                                    else ('dataset', context['dataset_id']))
+                try:
+                    binary, experiments = sources.identify(context)
+                except (OSError, ValueError):
+                    # Keep portable data when source identity cannot be verified.
+                    binary = None
+                    experiments = sources.linked_experiments(source_id=context.get('source_id'))
+                coordinate_space = (('tiff-sha256', binary) if binary else ('source', context['source_id'])
+                                    if context.get('source_id') else ('dataset', context['dataset_id']))
                 group = (coordinate_space, context['channel'], context['plane'])
                 region_id = f'{len(regions)+1:06d}'
                 summary, rows = _write_region(session, region_id, staged, selection, coco)
+                summary.update(source_sha256=binary, experiment_ids=sources.experiments(context),
+                               linked_experiment_ids=experiments)
                 writer.writerows(rows)
                 regions.append(summary)
                 region = staged/'regions'/region_id
@@ -352,7 +375,7 @@ def export_training_dataset(project, destination, *, progress=None, cancelled=No
         _check_cancel(cancelled)
         summary = dict(regions=len(regions), objects=sum(r['objects'] for r in regions),
                        coco_images=len(coco['images']), coco_objects=len(coco['annotations']), skipped=len(skipped))
-        split_groups = _split_groups(regions)
+        split_groups = _split_groups(project, regions)
         group_by_region = {region['id']: region['split_group'] for region in regions}
         for image in coco['images']:
             image['solodata_split_group'] = group_by_region[image['solodata_region']]
@@ -365,6 +388,7 @@ def export_training_dataset(project, destination, *, progress=None, cancelled=No
             overlap_coordinates='Half-open native source XYXY on the same channel and plane. Imported tiles without a source ID are compared within their dataset.',
             repeated_mask_encoding='SHA-256 of the bounding-box crop flattened in row-major order and bit-packed most significant bit first.',
             split=None, split_groups=split_groups, superseded_versions=len(entries)-len(selected),
+            experiment_grouping={key: sources.grouping[key] for key in ('version', 'sha256')},
             regions=regions, skipped=skipped, overlaps=overlaps,
             repeated_masks=[dict(source_bounds_xyxy=list(rect), mask_sha256=checksum, objects=matches,
                                  class_disagreement=len({obj['class_id'] for obj in matches}) > 1)
@@ -385,7 +409,7 @@ def export_training_dataset(project, destination, *, progress=None, cancelled=No
                 raise ValueError(tr(_CHANGED)) from error
             if image_fingerprint(image, valid, active) != row['image_fingerprint']:
                 raise ValueError(tr(_CHANGED))
-        if _catalog(root) != entries:
+        if _catalog(root) != entries or not sources.unchanged(project):
             raise ValueError(tr(_CHANGED))
         _check_cancel(cancelled)
         publish_new(staged, target, project=project)

@@ -1,5 +1,6 @@
 """Hebrew coverage, formatting and stable scientific identifiers."""
 import ast
+from importlib import import_module
 from pathlib import Path
 import re
 import string
@@ -41,7 +42,7 @@ class HebrewTranslationTests(unittest.TestCase):
 
     def test_all_existing_ui_catalogs_have_hebrew_translations(self):
         # Load the same dynamic catalogues in isolated runs as in the application.
-        from src.desktop import main_window
+        import_module('src.desktop.main_window')
 
         required=set()
         for path in (ROOT/'src/desktop').glob('*.py'):

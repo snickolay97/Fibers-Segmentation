@@ -9,6 +9,13 @@ from src.default_settings import (DEFAULTS_VERSION, EDITOR_DEFAULTS, EDITOR_DEFA
 from .i18n import get_language, register_translations, tr
 from .help_walkthrough import FIRST_RUN, GUIDED_SECTIONS
 from .help_ai_text import ARTICLE, label
+from .integrity_help import NOTES as INTEGRITY_NOTES
+from .metadata_audit_help import NOTES as METADATA_NOTES
+from .models_audit_help import NOTES as MODEL_NOTES
+from .ownership_audit_help import NOTES as OWNERSHIP_NOTES
+from .science_audit_help import NOTES as MEASUREMENT_NOTES
+from .storage_audit_help import NOTES as STORAGE_NOTES
+from .ui_audit_help import NOTES as WORKFLOW_NOTES
 from .parameter_guidance import GUIDANCE
 from .parameter_reference import FILTERS, MASK, MEASURE, SOURCES, TILING, PARAMETER_REFERENCE, parameter_entry, reference_rows
 from .qt import QtCore, QtGui, QtWidgets
@@ -1011,6 +1018,10 @@ _PARAMETER_STARTERS = {
                 'הגדרות אלו משנות אילו פיקסלים ייחשבו לעצם נמדד. אחרי שינוי השוו את מסכות האימות ואת ערכי התכונות. סף גודל יכול להסיר רכיבים קטנים. בדקו אם חלקיקים אמיתיים נעלמו יחד עם הרעש.'),
 }
 TOPICS['ai_help'] = ARTICLE
+for _notes in (OWNERSHIP_NOTES, MEASUREMENT_NOTES, STORAGE_NOTES, MODEL_NOTES, WORKFLOW_NOTES,
+               METADATA_NOTES, INTEGRITY_NOTES):
+    for _topic, _translations in _notes.items():
+        TOPICS[_topic]['paragraphs'] += (_t(*_translations),)
 register_translations(_RU, hebrew=_HE)
 
 
@@ -1132,6 +1143,14 @@ class HelpCenter(QtWidgets.QDialog):
         if self.pages.currentIndex() == 1 and self._current_parameter:
             self._show_parameter(self._current_parameter)
 
+    def _current_value(self, key):
+        value = self._format_value(self.current_settings.get(key, _MISSING), key)
+        mode = self.current_settings.get('calibration_mode')
+        if key == 'pixel_size_um' and mode in ('auto', 'manual'):
+            source = 'From TIFF metadata' if mode == 'auto' else 'Manual / source pixels'
+            return value + ' · ' + self._text(source)
+        return value
+
     def _format_value(self, value, key=None):
         if value is _MISSING:
             return self._text('Not supplied')
@@ -1241,7 +1260,7 @@ class HelpCenter(QtWidgets.QDialog):
                 values = (
                     entry['title'] + '\n' + key,
                     self._format_value(entry['factory_default'], key),
-                    self._format_value(self.current_settings.get(key, _MISSING), key),
+                    self._current_value(key),
                     entry['valid_range'],
                 )
                 for column, value in enumerate(values):
@@ -1312,12 +1331,12 @@ class HelpCenter(QtWidgets.QDialog):
         body += '<p><b>' + self._inline(self._text('Where to find it')) + '</b><br>' + self._inline(self._text(location)) + '</p>'
         body += '<p><code dir="ltr">' + self._inline(key) + '</code></p>'
         pairs = [('Factory default', self._format_value(entry['factory_default'], key)),
-                 ('Current value', self._format_value(self.current_settings.get(key, _MISSING), key))]
+                 ('Current value', self._current_value(key))]
         alignment = 'right' if self.language == 'he' else 'left'
         body += f'<table align="{alignment}" cellspacing="0" cellpadding="8" border="1"><tr>'
         body += ''.join('<th>' + self._inline(self._text(label)) + '</th>' for label, _ in pairs)
         body += '</tr><tr>' + ''.join('<td>' + self._inline(value) + '</td>' for _, value in pairs) + '</tr></table>'
-        for label, value in (
+        for heading, value in (
             ('Try it and check the result', self._text(_PARAMETER_GUIDANCE[key])),
             ('How it works', entry['purpose']),
             ('Increase / enable', entry['increase']),
@@ -1325,7 +1344,7 @@ class HelpCenter(QtWidgets.QDialog):
             ('Example', entry['example']),
             ('Important', entry['safety']),
         ):
-            body += '<h3>' + self._inline(self._text(label)) + '</h3><p>' + self._inline(value) + '</p>'
+            body += '<h3>' + self._inline(self._text(heading)) + '</h3><p>' + self._inline(value) + '</p>'
         body += '<h3>' + self._inline(self._text('Pipeline validation and units')) + '</h3><p>'
         body += self._inline(entry['valid_range']) + '<br>' + self._inline(entry['unit']) + '</p>'
         body += '<p>' + self._inline(self._text('Desktop fields can have narrower limits than the pipeline rules. Available channels and slices depend on the TIFF.')) + '</p>'

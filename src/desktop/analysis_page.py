@@ -1,5 +1,5 @@
-"""The last workflow page contains current tables, charts and exports."""
-from . import segmentation_text
+"""Display the results table, charts and export controls."""
+from . import segmentation_text as segmentation_text  # Register labels shared with the segmentation workspace.
 from .help import attach_help, install_image_help
 from .i18n import get_language, register_translations, tr
 from .qt import QtCore, QtWidgets, show_centered_window
@@ -41,14 +41,16 @@ class AnalysisPage(QtWidgets.QWidget):
         if history_notice:
             # Display raw historical rows only here. Keep the active object,
             # class, chart and export models empty.
-            self.table.load_csv(dataset['last_csv'])
+            self.table.load_measurement(dataset, historical=True)
             self.summary.setText(history_notice)
             self.tabs.setCurrentWidget(self.table)
             if self.isVisible():
                 self.ensure_plot()
             return
         if dataset and dataset.get('last_csv') and fields:
-            self.table.load_csv(dataset['last_csv']); self.table.set_manual_labels(labels)
+            # Reuse the verified gallery snapshot. Do not reopen a mutable file.
+            self.table.set_csv_rows(dataset['last_csv'], fields, rows)
+            self.table.set_manual_labels(labels)
         else:
             self.table.clear()
         count, labeled = len(rows), labels.get('assigned',0)

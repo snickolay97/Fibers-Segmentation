@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 from skimage.graph import MCP_Geometric
 from src import config
-from src.app_settings import PipelineSettings, PipelineCancelled
+from src.app_settings import PipelineCancelled
 from src.tile_scale import scale_metadata, fixed_canvas
 from src.search_animation import save_search_animation
 from src.partition_geometry import (checked_imwrite, connected_components_striped,

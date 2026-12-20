@@ -10,6 +10,7 @@ from unittest.mock import Mock
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from src.desktop import help_screens
+from src.desktop.i18n import get_language, set_language
 from src.desktop.qt import QtCore, QtGui, QtWidgets
 
 
@@ -19,6 +20,7 @@ class HelpScreensTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def setUp(self):
+        self.addCleanup(set_language, get_language())
         self.window = QtWidgets.QMainWindow()
         self.surface = QtWidgets.QWidget()
         self.surface.setStyleSheet('background-color: #22aaff;')

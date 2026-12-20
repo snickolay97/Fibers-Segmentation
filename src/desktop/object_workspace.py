@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from .help import attach_help, help_label
-from . import fiber_text, roi_text  # Register the shared measurement actions.
+from . import fiber_text as fiber_text, roi_text as roi_text  # Register the shared measurement actions.
 from .i18n import register_translations, tr
 from .mask_workspace import MaskWorkspace
 from .qt import QtCore, QtWidgets

@@ -9,6 +9,7 @@ import sqlite3
 
 from src import __version__
 from src.default_settings import AI_HELP_DEFAULTS as CONFIG
+from .help_chat_store import MAX_ANSWER_LENGTH, safe_chat_text
 from .help_openai import HelpError
 from . import help_hybrid, help_knowledge
 from .i18n import tr
@@ -174,7 +175,7 @@ def decode_answer(raw, targets):
     try:
         result = json.loads(raw)
         answer, ids = result['answer'], result['targets']
-        if not isinstance(answer, str) or not answer.strip() or not isinstance(ids, list):
+        if not safe_chat_text(answer, MAX_ANSWER_LENGTH) or not isinstance(ids, list):
             raise ValueError
         if len(ids) > CONFIG['max_steps'] or not all(isinstance(i, str) and i in targets for i in ids):
             ids = []
@@ -201,6 +202,8 @@ def prepare(question, language, current, *, embed=None, history=(), targets=None
         payload['text'] = dict(format=dict(type='json_schema', name='help_response', strict=True, schema=schema))
     previous = ''
     for q, a in reversed(history[-CONFIG['history_turns']:]):
+        if not safe_chat_text(q, CONFIG['question_length']) or not safe_chat_text(a, MAX_ANSWER_LENGTH):
+            continue
         turn = f'User: {q[:400]}\nAssistant: {a[:700]}\n'
         if len((turn + previous).encode()) > 6000:
             break

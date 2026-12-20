@@ -5,7 +5,6 @@ import importlib
 import json
 import os
 from pathlib import Path
-import sqlite3
 import subprocess
 import sys
 import unittest
@@ -237,7 +236,8 @@ connection.execute("UPDATE class_counts SET assigned=0 WHERE class_key='fiber'")
 connection.execute("UPDATE class_counts SET assigned=1 WHERE class_key='particle'")
 os._exit(0)
 """
-        result=subprocess.run([sys.executable,'-B','-c',script,str(self.store.path)],capture_output=True,timeout=20)
+        result = subprocess.run(  # noqa: S603 - A fixed crash simulation receives the temporary DB as a separate argument.
+            [sys.executable, '-B', '-c', script, str(self.store.path)], capture_output=True, timeout=20)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertTrue(Path(str(self.store.path)+'-journal').exists())
         report=service.get_object_labels(self.dataset)

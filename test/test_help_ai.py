@@ -29,6 +29,24 @@ def response(text='Answer [1]'):
 
 
 class RetrievalTests(unittest.TestCase):
+    def test_integrity_guidance_is_localized_in_the_manual_and_search(self):
+        from src.desktop.help_center import TOPICS
+        from src.desktop.help_retrieval import _records
+        from src.desktop.i18n import tr
+
+        for language, alphabet in (('en', '[a-z]'), ('ru', '[а-я]'), ('he', '[א-ת]')):
+            records = {(key, body) for kind, key, _, body in _records(language) if kind == 'topic'}
+            for topic, token in (('export', 'Source_SHA256'), ('model_evaluation', 'Measurement_Space'),
+                                 ('database', 'parent_measurement'), ('tiles', '--raw-output-dir'),
+                                 ('tiles', 'project.json'), ('manual_types', 'SHA-256'),
+                                 ('ai_help', 'API'), ('sources', 'OME-TIFF')):
+                with self.subTest(language=language, topic=topic):
+                    bodies = [tr(p, language) for p in TOPICS[topic]['paragraphs'] if token in p]
+                    self.assertTrue(bodies)
+                    self.assertRegex(bodies[-1], alphabet)
+                    self.assertIn(token, bodies[-1])
+                    self.assertIn((topic, bodies[-1]), records)
+
     def test_domain_terms_and_deduplication(self):
         current = ('topic', 'getting_started')
         data, sources = prepare('Что такое Native и Model?', 'ru', current)
@@ -86,6 +104,19 @@ class RetrievalTests(unittest.TestCase):
         for question in (fake_key(), 'x' * 1201, ''):
             with self.assertRaises(api.HelpError):
                 prepare(question, 'en', ('parameter', 'gamma'))
+
+    def test_history_rejects_entire_unsafe_pairs_before_truncating(self):
+        secret = fake_key()
+        history = [('Earlier safe question', 'Earlier safe answer'),
+                   (secret, 'Rejected answer'),
+                   ('Rejected question', 'x' * 760 + secret)]
+        body, _ = prepare('What is gamma?', 'en', ('parameter', 'gamma'), history=history)
+        prompt = json.loads(body)['input']
+        self.assertFalse(secret in prompt)
+        self.assertNotIn('Rejected answer', prompt)
+        self.assertNotIn('Rejected question', prompt)
+        self.assertIn('Earlier safe question', prompt)
+        self.assertIn('Earlier safe answer', prompt)
 
     def test_invalid_credentials_never_written(self):
         with patch.object(vault, '_api') as native:

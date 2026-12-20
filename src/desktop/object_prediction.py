@@ -8,11 +8,11 @@ import re
 import tempfile
 
 from src.object_classes import CLASS_CATALOG_VERSION
-from .evaluation_crops import EvaluationCrops
+from .evaluation_crops import EvaluationCrops, EvidenceError
 from .i18n import register_translations, tr
 from .model_catalog import models_for, normalize_model_ids
 from .model_evaluation import CLASS_IDS
-from .model_evaluation_data import _sha256
+from .model_evaluation_data import _sha256, source_digest
 from .object_labels import RF_PREDICTORS, _load_document, _measurement, object_key
 from .object_review_selection import SELECTION_ERROR
 from .project import atomic_json, timestamp
@@ -167,12 +167,11 @@ def _source_overlap(dataset, identity, evaluation, cancelled):
     }
     source_path = Path(dataset['source_path']) if dataset.get('source_path') else None
     known_hashes = [entry.get('source_sha256') for entry in audits]
-    source_digest = (_sha256(source_path, cancelled)
-                     if not matching_ids and any(known_hashes) and source_path and source_path.is_file() else None)
+    actual, verified = source_digest(dataset, cancelled) if not matching_ids else (None, False)
     overlap = 'unknown'
-    if matching_ids or (source_digest is not None and source_digest in known_hashes):
+    if matching_ids or (actual is not None and actual in known_hashes):
         overlap = 'same_source'
-    elif source_digest is not None and all(known_hashes):
+    elif verified and all(known_hashes) and audits and all(entry.get('source_verified') is True for entry in audits):
         overlap = 'different_source'
     names = {Path(str(dataset.get('name', ''))).stem.casefold()}
     if source_path is not None:
@@ -202,7 +201,7 @@ def predict_objects(project, evaluation_path, model_key, dataset_id, tile_names=
             raise ValueError(tr('Select measured tiles from the current dataset.'))
         available = set(tile_names)
     _event(progress, 'object_prediction', tr('Reading unlabelled measured objects'))
-    labels = _load_document(output, indexed, identity)['labels']
+    labels = _load_document(output, indexed, identity, project=project)['labels']
     chosen = None
     if object_keys is not None:
         if (not isinstance(object_keys, list) or not object_keys
@@ -223,7 +222,6 @@ def predict_objects(project, evaluation_path, model_key, dataset_id, tile_names=
     dataset_info = dict(identity, name=dataset.get('name', dataset_id),
                         results_dir=output.relative_to(workspace).as_posix(),
                         source_id=dataset.get('source_id'))
-    mask_root = output / 'verification_masks'
     rows = []
     for key, row in selected:
         _check_cancel(cancelled)
@@ -236,11 +234,14 @@ def predict_objects(project, evaluation_path, model_key, dataset_id, tile_names=
         except (ValueError, TypeError, KeyError, OverflowError):
             raise ValueError(tr('Missing or invalid predictors in {dataset}. Check area units and calibration.',
                                 dataset=dataset_info['name'])) from None
-        mask, crop = crops.paths(dataset_info['results_dir'], tile, ident)
+        mask, crop, verified = crops.checked_paths(dataset_info['results_dir'], tile, ident,
+                                                  signature=identity['measurement_signature'])
         rows.append(dict(dataset_id=dataset_id, tile_name=tile, object_id=ident, values=values,
                          evaluation_overlap=exact_rows.get(key),
-                         mask_path=mask.relative_to(workspace).as_posix() if mask and mask_root in mask.parents else None,
-                         crop_path=crop.relative_to(workspace).as_posix() if crop and mask_root in crop.parents else None))
+                         mask_path=mask.relative_to(workspace).as_posix() if mask else None,
+                         crop_path=crop.relative_to(workspace).as_posix() if crop else None,
+                         mask_sha256=verified or (_sha256(mask, cancelled) if mask else None),
+                         crop_sha256=_sha256(crop, cancelled) if crop else None))
     for start in range(0, len(rows), 4096):
         _check_cancel(cancelled)
         batch = rows[start:start + 4096]
@@ -253,7 +254,7 @@ def predict_objects(project, evaluation_path, model_key, dataset_id, tile_names=
                current=start + len(batch), total=len(rows))
     # Bind the report to the measurement bytes and eligible identities used
     # above. An intervening change must leave the destination unpublished.
-    current_labels = _load_document(output, indexed, identity)['labels']
+    current_labels = _load_document(output, indexed, identity, project=project)['labels']
     if (identity['csv_sha256'] != _sha256(source, cancelled) or not results_are_current(dataset)
             or any(key in current_labels for key, _ in selected)):
         raise ValueError(tr('Recalculate the selected measurements before predicting object classes.'))
@@ -280,6 +281,25 @@ def predict_objects(project, evaluation_path, model_key, dataset_id, tile_names=
     return dict(status='completed', path=str(destination / 'report.json'), rows=len(rows))
 
 
+def review_evidence(crops, dataset, row):
+    """Recheck paths and bytes against both the measurement and the frozen prediction."""
+    mask, crop, verified = crops.checked_paths(dataset['results_dir'], row['tile_name'], row['object_id'],
+                                              signature=dataset.get('measurement_signature'))
+    for key, file, digest in (('mask', mask, verified), ('crop', crop, None)):
+        relative = row.get(key + '_path')
+        if not relative:
+            continue
+        if file is None or file != crops.root / relative:
+            raise EvidenceError()
+        checksum = key + '_sha256'
+        try:
+            if checksum in row and row[checksum] != (digest or _sha256(file, None)):
+                raise EvidenceError()
+        except OSError as error:
+            raise EvidenceError() from error
+    return mask if row.get('mask_path') else None, crop if row.get('crop_path') else None, verified
+
+
 def _load_prediction(project, prediction_path, *, check_images):
     """Read and validate a project-owned prediction, including its frozen row paths."""
     workspace = Path(project.workspace).resolve()
@@ -302,7 +322,7 @@ def _load_prediction(project, prediction_path, *, check_images):
                 or workspace not in results.parents):
             raise ValueError(tr(_BAD_REVIEW))
         mask_root = relative_results / 'verification_masks'
-        resolved_masks = (workspace / mask_root).resolve() if check_images else None
+        crops = EvaluationCrops(workspace) if check_images else None
         keys = set()
         for row in snapshot['rows']:
             key = object_key(row['tile_name'], row['object_id'])
@@ -315,10 +335,11 @@ def _load_prediction(project, prediction_path, *, check_images):
                     relative = Path(row[field])
                     if mask_root not in relative.parents or '..' in relative.parts:
                         raise ValueError(tr(_BAD_REVIEW))
-                    if check_images and (results not in resolved_masks.parents
-                                         or resolved_masks not in (workspace / relative).resolve().parents):
-                        raise ValueError(tr(_BAD_REVIEW))
+            if check_images:
+                review_evidence(crops, dataset, row)
         return dict(report, signature=signature)
+    except EvidenceError:
+        raise
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
         raise ValueError(tr(_BAD_REVIEW)) from exc
 
@@ -389,6 +410,9 @@ def save_review(project, prediction_path, tile_name, object_id, decision, *, act
         if decision is None:
             decisions.pop(key, None)
         else:
+            snapshot = report['snapshot']
+            row = next(r for r in snapshot['rows'] if object_key(r['tile_name'], r['object_id']) == key)
+            review_evidence(EvaluationCrops(project.workspace), snapshot['datasets'][0], row)
             decisions[key] = dict(decision=decision, time=timestamp())
             if decision == 'incorrect':
                 decisions[key]['actual_class'] = actual_class

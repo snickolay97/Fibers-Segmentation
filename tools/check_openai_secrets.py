@@ -5,6 +5,11 @@ from pathlib import Path
 import re
 import subprocess
 
+if __package__:
+    from .local_executables import find_program
+else:
+    from local_executables import find_program
+
 KEY = re.compile(rb'sk-[a-zA-Z0-9_-]{16,}')
 
 
@@ -16,10 +21,14 @@ def unsafe(name, data):
 
 def snapshot(revision):
     # Use blobs, not working files. Never print matches, filenames or file contents.
-    cmd = ['git', 'ls-tree', '-r', '-z', revision] if revision else ['git', 'ls-files', '-s', '-z']
-    listing = subprocess.check_output(cmd)
-    with subprocess.Popen(['git', 'cat-file', '--batch'], stdin=subprocess.PIPE,
-                          stdout=subprocess.PIPE) as proc:
+    if revision is not None and (not revision.strip() or revision.startswith('-')):
+        raise ValueError('Expected a Git revision.')
+    git = find_program('git')
+    cmd = [git, 'ls-tree', '-r', '-z', revision] if revision else [git, 'ls-files', '-s', '-z']
+    listing = subprocess.check_output(cmd)  # noqa: S603 - Absolute Git path, fixed options and a single non-option revision, without a shell.
+    with subprocess.Popen(  # noqa: S603 - The same Git executable receives fixed arguments and reads object IDs via stdin.
+        [git, 'cat-file', '--batch'], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    ) as proc:
         try:
             for entry in listing.split(b'\0'):
                 if not entry:

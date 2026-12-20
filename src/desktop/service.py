@@ -1,36 +1,39 @@
 """Project operations used by both the desktop UI and isolated workers."""
 from pathlib import Path
 from datetime import datetime, timezone
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import csv
 import hashlib
+import io
 import json
 import os
 import shutil
 import tempfile
 import uuid
 
-from src.desktop.project import atomic_json, timestamp
+from src.desktop.project import ProjectRevisionError, atomic_json, timestamp
 from src.measurement_method import uses_current_method
 from src.label_profiles import (CHANGED, INVALID, PROFILE_FILENAME, content_signature,
                                 label_files, resolve_profile, verify_profile, write_profile)
 from src.desktop.i18n import register_translations, tr
 from src.default_settings import FACTORY_DEFAULTS, STRAIGHT_SHIFT_FIELDS, TIFF_VIEW_DEFAULTS
-from .storage_names import (next_measurement_path, readable_name, reserved_dataset_folders,
+from .storage_names import (filesystem_path, next_measurement_path, readable_name, reserved_dataset_folders,
                             unused_file, new_version, version_path)
 from .source_options import imported_options, measurement_matches_preparation, source_options
-from .dataset_identity import dataset_matches, dataset_revision, file_sha256, published_revision_matches
+from .dataset_identity import active_tile_ids, dataset_matches, dataset_revision, file_sha256, published_revision_matches
 from .identity_text import TILES_CHANGED, UNVERIFIED_LABELS
 from .export_safety import publish_new
 from .file_revision import file_revision
 from .project_ownership import can_reuse_dataset, require_current, require_owned_dataset, require_owned_path
 
 INVALID_STILL = 'Cannot read {name}. Choose a valid single-frame PNG, JPEG, BMP or WebP image.'
+CSV_CHANGED = 'The CSV does not match this measurement. Restore the complete version or measure again.'
 
 HISTORICAL_TABLE = ('Read-only table. The local Otsu version is unverified. '
                     'Measure again before using these results and review the classes.')
 
 register_translations({
+    CSV_CHANGED: 'CSV не соответствует измерению. Восстановите версию целиком или повторите измерение.',
     INVALID_STILL: 'Не удалось прочитать {name}. Выберите исправное однокадровое изображение PNG, JPEG, BMP или WebP.',
     HISTORICAL_TABLE: ('Таблица только для чтения. Версия локального Otsu не подтверждена. '
                        'Перед использованием результатов повторите измерение и проверьте классы.'),
@@ -41,6 +44,7 @@ register_translations({
         'Сохранённый предпросмотр больше не соответствует этому TIFF. Рассчитайте предпросмотр для выбранного TIFF заново.',
     'Select a supported display resolution.': 'Выберите доступное разрешение просмотра.',
 }, hebrew={
+    CSV_CHANGED: 'קובץ ה־CSV אינו תואם למדידה. שחזרו את הגרסה המלאה או מדדו שוב.',
     INVALID_STILL: 'לא ניתן לקרוא את {name}. בחרו תמונה תקינה בעלת מסגרת אחת מסוג PNG, JPEG, BMP או WebP.',
     HISTORICAL_TABLE: ('הטבלה לקריאה בלבד. גרסת Otsu המקומי לא אומתה. '
                        'לפני השימוש בתוצאות, מדדו מחדש ובדקו את הסיווגים.'),
@@ -223,50 +227,82 @@ def mark_reviewed(project, dataset_id):
     project.add_history('mark_reviewed', dataset_id=dataset_id)
 
 
-def _tile_manager(project, dataset):
+@contextmanager
+def _tile_change(project, dataset):
+    """Retain the original model paths, audit file and in-memory state until JSON commits."""
     from src.black_tiles import STATE_FILE
     from src.tile_manager import TileManager
     require_owned_dataset(project, dataset)
     base = Path(dataset['path'])
+    revision = project.revision
+    original = dataset.copy()
 
     def before_write(planned):
         # Inspect all effective destinations, including raw moves, before any rename.
+        resources.enter_context(project.write_guard())
+        if project.revision != revision:
+            # A progress callback may have changed this very handle while
+            # automatic exclusion was still examining the native images.
+            raise ProjectRevisionError()
         require_owned_dataset(project, dataset)
-        require_owned_path(project, base / STATE_FILE)
+        state = filesystem_path(require_owned_path(project, base / STATE_FILE))
         for source, target in planned:
             require_owned_path(project, source)
             require_owned_path(project, target)
+        if state.exists():
+            # Stage a byte-for-byte backup before moving tiles. Restoring it by
+            # rename does not require rewriting the sidecar on a full disk.
+            directory = resources.enter_context(tempfile.TemporaryDirectory(
+                prefix='.prior_', dir=filesystem_path(base)))
+            backup = Path(directory) / STATE_FILE
+            shutil.copy2(state, backup)
+            rollback.callback(os.replace, backup, state)
+        else:
+            rollback.callback(state.unlink, missing_ok=True)
 
     raw = Path(dataset['raw_path']).parent if dataset.get('raw_path') else None
-    return TileManager(output_dir=base.parent, raw_output_dir=raw, before_write=before_write)
+    with ExitStack() as resources, ExitStack() as rollback:
+        try:
+            yield TileManager(output_dir=base.parent, raw_output_dir=raw,
+                              before_write=before_write, rollback=rollback)
+        except BaseException:
+            if project.revision == revision:
+                dataset.clear()
+                dataset.update(original)
+            else:
+                # The manifest already names the new state, even if a later
+                # acknowledgment or refresh failed.
+                rollback.pop_all()
+            raise
+        rollback.pop_all()
 
 
 def exclusion(project, dataset_id, specs, excluded=True):
     """Change the active tiles and retire measurements based on the old set."""
     dataset = project.get_dataset(dataset_id)
-    manager = _tile_manager(project, dataset)
     base = Path(dataset['path'])
-    count = manager.exclude(base.name, specs) if excluded else manager.restore(base.name, specs)
-    if count:
-        dataset['last_csv'] = None
-        dataset['results_current'] = False
-        dataset['status'] = 'ready' if dataset.get('labels_dir') else 'awaiting_annotations'
-        project.add_history('exclude' if excluded else 'restore', dataset_id=dataset_id, specs=specs, count=count)
+    with _tile_change(project, dataset) as manager:
+        count = manager.exclude(base.name, specs) if excluded else manager.restore(base.name, specs)
+        if count:
+            dataset['last_csv'] = None
+            dataset['results_current'] = False
+            dataset['status'] = 'ready' if dataset.get('labels_dir') else 'awaiting_annotations'
+            project.add_history('exclude' if excluded else 'restore', dataset_id=dataset_id, specs=specs, count=count)
     return {'count': count, 'excluded': excluded}
 
 
 def exclude_black_tiles(project, dataset_id, progress=None, cancelled=None):
     """Audit only project-owned pixels; retire results when inclusion changes."""
     from src.overview_reconstructor import HighResOverviewReconstructor
-    from . import black_tile_text
+    from . import black_tile_text as black_tile_text  # Register automatic tile exclusion messages in the worker.
     dataset = project.get_dataset(dataset_id)
-    manager = _tile_manager(project, dataset)
     base = Path(dataset['path']).resolve()
     require_owned_path(project, base / 'overview')
-    report = manager.exclude_black(base.name,progress,cancelled)
-    if report['count']:
-        dataset.update(results_current=False,last_csv=None)
-        project.add_history('exclude_black_tiles',dataset_id=dataset_id,**report)
+    with _tile_change(project, dataset) as manager:
+        report = manager.exclude_black(base.name, progress, cancelled)
+        if report['count']:
+            dataset.update(results_current=False, last_csv=None)
+            project.add_history('exclude_black_tiles', dataset_id=dataset_id, **report)
     # Always refresh this first-audit map so older manual exclusions get labels too.
     HighResOverviewReconstructor().reconstruct_dataset(base,
         target_dim=(dataset.get('settings') or project.settings).get('overview_size',6000),
@@ -281,11 +317,31 @@ def inspect_labels(project, dataset_id):
     return inspect(dataset['path'], folder, polygon_profile=profile)
 
 
-def read_results(dataset):
+def verify_measurement_csv(dataset, *, digest=None, run=None):
+    """Check the bytes used by a consumer against the original signed run, when available."""
+    folder = Path(dataset['results_dir']).resolve()
+    source = Path(dataset.get('last_csv') or '').resolve()
+    if source.parent != folder or not source.is_file():
+        raise ValueError(tr(CSV_CHANGED))
+    if run is None:
+        run = json.loads((folder / 'measurement_run.json').read_bytes())
+        if not isinstance(run, dict) or dataset.get('measurement_signature') != fingerprint(run):
+            raise ValueError(tr(CSV_CHANGED))
+    if 'csv_sha256' in run:
+        actual = file_sha256(source, cached=True) if digest is None else digest
+        if run['csv_sha256'] != actual:
+            raise ValueError(tr(CSV_CHANGED))
+
+
+def read_results(dataset, *, allow_historical=False):
     path = dataset.get('last_csv')
-    if not path or not results_are_current(dataset) or not Path(path).is_file():
+    status = measurement_status(dataset)
+    if (not path or not Path(path).is_file()
+            or status != 'current' and not (allow_historical and status == 'historical')):
         return [], []
-    with open(path, encoding='utf-8-sig', newline='') as handle:
+    raw = Path(path).read_bytes()
+    verify_measurement_csv(dataset, digest=hashlib.sha256(raw).hexdigest())
+    with io.StringIO(raw.decode('utf-8-sig'), newline='') as handle:
         reader = csv.DictReader(handle)
         return list(reader.fieldnames or []), list(reader)
 
@@ -300,14 +356,15 @@ def export_csv(dataset, destination, *, project=None):
     with tempfile.TemporaryDirectory(prefix='.export_', dir=target.parent) as temporary:
         staged = Path(temporary) / 'features.csv'
         shutil.copy2(source, staged)
+        verify_measurement_csv(dataset, digest=file_sha256(staged))
         publish_new(staged, target, project=project, source=source)
     return str(target)
 
 
-def get_object_labels(dataset, *, current=None):
+def get_object_labels(dataset, *, current=None, project=None):
     """Load manual targets belonging to the selected measurement version."""
     from src.desktop.object_labels import load_object_labels
-    return load_object_labels(dataset, current=current)
+    return load_object_labels(dataset, current=current, project=project)
 
 
 def assign_object_class(project, dataset_id, tile_name, object_id, class_key, *, compact=False):
@@ -401,6 +458,7 @@ def _measurement_status(dataset, *, per_tile):
         from src.tile_edits import tile_edit_signature
         run = json.loads((Path(dataset['results_dir']) / 'measurement_run.json').read_text(encoding='utf-8'))
         manifest = dataset_manifest(dataset)
+        verify_measurement_csv(dataset, run=run)
         if (run['manifest_signature'] != fingerprint(manifest)
                 or (run.get('content_revision') is not None and run['content_revision'] != dataset.get('content_revision'))
                 or ('content_revision' in dataset and not per_tile and not dataset_matches(dataset, cached=True))
@@ -434,27 +492,51 @@ def _event(progress, stage, message, **details):
         progress(dict(stage=stage, message=message, **details))
 
 
-def connect_dataset(project, dataset_path, progress=None, cancelled=None):
+def connect_dataset(project, dataset_path, progress=None, cancelled=None, *,
+                    check_selection=False, selection_token=None):
     """Validate and import a prepared dataset before enabling local review."""
-    from src.partition_geometry import validate_dataset
+    from src.partition_geometry import validate_dataset, validate_first_revision
     _check_cancel(cancelled)
     require_current(project)
     base = Path(dataset_path).resolve()
     _event(progress, 'validation', tr('Проверка сохранённого набора'))
-    manifest = validate_dataset(base, require_v3=True)
+    manifest = validate_first_revision(base)
     from src.tile_edits import tile_edit_signature
     imported_edits = tile_edit_signature(base)
     revision = _verified_revision(base)
-    duplicate = next((d for d in project.datasets
-                      if (Path(d['path']).resolve() == base
-                          or (d.get('imported_from') == str(base)
-                              and d.get('imported_edit_signature', {}) == imported_edits))
-                      and can_reuse_dataset(project, d)
-                      and d.get('content_revision') == revision and dataset_matches(d)), None)
+    imported_ids = active_tile_ids(base, manifest)
+    duplicate = prior = None
+    for candidate in reversed(project.datasets):
+        _check_cancel(cancelled)
+        local = Path(candidate['path']).resolve() == base
+        if not local and (candidate.get('imported_from') != str(base)
+                          or candidate.get('imported_edit_signature', {}) != imported_edits):
+            continue
+        if (candidate.get('content_revision') != revision or not can_reuse_dataset(project, candidate)
+                or not dataset_matches(candidate)):
+            continue
+        # Local review may have changed since import. Compare the original selection only.
+        if local or candidate.get('imported_active_tile_ids') == imported_ids:
+            duplicate = candidate
+            break
+        if prior is None:
+            prior = candidate
     if duplicate:
         project.active_dataset_id = duplicate['id']
         project.save()
         return {'status': 'completed', 'dataset': duplicate, 'reused': True}
+    if prior is not None and check_selection:
+        token = fingerprint([str(base), revision, imported_edits, imported_ids, prior['id']])
+        if selection_token != token:
+            previous = prior.get('imported_active_tile_ids')
+            details = dict(previous_active_count=None)
+            if isinstance(previous, list) and all(type(tile_id) is int for tile_id in previous):
+                before, after = set(previous), set(imported_ids)
+                added, removed = sorted(after - before), sorted(before - after)
+                details.update(previous_active_count=len(previous), added_count=len(added), removed_count=len(removed),
+                               added_ids=added[:10], removed_ids=removed[:10])
+            return dict(status='completed', confirm_changed_selection=True, dataset_path=str(base),
+                        active_count=len(imported_ids), selection_token=token, **details)
     ident = uuid.uuid4().hex
     require_current(project)
     parent = require_owned_path(project, Path(project.workspace) / 'datasets')
@@ -467,6 +549,8 @@ def connect_dataset(project, dataset_path, progress=None, cancelled=None):
         saved_settings, calibration = imported_options(copied_manifest)
         if (copied_manifest != manifest or tile_edit_signature(staged) != imported_edits
                 or _verified_revision(staged) != revision or _verified_revision(base) != revision
+                or active_tile_ids(staged, copied_manifest) != imported_ids
+                or active_tile_ids(base, manifest) != imported_ids
                 or tile_edit_signature(base) != imported_edits):
             raise ValueError(tr('The dataset changed during import. Import it again.'))
         _check_cancel(cancelled)
@@ -486,7 +570,7 @@ def connect_dataset(project, dataset_path, progress=None, cancelled=None):
                 settings=saved_settings, calibration=calibration, content_revision=revision,
                 labels_dir=None, results_dir=None, last_csv=None, reviewed=False,
                 results_current=False, created_at=timestamp(), imported=True, imported_from=str(base),
-                imported_edit_signature=imported_edits)
+                imported_edit_signature=imported_edits, imported_active_tile_ids=imported_ids)
     project.datasets.append(info)
     project.active_dataset_id = info['id']
     project.add_history('connect_dataset', dataset_id=info['id'], path=str(base))
@@ -752,14 +836,14 @@ def import_labels(project, dataset_id, labels_source, progress=None, cancelled=N
 def extract(project, dataset_id, labels_mode='annotations_only', settings=None, progress=None, cancelled=None):
     """Measure active native tiles and publish a new results version with provenance."""
     from src.block3_feature_extractor import TopologicalFeatureExtractor, inspect_labels as inspect
-    from src.partition_geometry import validate_dataset
+    from src.partition_geometry import validate_first_revision
     dataset = project.get_dataset(dataset_id)
     from src.tile_edits import tile_edit_signature
     require_owned_dataset(project, dataset)
     edit_signature = tile_edit_signature(dataset['path'])
     measurement_inputs = {}
     revision = _checked_tiles(dataset, measurement_inputs=measurement_inputs)
-    validate_dataset(dataset['path'], require_v3=True)
+    validate_first_revision(dataset['path'])
     options, calibration = source_options(project, settings or project.settings or dataset.get('settings'), dataset=dataset)
     if labels_mode not in ('auto', 'annotations_only', 'require_annotations'):
         raise ValueError(tr('Неизвестный режим получения объектов.'))
@@ -843,7 +927,8 @@ def use_saved_tile_edit(project, dataset_id, tile_id, metadata_file=None, restor
         activate_tile_version(context, None)
         path = None
     else:
-        path = import_saved_tile_edit(context, metadata_file)
+        imported = (dataset.get('imported_edit_signature') or {}).get(str(tile_id)) if dataset.get('imported') else None
+        path = import_saved_tile_edit(context, metadata_file, imported=imported)
     dataset['results_current'] = False
     project.add_history('tile_edit_restored' if restore else 'tile_edit_imported',
                         dataset_id=dataset_id, tile_id=tile_id, path=str(path) if path else None)
@@ -1053,7 +1138,7 @@ def execute_action(project, request, progress=None, cancelled=None):
         'add_sources': ('paths',),
         'extract': ('dataset_id', 'labels_mode', 'settings'),
         'preview': ('source_id', 'source_ids', 'settings', 'native_resolution', 'display_limit', 'display_only'),
-        'connect': ('dataset_path',),
+        'connect': ('dataset_path', 'check_selection', 'selection_token'),
         'import_labels': ('dataset_id', 'labels_source', 'polygon_profile', 'expected_signature'),
         'discard_pending_labels': ('dataset_id',),
         'overview': ('dataset_id', 'full_resolution'),

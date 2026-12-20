@@ -169,11 +169,17 @@ class MeasurementFeedbackTests(unittest.TestCase):
         root = Path(self.dataset['results_dir'])
         run_path, labels_path = root/'measurement_run.json', root/'manual_object_labels.json'
         legacy = json.loads(run_path.read_text(encoding='utf8'))
-        for field in ('segmentation_lineage', 'object_locations_sha256', 'csv_sha256'):
+        for field in ('segmentation_lineage', 'object_locations_sha256', 'csv_sha256', 'manual_labels_storage'):
             del legacy[field]
         signature = service.fingerprint(legacy)
+        # Convert the synthetic child to a historical JSON-only measurement.
+        from src.desktop.label_database import LabelDatabase
+        from src.desktop.object_labels import _measurement
+        store = LabelDatabase(root)
+        labels = store.document(_measurement(self.dataset)[-1])
+        store.path.unlink()
+        store.marker.unlink()
         run_path.write_text(json.dumps(legacy), encoding='utf8')
-        labels = json.loads(labels_path.read_text(encoding='utf8'))
         labels.update(measurement_signature=signature, measurement_reference='one:'+signature)
         labels_path.write_text(json.dumps(labels), encoding='utf8')
         self.dataset['measurement_signature'] = signature

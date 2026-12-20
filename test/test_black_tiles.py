@@ -69,6 +69,39 @@ class BlackTileTests(unittest.TestCase):
         self.assertFalse(black_scan_needed(self.base))
         validate_dataset(self.base,require_v3=True,check_pixels=True)
 
+    def test_project_write_failure_restores_black_scan_and_original_sidecar(self):
+        service.extract(self.project, 'one', labels_mode='auto')
+        state = self.base / 'tile_exclusions.json'
+        state.write_bytes(b'{ "tiles": {}, "schema_version": 1 }\n')
+        before = self.hashes(self.base)
+        revision = self.project.revision
+        history = list(self.project.history)
+        with patch.object(self.project, 'save', side_effect=OSError('disk full')), self.assertRaises(OSError):
+            service.exclude_black_tiles(self.project, 'one')
+        self.assertEqual(self.hashes(self.base), before)
+        self.assertEqual(self.project.history, history)
+        self.assertEqual(self.project.revision, revision)
+        self.assertTrue(service.results_are_current(self.dataset))
+        reopened = Project.load(self.project.path)
+        self.assertTrue(service.results_are_current(reopened.get_dataset('one')))
+        self.assertTrue(black_scan_needed(self.base))
+        self.assertEqual(service.exclude_black_tiles(reopened, 'one')['count'], 1)
+        self.assertEqual(reopened.history[-1]['action'], 'exclude_black_tiles')
+
+    def test_project_change_during_black_scan_cannot_commit_a_stale_plan(self):
+        service.extract(self.project, 'one', labels_mode='auto')
+        before = self.hashes(self.base)
+
+        def checkpoint(event):
+            if event.get('stage') == 'exclude_black':
+                self.project.add_history('checkpoint')
+
+        with self.assertRaises(ValueError):
+            service.exclude_black_tiles(self.project, 'one', progress=checkpoint)
+        self.assertEqual(self.hashes(self.base), before)
+        self.assertEqual(self.project.history[-1]['action'], 'checkpoint')
+        self.assertTrue(service.results_are_current(Project.load(self.project.path).get_dataset('one')))
+
     def test_faint_native_signal_survives_a_black_model_and_16bit_is_not_shifted(self):
         image=np.zeros((120,120),np.uint8);image[57,59]=1
         checked_imwrite(self.native,image)

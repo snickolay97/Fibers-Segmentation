@@ -13,7 +13,7 @@ import ssl
 import struct
 
 from src.default_settings import AI_HELP_DEFAULTS as CONFIG
-from . import help_credentials
+from . import help_chat_store, help_credentials
 
 USD = 1_000_000_000
 STOP = (CONFIG['budget_usd'] - CONFIG['reserve_usd']) * USD
@@ -115,7 +115,7 @@ def _usage_cost(usage, embeddings):
             + outgoing * CONFIG['output_rate'])
 
 
-def _request(body, hold, *, embeddings=False, leave=0, account=None):
+def _request(body, hold, *, embeddings=False, leave=0, account=None, chat=None):
     """Ambiguous failures keep the full reservation, even if the process exits."""
     try:
         key = help_credentials.read_key()
@@ -126,6 +126,16 @@ def _request(body, hold, *, embeddings=False, leave=0, account=None):
     if account is not None and fingerprint(key) != account:
         raise HelpError('changed')
     period = reserve(hold, leave=leave) if body is not None else None
+    if chat is not None:
+        # Check every batch and the final answer, without holding a database
+        # lock over the network. A rejected local request incurred no charge.
+        try:
+            help_chat_store.require_current(*chat)
+        except help_chat_store.StoreError as exc:
+            if period:
+                settle(period, 0, hold)
+            error = 'chat_changed' if isinstance(exc, help_chat_store.ChatChanged) else 'history_error'
+            raise HelpError(error) from None
     try:
         status, raw = _send(key, body, embeddings=True) if embeddings else _send(key, body)
     except Exception:
@@ -162,7 +172,7 @@ def _request(body, hold, *, embeddings=False, leave=0, account=None):
         raise HelpError('invalid') from None
 
 
-def ask(body, image=None, *, account=None):
+def ask(body, image=None, *, account=None, chat=None):
     """Images enter only the current request, outside text retrieval and chat history."""
     if body is not None and len(body) > CONFIG['input_bytes']:
         raise HelpError('large')
@@ -182,10 +192,10 @@ def ask(body, image=None, *, account=None):
         ])]
         body = json.dumps(request, ensure_ascii=False).encode('utf-8')
         hold += IMAGE_HOLD
-    return _request(body, hold, account=account)
+    return _request(body, hold, account=account, chat=chat)
 
 
-def embed(texts, *, leave=HOLD, account=None):
+def embed(texts, *, leave=HOLD, account=None, chat=None):
     """Bound each batch by UTF-8 size and keep capacity for the actual answer."""
     lengths = [len(t.encode('utf-8')) for t in texts]
     if (not 1 <= len(texts) <= 96 or sum(lengths) > 90_000
@@ -195,7 +205,7 @@ def embed(texts, *, leave=HOLD, account=None):
                    encoding_format='float', input=texts)
     hold = (sum(lengths) + 16 * len(texts)) * CONFIG['embedding_rate']
     data = _request(json.dumps(payload, ensure_ascii=False).encode('utf-8'), hold,
-                    embeddings=True, leave=leave, account=account)
+                    embeddings=True, leave=leave, account=account, chat=chat)
     try:
         ordered = sorted(data, key=lambda row: row['index'])
         if [row['index'] for row in ordered] != list(range(len(texts))):

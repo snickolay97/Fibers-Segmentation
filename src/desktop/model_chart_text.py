@@ -95,6 +95,19 @@ register_translations({key: values[0] for key, values in _TEXT.items()},
                       hebrew={key: values[1] for key, values in _TEXT.items()})
 
 
+SOURCE_WARNING = 'Source independence is unverified. Check TIFF copies and experiment groups before interpreting scores.'
+SOURCE_SCOPE = 'Source independence is unverified'
+
+
+def unverified_sources(payload):
+    """Old table reports did not record whether source identities could be matched."""
+    plan = payload.get('plan')
+    if not plan or not plan.get('test') or plan.get('split_mode') == 'object':
+        return False
+    return (plan.get('source_identity_verified') is False
+            or ('source_identity_verified' not in plan and 'training_file' in payload.get('snapshot', {})))
+
+
 def split_warning(payload, *, language=None):
     """Explain the actual planner outcome without inventing a data-size cause."""
     def local(text):
@@ -114,4 +127,4 @@ def split_warning(payload, *, language=None):
                   else 'No test set is available for this plan.')
         return (local('No test set — demonstration only'), local(reason),
                 local('Add reviewed objects from independent TIFFs/experiments and confirm their groups. For a same-source check, explicitly select Stratified objects; it does not test new sources.'))
-    return ()
+    return (local(SOURCE_WARNING),) if unverified_sources(payload) else ()

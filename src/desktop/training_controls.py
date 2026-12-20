@@ -1,6 +1,6 @@
 """Action captions, contextual help and layout helpers for the annotation editor."""
 from .help import attach_help
-from . import segmentation_ui_text
+from . import segmentation_ui_text as segmentation_ui_text  # Register segmentation controls.
 from .i18n import get_language, register_translations, tr
 from .image_controls import tool_icon
 from .qt import QtCore, QtWidgets

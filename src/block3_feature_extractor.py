@@ -2,7 +2,6 @@
 import os
 import hashlib
 import json
-import glob
 import re
 import cv2
 import numpy as np
@@ -13,7 +12,6 @@ import tempfile
 from pathlib import Path
 from typing import Tuple, List, Optional, Union
 from skimage import measure, morphology
-import skimage.filters as ski_filters
 import scipy.ndimage as ndi
 
 from src import config
@@ -24,6 +22,7 @@ from src.measurement_row import measurement_metadata
 from src.desktop.dataset_identity import INVALID_REVISION, dataset_revision, file_sha256, published_revision_matches
 from src.desktop.i18n import register_translations, tr
 from src.desktop.source_options import imported_options
+from src.desktop.storage_names import filesystem_path
 from src.object_classes import OBJECT_CLASS_CATALOG
 from src.partition_geometry import dataset_path, find_dataset_manifest, png_shape, checked_imwrite
 from src.tile_scale import scale_metadata
@@ -71,7 +70,7 @@ def _input_hashes(record, prepared, edits):
 
 def _read_ownership(path, shape, filename, expected_hash):
     """Decode the exact bytes used for provenance without grayscale conversion."""
-    data = path.read_bytes()
+    data = filesystem_path(path).read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     if digest != expected_hash:
         raise ValueError(tr(INVALID_REVISION))
@@ -390,7 +389,8 @@ class TopologicalFeatureExtractor:
 
     def _publish(self, stage, staged_csv, staged_masks, csv_path):
         """Publish the two outputs together, rolling back either on failure."""
-        target_masks = Path(self.verification_dir)
+        target_masks = filesystem_path(self.verification_dir)
+        csv_path = filesystem_path(csv_path)
         old_csv, old_masks = stage/'previous.csv', stage/'previous_masks'
         for target in (target_masks, csv_path):
             if target.is_symlink():
@@ -452,14 +452,14 @@ class TopologicalFeatureExtractor:
         if self.labels_mode == 'require_annotations' and preflight['missing']:
             raise ValueError('Annotations missing for {} active tiles'.format(preflight['missing']))
         output = Path(self.output_dir).resolve()
-        output.mkdir(parents=True, exist_ok=True)
+        filesystem_path(output).mkdir(parents=True, exist_ok=True)
         self.verification_dir = str(output/'verification_masks')
         csv_path = output/(self.large_image_name+'_features.csv')
         if pixel_size is not None and (not np.isfinite(pixel_size) or pixel_size <= 0):
             raise ValueError('Pixel calibration must be positive and finite')
         columns = FEATURE_COLUMNS + (['Area_um2'] if pixel_size is not None else [])
         all_features, skipped = [], 0
-        with tempfile.TemporaryDirectory(prefix='.features_', dir=str(output)) as work:
+        with tempfile.TemporaryDirectory(prefix='.features_', dir=filesystem_path(output)) as work:
             stage = Path(work)
             staged_masks = stage/'verification_masks'
             staged_masks.mkdir()
@@ -484,7 +484,7 @@ class TopologicalFeatureExtractor:
                 metadata = measurement_metadata(self.large_image_name, img_path.stem, record)
                 measurement_path = tile_artifact_path(base, record, 'native_filename') if record else img_path
                 try:
-                    image_bytes = Path(measurement_path).read_bytes()
+                    image_bytes = filesystem_path(measurement_path).read_bytes()
                 except OSError as error:
                     raise ValueError('Unreadable measurement image: '+str(measurement_path)) from error
                 image_sha256 = hashlib.sha256(image_bytes).hexdigest()

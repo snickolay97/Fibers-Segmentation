@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -279,6 +280,21 @@ def verify_trace_backward(home, device):
     print(json.dumps(result))
 
 
+def _interpreter(parser, path):
+    # Preserve the virtual environment path even when its interpreter is a symlink.
+    path = path.absolute()
+    if (not path.is_file() or not os.access(path, os.X_OK)
+            or (os.name == "nt" and path.suffix.lower() != ".exe")):
+        parser.error(f"Select an executable Python interpreter: {path}")
+    return path
+
+
+def _run_training(python, output, device, *options):
+    subprocess.run(  # noqa: S603 - Explicit interpreter, this script and parsed options are separate arguments without a shell.
+        [str(python), "-B", str(Path(__file__).resolve()), str(output), "--device", device, *options],
+        check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="New synthetic workspace (existing data cannot be overwritten).")
@@ -292,28 +308,26 @@ def main():
     args = parser.parse_args()
     output = args.output.resolve()
     if args.verify_profile:
-        run_profiles(output, args.verify_profile, args.inference_python.resolve(), args.device)
+        run_profiles(output, args.verify_profile, _interpreter(parser, args.inference_python), args.device)
         return
     if args.trace_backward:
         verify_trace_backward(output, args.device)
         return
+    training = _interpreter(parser, args.training_python)
     if args.trace_split:
         output.mkdir(parents=True, exist_ok=False)
         build_trace_fixture(output)
-        subprocess.run([str(args.training_python.resolve()), "-B", __file__, str(output), "--trace-backward",
-                        "--device", args.device], check=True)
+        _run_training(training, output, args.device, "--trace-backward")
         return
-    if not args.training_python.is_file() or not args.inference_python.is_file():
-        parser.error("Install the training environment and select an existing SAM inference Python.")
+    inference = _interpreter(parser, args.inference_python)
     for profile in args.profiles:
         if not (ROOT / ".sam-models" / PROFILES[profile]).is_file():
             parser.error(f"Missing local base for {profile} in .sam-models.")
     output.mkdir(parents=True, exist_ok=False)
     manifest = build_fixture(output)
     for profile in args.profiles:
-        subprocess.run([str(args.training_python.resolve()), "-B", str(Path(__file__).resolve()),
-                        str(output), "--verify-profile", profile, "--device", args.device,
-                        "--inference-python", str(args.inference_python.resolve())], check=True)
+        _run_training(training, output, args.device, "--verify-profile", profile,
+                      "--inference-python", str(inference))
     print(f"Verified synthetic snapshot {manifest['dataset_sha256']} with {len(manifest['samples'])} instances.")
 
 

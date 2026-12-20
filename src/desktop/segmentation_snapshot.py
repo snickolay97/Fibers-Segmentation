@@ -8,6 +8,7 @@ from pathlib import Path
 import tempfile
 
 import numpy as np
+from src.default_settings import SEGMENTATION_TRAINING_DEFAULTS
 from .storage_names import filesystem_path
 
 
@@ -219,19 +220,10 @@ def _previous(project):
 
 def _split(project, samples, regions, seed, demo):
     """Pin source/experiment equivalence classes across published snapshot cycles."""
-    parents = {}
-    def root(key):
-        parents.setdefault(key,key)
-        while parents[key] != key:
-            parents[key] = parents[parents[key]]
-            key = parents[key]
-        return key
-    def connect(keys):
-        canonical = root(keys[0])
-        for key in keys[1:]:
-            parents[root(key)] = canonical
+    from .segmentation_groups import GroupConnections
+    connections = GroupConnections()
     for r in regions:
-        connect(r['aliases'])
+        connections.connect(r['aliases'])
     old_groups, demo_regions, demo_history = [], {}, []
     retired, retired_aliases = set(), set()
     for record in (filesystem_path(project.workspace)/'models'/'segmentation'/'Lockbox').glob('Final_*/consumed.json'):
@@ -240,7 +232,7 @@ def _split(project, samples, regions, seed, demo):
         retired_aliases.update(consumed.get('aliases',[]))
     for prior in _previous(project):
         for g in prior['groups']:
-            connect(g['aliases'])
+            connections.connect(g['aliases'])
             if g['split'] in ('train','validation','test','demo','retired_test'):
                 old_groups.append(g)
         if prior['split_mode'] == 'within_source_demo':
@@ -249,17 +241,18 @@ def _split(project, samples, regions, seed, demo):
                 c = r['context']
                 demo_history.append((r['source_sha256'],c['channel'],c['plane'],c['bounds'],demo_regions[r['id']]))
     buckets = defaultdict(list)
+    components = connections.components()
     for r in regions:
-        buckets[root(r['aliases'][0])].append(r)
+        buckets[connections.root(r['aliases'][0])].append(r)
     groups = []
     by_region = {}
     occupied = Counter()
     for component, members in sorted(buckets.items()):
-        historical = [g for g in old_groups if root(g['aliases'][0]) == component]
+        historical = [g for g in old_groups if connections.root(g['aliases'][0]) == component]
         pins = {{'demo':'train','retired_test':'test'}.get(g['split'],g['split']) for g in historical}
         if len(pins)>1:
             raise ValueError('Previously held-out and training groups now share a source or experiment.')
-        aliases = sorted(k for k in parents if root(k)==component)
+        aliases = sorted(components[component])
         historical_ids = sorted({g['id'] for g in historical})
         if len(historical_ids)>1:
             raise ValueError('Two previously separate experimental groups now share identity. Resolve grouping before reuse.')
@@ -326,14 +319,16 @@ def _compile(project, staged, seed, demo, progress, cancelled):
     from .service import _check_cancel
     from .training_annotations import reopen_active
     from .training_dataset_export import _catalog, _latest
-    from .file_revision import file_revision
-    from .segmentation_groups import read_groups
+    from .training_versions import require_recorded_heads
+    from .segmentation_groups import SourceGroups
 
     if type(seed) is not int or not 0<=seed<2**32 or type(demo) is not bool:
         raise ValueError('Expected a 32-bit unsigned seed and an explicit boolean demonstration option.')
     workspace = filesystem_path(project.workspace).resolve()
-    grouping = read_groups(project.workspace)
+    source_groups = SourceGroups(project, cancelled)
+    grouping = source_groups.grouping
     entries = _catalog(workspace)
+    require_recorded_heads(project)
     selected = _latest(project, entries, cancelled)
     def priority(version):
         doc = json.loads((version/'annotation.json').read_bytes())
@@ -342,25 +337,14 @@ def _compile(project, staged, seed, demo, progress, cancelled):
     exclusions, regions, samples = [], [], []
     counts = Counter(saved_versions=len(entries), latest_regions=len(selected),
                      superseded_versions=len(entries)-len(selected))
-    source_by_id = {s['id']:s for s in project.sources}
-    experiments_by_source = defaultdict(set)
-    for source_id, item in source_by_id.items():
-        for value in (item.get('experiment_id'),grouping['assignments'].get(source_id)):
-            if isinstance(value,str) and value.strip():
-                experiments_by_source[source_id].add(value.strip())
-    for dataset in project.datasets:
-        value=dataset.get('experiment_id')
-        if dataset.get('source_id') in source_by_id and isinstance(value,str) and value.strip():
-            experiments_by_source[dataset['source_id']].add(value.strip())
-    source_digests, source_revisions = {}, {}
     occupancy = defaultdict(list)
     source_aliases = defaultdict(set)
     for index, version in enumerate(selected):
         _check_cancel(cancelled)
         if progress: progress(index, len(selected))
         version_name = version.relative_to(workspace).as_posix()
-        def skip(reason, **detail):
-            exclusions.append(dict(reason=reason, saved_version=version_name, **detail))
+        def skip(reason, *, saved_version=version_name, **detail):
+            exclusions.append(dict(reason=reason, saved_version=saved_version, **detail))
         try:
             session = reopen_active(project, version)
         except (OSError, ValueError, KeyError, StopIteration) as e:
@@ -369,13 +353,13 @@ def _compile(project, staged, seed, demo, progress, cancelled):
         c = session.context
         source = c.get('source_id')
         counts['current_reviewed_shapes'] += sum(bool(o.get('shape_reviewed',o.get('reviewed')))
-                                                 for o in session.objects.values())
+                                                 and not o.get('ambiguous_crossing') for o in session.objects.values())
         if getattr(session,'shape_complete',session.complete):
             counts['current_complete_regions'] += 1
         if c.get('contains_synthetic_signal'):
             skip('synthetic_intensities')
             continue
-        if (source not in source_by_id or c.get('source_identity',{}).get('requires_group_confirmation')):
+        if not source or c.get('source_identity',{}).get('requires_group_confirmation'):
             skip('unresolved_source_group')
             continue
         payloads = _payloads(project,session,skip)
@@ -383,23 +367,19 @@ def _compile(project, staged, seed, demo, progress, cancelled):
         if first is None:
             skip('no_eligible_instance')
             continue
-        if source not in source_digests:
-            source_path = Path(source_by_id[source]['path'])
-            try:
-                before = file_revision(source_path)
-                binary = _file_hash(source_path, (lambda: _check_cancel(cancelled)) if cancelled else None)
-                if file_revision(source_path) != before:
-                    raise ValueError('Source changed during fingerprinting.')
-            except (OSError, ValueError) as e:
-                skip('unresolved_source_group', detail=str(e))
-                continue
-            source_digests[source], source_revisions[source] = binary, before
-        binary = source_digests[source]
-        experiments = sorted(experiments_by_source[source])
+        try:
+            binary, linked_experiments = source_groups.identify(c)
+        except (OSError, ValueError) as e:
+            skip('unresolved_source_group', detail=str(e))
+            continue
+        if not binary:
+            skip('unresolved_source_group')
+            continue
+        experiments = source_groups.experiments(c)
         experiment = experiments[0] if len(experiments)==1 else None
         experiment_status = 'recorded' if len(experiments)==1 else 'conflicting' if experiments else 'unknown'
         source_aliases[binary].update([f'source:{source}', f'tiff-sha256:{binary}'])
-        source_aliases[binary].update('experiment:'+value for value in experiments)
+        source_aliases[binary].update('experiment:'+value for value in linked_experiments)
         bounds = list(c['bounds'])
         coordinate = [binary, c.get('channel',0), c.get('plane',0)]
         valid_bytes = np.packbits(session.valid,axis=1)
@@ -499,19 +479,21 @@ def _compile(project, staged, seed, demo, progress, cancelled):
             reopened = reopen_active(project, workspace/r['saved_version'])
             if reopened.image_fingerprint != r['image_fingerprint']:
                 raise ValueError('Native pixels changed while building the snapshot.')
-        if read_groups(project.workspace) != grouping or entries != _catalog(workspace) or any(file_revision(source_by_id[i]['path']) != rev
-                                                for i,rev in source_revisions.items()):
+        require_recorded_heads(project)
+        if not source_groups.unchanged(project) or entries != _catalog(workspace):
             raise ValueError('Source data or annotation versions changed while building the snapshot.')
     if progress: progress(len(selected),len(selected))
     return manifest
 
 
-def inspect_readiness(project, *, seed=42, allow_within_source_demo=False, progress=None, cancelled=None):
+def inspect_readiness(project, *, seed=SEGMENTATION_TRAINING_DEFAULTS['seed'], allow_within_source_demo=False,
+                      progress=None, cancelled=None):
     """Inspect current review coverage and split feasibility without publishing files."""
     return _compile(project,None,seed,allow_within_source_demo,progress,cancelled)
 
 
-def build_snapshot(project, destination, *, seed=42, allow_within_source_demo=False, progress=None, cancelled=None):
+def build_snapshot(project, destination, *, seed=SEGMENTATION_TRAINING_DEFAULTS['seed'], allow_within_source_demo=False,
+                   progress=None, cancelled=None):
     """Atomically publish a new immutable dataset below an unused destination."""
     from .service import _check_cancel
     from .segmentation_groups import read_groups

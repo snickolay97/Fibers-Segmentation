@@ -92,6 +92,19 @@ def tile_matches(dataset, record, *, cached=False):
         return False
 
 
+def active_tile_ids(base, manifest):
+    """Snapshot the external selection separately from immutable pixel identity."""
+    active_ids = []
+    for record in manifest['tiles']:
+        name = record['filename']
+        active = dataset_path(base, name).is_file()
+        if active == dataset_path(base, 'excluded_tiles/' + name).is_file():
+            raise ValueError(tr(INVALID_REVISION))
+        if active:
+            active_ids.append(record['id'])
+    return active_ids
+
+
 def dataset_revision(base, *, cached=False, measurement_inputs=None):
     """Hash the exact manifest, followed by fixed-width tile digests in manifest order.
 

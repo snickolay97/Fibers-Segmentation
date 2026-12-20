@@ -1,5 +1,4 @@
 import csv
-import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,6 +7,8 @@ from unittest.mock import patch
 import numpy as np
 import tifffile
 
+from tools.test_workspace import TemporaryWorkspace
+from src.desktop.i18n import get_language, set_language
 from src.desktop.project import Project
 from src.desktop.qt import QtWidgets
 from src.desktop.sam_backend import SamRequest, SamResult
@@ -22,7 +23,9 @@ class MicroscopyEditorTests(unittest.TestCase):
         cls.application = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(set_language, get_language())
+        set_language('en')
+        temporary = TemporaryWorkspace()
         self.addCleanup(temporary.cleanup)
         self.folder = Path(temporary.name)
         self.project = Project.create(self.folder / 'study' / 'project.json')

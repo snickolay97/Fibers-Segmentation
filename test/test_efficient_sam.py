@@ -72,6 +72,8 @@ class EfficientSamTests(unittest.TestCase):
                                          torch.tensor([tags], device=device))
                 best = int(ious[0, 0].argmax().item())
                 np.testing.assert_array_equal(masks[0], (logits[0, 0, best] >= 0).cpu().numpy())
-                self.assertEqual(scores[0], ious[0, 0, best].item())
+                # Fused and cached float32 operations may round the last bit differently.
+                np.testing.assert_array_max_ulp(np.float32(scores[0]),
+                                                np.float32(ious[0, 0, best].item()), maxulp=2)
                 self.assertEqual(provenance['cache'], dict(model_hit=index > 0, embedding_hit=index > 0))
             self.assertEqual(prepare.call_count, 1)

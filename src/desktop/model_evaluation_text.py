@@ -5,6 +5,35 @@ from .i18n import register_translations
 # Keep worker diagnostics and widget captions in the same catalog so an error
 # reported through the job protocol uses the same terms as the training page.
 _TEXT = {
+    'Conflicting source identity in the training table.': (
+        'Сведения об источнике в обучающей таблице противоречат друг другу или проекту.',
+        'פרטי המקור בטבלת האימון סותרים זה את זה או את נתוני הפרויקט.'),
+    'Training requires source_pixels in Measurement_Space.': (
+        'Для обучения в столбце Measurement_Space нужно значение source_pixels.',
+        'לאימון נדרש הערך source_pixels בעמודה Measurement_Space.'),
+    'Source independence is unverified. Check TIFF copies and experiment groups before interpreting scores.': (
+        'Независимость источников не подтверждена. Перед оценкой результатов проверьте копии TIFF и группы экспериментов.',
+        'עצמאות המקורות לא אומתה. לפני פירוש הציונים בדקו עותקים של קובצי TIFF וקבוצות ניסוי.'),
+    'Source independence is unverified': (
+        'Независимость источников не подтверждена', 'עצמאות המקורות לא אומתה'),
+    'The model file does not match the saved evaluation. Restore the original and retry.': (
+        'Файл модели не совпадает с сохранённым отчётом. Восстановите оригинал и повторите попытку.',
+        'קובץ המודל אינו תואם לדוח השמור. שחזרו את הקובץ המקורי ונסו שוב.'),
+    'The report has no model checksum. The file cannot be verified against the evaluation. Save an unverified copy?': (
+        'В отчёте нет контрольной суммы модели. Проверить соответствие файла результатам оценки невозможно. Сохранить непроверенную копию?',
+        'בדוח אין סכום ביקורת של המודל. אי אפשר לוודא שהקובץ מתאים להערכה. לשמור עותק שלא אומת?'),
+    'Open object tile': ('Открыть тайл объекта', 'פתיחת אריח האובייקט'),
+    'Cannot verify the native tile saved with this report. Restore its measurement and tile files.': (
+        'Не удалось проверить исходный тайл этого отчёта. Восстановите файлы измерения и тайла.',
+        'לא ניתן לאמת את אריח המקור של הדוח הזה. שחזרו את קובצי המדידה והאריח.'),
+    'The source TIFF differs from the preparation. Restore the original TIFF or prepare and measure it again.': (
+        'Исходный TIFF изменился после подготовки. Восстановите исходный снимок или заново подготовьте и измерьте его.',
+        'קובץ ה־TIFF השתנה מאז ההכנה. שחזרו את המקור או הכינו ומדדו אותו מחדש.'),
+    'Included with a manually confirmed group': (
+        'Включён по вручную подтверждённой группе', 'נכלל לפי קבוצה שאושרה ידנית'),
+    'Unverified TIFF origin. Same-source checks only.': (
+        'Происхождение TIFF не подтверждено. Доступны только проверки внутри источника.',
+        'מקור ה־TIFF לא אומת. אפשר לבדוק רק בתוך אותו מקור.'),
     'Rename selected model…': ('Переименовать выбранную модель…', 'שינוי שם המודל שנבחר…'),
     'Display name (up to 80 characters). Leave blank to reset.': (
         'Имя модели до 80 символов. Пустое поле вернёт стандартное имя.',
@@ -104,9 +133,9 @@ _TEXT = {
         'Обучающая таблица изменилась во время чтения.', 'טבלת האימון השתנתה בזמן הקריאה.'),
     'Split plan': ('План разбиения', 'תוכנית חלוקה'),
     'Model comparison': ('Сравнение моделей', 'השוואת מודלים'),
-    'Select one measured dataset per TIFF. Enter the same group for related TIFFs. Imported tiles require a confirmed group.': (
-        'Выберите один измеренный набор на TIFF. Для связанных TIFF укажите общую группу. Импортированные тайлы требуют подтверждения группы.',
-        'בחרו מערך מדידות אחד לכל TIFF. הזינו אותה קבוצה לקובצי TIFF קשורים. אריחים מיובאים דורשים אישור קבוצה.'),
+    'Select one dataset per TIFF. Saved experiment groups stay together. Enter a shared group for other related TIFFs and confirm groups for imported tiles.': (
+        'Выберите один набор на TIFF. Сохранённые группы экспериментов остаются целыми. Для других связанных TIFF укажите общую группу, для импортированных тайлов подтвердите группы.',
+        'בחרו מערך נתונים אחד לכל TIFF. קבוצות ניסוי שנשמרו יישארו יחד. לקובצי TIFF קשורים נוספים הזינו קבוצה משותפת, ולאחר ייבוא אריחים אשרו את הקבוצות.'),
     'Area in source pixels²': ('Площадь в пикселях исходника²', 'שטח בפיקסלי מקור בריבוע'),
     'Area in µm²': ('Площадь в мкм²', 'שטח במיקרומטר רבוע'),
     'Area units': ('Единицы площади', 'יחידות שטח'),

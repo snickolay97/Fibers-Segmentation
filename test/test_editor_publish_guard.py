@@ -1,6 +1,5 @@
 """Exercise the editor-to-measurement handoff on a disposable native tile."""
 from pathlib import Path
-import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -13,6 +12,7 @@ from src.desktop import service
 from src.desktop.i18n import get_language, set_language
 from src.desktop.project import Project
 from src.desktop.qt import QtCore, QtWidgets, configure_font
+from tools.test_workspace import TemporaryWorkspace
 from src.desktop.training_annotations import AnnotationSession
 from src.desktop.training_editor import TrainingEditor, read_annotation_region
 from src.desktop.training_gestures import annotation_overlay
@@ -30,7 +30,8 @@ class EditorPublishGuardTests(unittest.TestCase):
     def setUp(self):
         self.addCleanup(set_language, get_language())
         set_language('en')
-        temporary = tempfile.TemporaryDirectory()
+        # Python's cleanup must reach long paths, even when the project uses ordinary names.
+        temporary = TemporaryWorkspace()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
         self.project = Project.create(root / 'project.json')

@@ -13,6 +13,7 @@ import tifffile
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from src.desktop import service
+from src.desktop.i18n import get_language, set_language
 from src.desktop.main_window import MainWindow
 from src.desktop.project import Project
 from src.desktop.qt import QtCore, QtWidgets
@@ -25,6 +26,7 @@ class CalibrationIntentTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def setUp(self):
+        self.addCleanup(set_language, get_language())
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)

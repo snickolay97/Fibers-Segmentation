@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 
@@ -22,7 +21,6 @@ if BINDING == 'PyQt6':
     from PyQt6 import QtTest
 else:
     from PySide6 import QtTest
-from src.desktop.widgets import image_pool
 import test_segmentation_review as baseline
 
 
@@ -187,8 +185,9 @@ class CorrectionVersionsTests(baseline.SegmentationReviewTests):
         request=self.root/'delete_request.json'
         request.write_text(json.dumps(dict(project_path=self.project.path,action='delete_objects',language='ru',
             dataset_id='one',tile_name=self.tile,object_ids=[int(self.rows[0]['Object_ID'])],expected_signature=self.old_signature)),encoding='utf8')
-        process=subprocess.run([sys.executable,'-B','-m','src.desktop.worker','--request',str(request)],
-            capture_output=True,text=True,encoding='utf8',timeout=40)
+        process = subprocess.run(  # noqa: S603 - The repository worker reads only the synthetic edit request.
+            [sys.executable, '-B', '-m', 'src.desktop.worker', '--request', str(request)],
+            cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, encoding='utf8', timeout=40)
         self.assertEqual(process.returncode,0,process.stdout+process.stderr)
         events=[json.loads(line) for line in process.stdout.splitlines() if line.startswith('{')]
         self.assertEqual(events[-1]['status'],'completed')

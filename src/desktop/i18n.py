@@ -178,6 +178,21 @@ def supported_languages():
 
 
 register_translations({
+    'Operation cancelled': 'Операция отменена',
+    'Existing dataset uses different settings. Choose a new output folder.':
+        'Для этого набора использовались другие настройки. Выберите новую папку результатов.',
+    'Existing dataset comes from a different or modified source. Choose a new output folder.':
+        'Набор создан из другого или изменённого исходника. Выберите новую папку результатов.',
+    'Dataset publication must stay inside the selected output directory':
+        'Сохраняйте набор внутри выбранной папки результатов.',
+    'Filtered and raw outputs have different tile manifests':
+        'Манифесты обработанных тайлов и RAW не совпадают.',
+    'Raw output already exists without matching filtered output. Choose new output folders.':
+        'Тайлы RAW уже есть, а соответствующих обработанных тайлов нет. Выберите новые папки результатов.',
+    'Source TIFF changed during processing; results were not published':
+        'Исходный TIFF изменился во время обработки. Результаты не опубликованы.',
+    'Unsafe publication rollback path': 'Небезопасный путь для отмены публикации.',
+    'Dataset names must be safe filenames': 'Укажите допустимые имена наборов без пути к папке.',
     'Checking faint structures at tile boundaries': 'Проверка слабых структур у границ тайлов',
     'Automatic protection requires the matching initial protective mask.':
         'Для автозащиты нужна исходная защитная маска с теми же настройками.',

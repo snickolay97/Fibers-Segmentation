@@ -62,12 +62,15 @@ def main(argv=None):
     args = parser.parse_args(argv)
     # Parse first so --help works even in an environment without Qt.
     try:
+        import PIL
+        if sys.version_info < (3, 11) or int(PIL.__version__.split('.')[0]) < 13:
+            raise ImportError('Python 3.11+ and Pillow 13+ are required.')
         from src.desktop.qt import QtCore, QtWidgets
         from src.desktop.branding import configure_application_branding, configure_taskbar_window, set_windows_app_identity
         from src.desktop.i18n import register_translations, set_language, tr
     except ImportError as error:
         print('Missing application dependencies: ' + str(error), file=sys.stderr)
-        print('Run launch_app.cmd or install requirements.txt with Python 3.10+.', file=sys.stderr)
+        print('Run launch_app.cmd or install requirements.txt with Python 3.11+.', file=sys.stderr)
         return 1
     fallback = 'The last project could not be opened. Opened the default project. {error}'
     register_translations({'Fiber study': 'Исследование волокон',

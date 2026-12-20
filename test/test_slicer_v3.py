@@ -138,10 +138,12 @@ class ScaleTests(unittest.TestCase):
             self.assertEqual(rows.iloc[0]['Measurement_Space'],'source_pixels')
 
     def test_target_config_1500(self):
-        namespace={}
-        code=Path(config.__file__).read_text().replace('TARGET_SIZE = 2000','TARGET_SIZE = 1500')
-        exec(compile(code,'config_1500','exec'),namespace)
-        s=SmartSlicer(target_size=namespace['TARGET_SIZE'],margin_start=namespace['MARGIN_START'],margin_end=namespace['MARGIN_END'],dynamic_step=namespace['DYNAMIC_EXPANSION_STEP'],min_margin_limit=namespace['MIN_MARGIN_LIMIT'])
-        self.assertEqual(s.target_size,1500);self.assertLess(s.max_step,1500)
+        slicer = SmartSlicer(target_size=config.TARGET_SIZE, margin_start=config.MARGIN_START,
+                             margin_end=config.MARGIN_END, dynamic_step=config.DYNAMIC_EXPANSION_STEP,
+                             min_margin_limit=config.MIN_MARGIN_LIMIT)
+        self.assertEqual(slicer.target_size, 1500)
+        self.assertLess(slicer.max_step, slicer.target_size)
+        self.assertEqual((slicer.base_step, slicer.max_step, slicer.dynamic_step, slicer.min_margin_limit),
+                         (1125, 1462, 22, 375))
 
 if __name__=='__main__':unittest.main()

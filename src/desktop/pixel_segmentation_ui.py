@@ -183,7 +183,7 @@ class PixelSegmentationDialog(QtWidgets.QDialog):
     def _train(self):
         self._submit('train_pixel_segmentation', dataset_ids=self._selected_datasets(),
                      class_ids=[label for label, check in self.classes.items() if check.isChecked()],
-                     forest_tree_count=self.trees.value(), seed=42)
+                     forest_tree_count=self.trees.value(), seed=PIXEL_SEGMENTATION_DEFAULTS['seed'])
 
     def _submit(self, action, **options):
         self.request = action, options

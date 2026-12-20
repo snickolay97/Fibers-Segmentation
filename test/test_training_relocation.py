@@ -2,13 +2,12 @@
 from copy import deepcopy
 import json
 from pathlib import Path
-import shutil
-import tempfile
 import unittest
 
 import numpy as np
 import tifffile
 
+from tools.test_workspace import TemporaryWorkspace, copy_workspace
 from src.desktop.project import Project
 from src.desktop.training_annotations import AnnotationSession, image_fingerprint, reopen_active
 from tools.verify_project_restore import forbid_roots
@@ -16,7 +15,7 @@ from tools.verify_project_restore import forbid_roots
 
 class TrainingRelocationTests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix='draft_relocation_')
+        temporary = TemporaryWorkspace(prefix='draft_relocation_')
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
         self.old = self.root/'Original'
@@ -42,7 +41,7 @@ class TrainingRelocationTests(unittest.TestCase):
         self.session.set_proposals([proposal], dict(origin='model', model='fixture', score=0.7))
         self.saved = self.session.save(project)
         self.original_document = (self.saved/'annotation.json').read_bytes()
-        shutil.copytree(self.old, self.new)
+        copy_workspace(self.old, self.new)
         self.moved_draft = self.new/self.saved.relative_to(self.old)
         self.active = deepcopy(self.context)
         for key in ('image_path', 'validity_path'):
@@ -172,7 +171,7 @@ class TrainingRelocationTests(unittest.TestCase):
         mask[2:5, 2:5] = True
         ident = session.create_object(mask=mask)
         saved = session.save(project)
-        shutil.copytree(original, restored_root)
+        copy_workspace(original, restored_root)
         draft = restored_root/saved.relative_to(original)
         before = (draft/'annotation.json').read_bytes()
         with forbid_roots([original]) as attempts:

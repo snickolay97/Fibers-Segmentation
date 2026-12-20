@@ -10,6 +10,7 @@ import unittest
 import numpy as np
 import tifffile
 
+from src.desktop.i18n import get_language, set_language
 from src.desktop.project import Project
 from src.desktop.microscopy_measurements import export_microscopy_measurements
 from src.desktop.training_annotations import AnnotationSession
@@ -18,6 +19,8 @@ from src.desktop.training_editor import read_annotation_region
 
 class MicroscopyMeasurementsTests(unittest.TestCase):
     def setUp(self):
+        self.addCleanup(set_language, get_language())
+        set_language('en')
         temporary = tempfile.TemporaryDirectory(dir=Path.cwd())
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)

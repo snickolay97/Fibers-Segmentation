@@ -4,9 +4,10 @@ from pathlib import Path
 
 from .project import atomic_json
 from .sam_backend import SamModel, SamRequest, file_hash, prepare_image, installed_model_files
+from .segmentation_groups import check_current_groups
 from .segmentation_lock import OperationLock, gpu_lease
 from .segmentation_runs import (SAM1, POLICY, model_root, moment, read_json, run_path, split_keys,
-                                verified_candidate, verified_snapshot, _spec)
+                                passes_policy, verified_candidate, verified_snapshot, _ancestors, _spec)
 from .storage_names import new_version
 
 
@@ -34,30 +35,19 @@ def _predictor(profile, checkpoint, device):
     return infer
 
 
-def _reserve_test(workspace, manifest, run_id, comparison):
+def _reserve_test(workspace, manifest, run_id, comparison, links):
     directory = model_root(workspace)/'Lockbox'
     groups = {s['group'] for s in manifest['samples'] if s['split'] == 'test'}
-    keys = split_keys(manifest, ('test',))
+    keys = links.expand(split_keys(manifest, ('test',)))
     with OperationLock(directory/'.write.lock'):
         for file in directory.glob('Final_*/consumed.json'):
             consumed = read_json(file)
             prior = set(consumed['groups']) | set(consumed.get('aliases', []))
-            if keys & prior:
+            if keys & links.expand(prior):
                 raise ValueError('This test group has already been opened. Reserve new independent groups.')
         record = new_version(directory,'Final')
         atomic_json(record/'consumed.json',dict(time=moment(),groups=sorted(groups), aliases=sorted(keys - groups),
                                                 dataset_sha256=manifest['dataset_sha256'],run=run_id,comparison=comparison))
-
-
-def _ancestors(root, name):
-    seen = set()
-    while name:
-        if name in seen:
-            raise ValueError('Cyclic model lineage.')
-        seen.add(name)
-        spec = _spec(run_path(root, name))
-        yield spec
-        name = spec.get('parent_run')
 
 
 def compare(workspace, name, *, split='validation', reference=None, reference_run=None, device='cpu'):
@@ -71,6 +61,17 @@ def compare(workspace, name, *, split='validation', reference=None, reference_ru
     spec = _spec(path)
     candidate = verified_candidate(root,name)
     snapshot = root/spec['snapshot']
+    manifest = verified_snapshot(root, spec, manifest_only=True)
+    references = []
+
+    def validate_groups():
+        links = check_current_groups(root, manifest)
+        for seen, held_out in references:
+            if links.expand(seen) & links.expand(held_out):
+                raise ValueError('The reference run previously used a selected held-out group.')
+        return links
+
+    validate_groups()
     manifest = verified_snapshot(root, spec)
     base_profile = reference or spec['profile']
     if reference_run:
@@ -85,8 +86,9 @@ def compare(workspace, name, *, split='validation', reference=None, reference_ru
         for parent in _ancestors(root, reference_run):
             trained = verified_snapshot(root, parent)
             demo = trained['split_mode'] == manifest['split_mode'] == 'within_source_demo'
-            if split_keys(trained, seen_splits, by_region=demo) & split_keys(manifest, (split,), by_region=demo):
-                raise ValueError('The reference run previously used a selected held-out group.')
+            references.append((split_keys(trained, seen_splits, by_region=demo),
+                               split_keys(manifest, (split,), by_region=demo)))
+        validate_groups()
     elif reference:
         files = installed_model_files(reference,root)
         if not files:
@@ -103,26 +105,27 @@ def compare(workspace, name, *, split='validation', reference=None, reference_ru
     if not any(s['split']==split for s in manifest['samples']):
         raise ValueError('No examples in the selected evaluation split.')
     dest = new_version(path/'Comparisons','Comparison')
+    group_lock = model_root(root)/'Groups'/'.write.lock'
     with gpu_lease() if device=='cuda' else nullcontext():
         baseline = _predictor(base_profile,base,device)
         challenger = _predictor(spec['profile'],candidate['checkpoint'],device)
         if split=='test':
             if manifest['split_mode']!='source_holdout':
                 raise ValueError('Only an independent test split can be opened.')
-            _reserve_test(root,manifest,name,dest.name)
+            with OperationLock(group_lock):
+                _reserve_test(root, manifest, name, dest.name, validate_groups())
         result = evaluate_snapshot(snapshot,baseline,challenger,split=split)
     macro = result['macro']
     if file_hash(base) != expected_base or file_hash(candidate['checkpoint']) != candidate['checkpoint_sha256']:
         raise ValueError('Comparison weights changed during evaluation.')
-    eligible = (split=='validation' and not (reference or reference_run) and manifest['split_mode']=='source_holdout'
-                and result['independent_groups'] >= POLICY['minimum_validation_groups']
-                and macro['dice']['delta'] >= POLICY['minimum_macro_dice_change']
-                and macro.get('boundary_f1',{}).get('delta',-1) >= POLICY['minimum_macro_boundary_f1_change']
-                and all(g['metrics']['dice']['delta']>=POLICY['minimum_group_dice_change'] for g in result['groups'].values()))
+    eligible = not (reference or reference_run) and passes_policy(result)
     result.update(snapshot_sha256=spec['snapshot_sha256'],candidate_sha256=candidate['checkpoint_sha256'],
                   reference_sha256=expected_base,reference_profile=base_profile,reference_run=reference_run,
                   device=device,run=name,
                   eligible_for_review=bool(eligible),policy=POLICY,created=moment())
-    atomic_json(dest/'report.json',result)
+    # A long evaluation must not publish a verdict based on stale independence.
+    with OperationLock(group_lock):
+        validate_groups()
+        atomic_json(dest/'report.json',result)
     return dict(report=str(dest/'report.json'),macro=macro,groups=result['independent_groups'],
                 eligible_for_review=bool(eligible),split=split)

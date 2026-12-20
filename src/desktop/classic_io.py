@@ -8,7 +8,8 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import tifffile
 
-from src.classic_settings import CLASSIC_VERSION, MARGIN, MAX_CROP_SIDE, MAX_PIXELS
+from src.classic_settings import CLASSIC_VERSION, MARGIN, MAX_PIXELS
+from src.classic_settings import MAX_CROP_SIDE as MAX_CROP_SIDE  # Also used by classic_dialog.
 from src.image_io import inspect_tiff, read_tiff_region, read_tiff_overview
 from src.tile_edits import file_sha256, tile_edit_signature
 from . import service

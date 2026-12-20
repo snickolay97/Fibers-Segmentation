@@ -1,7 +1,6 @@
 """Protect a single draft while navigating the embedded annotation workspace."""
 import os
 from pathlib import Path
-import tempfile
 import time
 import unittest
 from unittest.mock import patch
@@ -10,6 +9,7 @@ import numpy as np
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
+from tools.test_workspace import TemporaryWorkspace
 from src.app_settings import PipelineSettings
 from src.block2_slicer import SmartSlicer
 from src.desktop import service
@@ -32,7 +32,7 @@ class EmbeddedEditorTests(unittest.TestCase):
 
     def setUp(self):
         self.addCleanup(set_language, get_language())
-        temp = tempfile.TemporaryDirectory()
+        temp = TemporaryWorkspace()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
         self.project = Project.create(root / 'project.json')

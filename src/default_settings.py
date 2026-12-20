@@ -53,8 +53,10 @@ MASK_EDITOR_DEFAULTS = MappingProxyType({
     'max_route_pixels': 1_000_000,
     'max_editor_pixels': 32_000_000,
 })
-MODEL_DEFAULTS_VERSION = 1
+RANDOM_SEED = 42
+MODEL_DEFAULTS_VERSION = 2
 MODEL_DEFAULTS = MappingProxyType({
+    'seed': RANDOM_SEED,
     'forest_tree_count': 200,
     'split_mode': 'group',
     # Candidate order also resolves ties. The first combination is used with
@@ -64,8 +66,11 @@ MODEL_DEFAULTS = MappingProxyType({
     'forest_candidate_limits': (('sqrt', None, 2), ('sqrt', 5, 2),
                                 (None, None, 2), ('sqrt', None, 5)),  # features, depth, leaf size
 })
-PIXEL_SEGMENTATION_DEFAULTS_VERSION = 1
+PIXEL_SEGMENTATION_DEFAULTS_VERSION = 2
+# Persisted feature schema is independent of changes to training defaults.
+PIXEL_FEATURE_VERSION = 1
 PIXEL_SEGMENTATION_DEFAULTS = MappingProxyType({
+    'seed': RANDOM_SEED,
     'local_radii': (2, 6),
     'background_margin': 8,
     'samples_per_label': 4096,
@@ -83,7 +88,7 @@ TILE_PAIR_DEFAULTS = MappingProxyType({
 })
 SEGMENTATION_TRAINING_DEFAULTS_VERSION = 1
 SEGMENTATION_TRAINING_DEFAULTS = MappingProxyType({
-    'device': 'cpu', 'epochs': 10, 'patience': 3, 'learning_rate': 0.0001, 'seed': 42,
+    'device': 'cpu', 'epochs': 10, 'patience': 3, 'learning_rate': 0.0001, 'seed': RANDOM_SEED,
 })
 ANNOTATION_DEFAULTS = MappingProxyType({
     'region_size': 2048,

@@ -1,6 +1,7 @@
 """Physical pixel sizes from explicit microscopy metadata, never magnification."""
 import math
-import xml.etree.ElementTree as ET
+
+from src.ome_metadata import read_ome
 
 
 _UM = {'m': 1e6, 'cm': 1e4, 'mm': 1e3, 'um': 1, 'µm': 1, 'μm': 1,
@@ -22,7 +23,7 @@ def _resolution(page, name):
     return _positive(value[0] / value[1] if isinstance(value, tuple) else value)
 
 
-def read_calibration(tif):
+def read_calibration(tif, *, ome_root=None):
     """Return calibration diagnostics and an isotropic size in micrometers per pixel.
 
     OME defaults to micrometers when PhysicalSizeXUnit or PhysicalSizeYUnit
@@ -33,7 +34,7 @@ def read_calibration(tif):
     result = dict(status='missing', pixel_size_um=None, x_um=None, y_um=None, source=None)
     try:
         if tif.ome_metadata:
-            root = ET.fromstring(tif.ome_metadata)
+            root = read_ome(tif) if ome_root is None else ome_root
             namespace = root.tag.partition('}')[0].lstrip('{')
             if not namespace.startswith(('http://www.openmicroscopy.org/Schemas/OME/',
                                          'https://www.openmicroscopy.org/Schemas/OME/')):
@@ -78,5 +79,5 @@ def read_calibration(tif):
         if not math.isclose(x, y, rel_tol=1e-6):
             return dict(result, status='anisotropic')
         return dict(result, status='valid', pixel_size_um=x)
-    except (ValueError, TypeError, KeyError, ZeroDivisionError, OverflowError, ET.ParseError):
+    except (ValueError, TypeError, KeyError, ZeroDivisionError, OverflowError):
         return dict(result, status='invalid')

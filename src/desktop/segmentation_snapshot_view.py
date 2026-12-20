@@ -7,7 +7,7 @@ from .image_levels import display_image, grayscale_image
 from .qt import QtCore, QtGui, QtWidgets
 from .segmentation_runs import model_root
 from .segmentation_snapshot import load_sample, load_snapshot_manifest
-from . import segmentation_ui_text  # Registers the localized controls.
+from . import segmentation_ui_text as segmentation_ui_text  # Registers the localized controls.
 from .storage_names import filesystem_path
 from .table_style import configure_table
 from .widgets import ImageViewer

@@ -6,9 +6,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 from src import config
-from src.partition_geometry import (read_manifest, restore_ownership, render_overview,
-                                    checked_imwrite, read_tile_image, validate_dataset, dataset_path,
-                                    find_dataset_manifest)
+from src.partition_geometry import (restore_ownership, render_overview, checked_imwrite,
+                                    read_tile_image, validate_dataset, dataset_path)
 from src.tile_edits import effective_tile_record, active_tile_edits, tile_artifact_path, tile_edit_signature
 
 

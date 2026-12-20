@@ -1,7 +1,6 @@
 """Exercise the Objects page with real native tiles and an isolated project."""
 import os
 from pathlib import Path
-import tempfile
 import time
 import unittest
 from unittest.mock import patch
@@ -17,6 +16,7 @@ from src.desktop.i18n import get_language, set_language
 from src.desktop.main_window import MainWindow
 from src.desktop.project import Project
 from src.desktop.qt import BINDING, QtCore, QtWidgets
+from tools.test_workspace import TemporaryWorkspace
 from src.desktop.widgets import image_pool
 
 if BINDING == 'PyQt6':
@@ -32,7 +32,8 @@ class MaskWorkspaceTests(unittest.TestCase):
 
     def setUp(self):
         self.addCleanup(set_language, get_language())
-        temp = tempfile.TemporaryDirectory()
+        # Python's cleanup must reach long paths, even when the project uses ordinary names.
+        temp = TemporaryWorkspace()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
         project = Project.create(root / 'project.json')

@@ -1,5 +1,6 @@
 """Training Help preserves review/coverage rules in every interface language."""
 import ast
+from importlib import import_module
 import os
 from pathlib import Path
 from string import Formatter
@@ -23,14 +24,17 @@ except ImportError:
 
 class TrainingTranslationTests(unittest.TestCase):
     def test_training_controls_and_validation_have_hebrew_without_losing_values(self):
-        from src.desktop import training_annotations, training_publication, sam_backend
+        # Import each catalog owner before checking dynamic translations.
+        for module in ('training_annotations', 'training_publication', 'sam_backend'):
+            import_module(f'src.desktop.{module}')
         root = Path(__file__).resolve().parents[1] / 'src' / 'desktop'
         keys = set()
         interface_keys = set()
         modules = ['training_text.py', 'training_annotations.py', 'training_publication.py',
                    'sam_backend.py', 'sam_worker.py']
         if QT_AVAILABLE:
-            from src.desktop import mask_guide, sam_options, tile_pair_text, training_controls
+            for module in ('mask_guide', 'sam_options', 'tile_pair_text', 'training_controls'):
+                import_module(f'src.desktop.{module}')
             modules.extend(('training_editor.py', 'training_gestures.py', 'training_navigation.py'))
         for name in modules:
             tree = ast.parse((root / name).read_text(encoding='utf8'))
@@ -119,7 +123,7 @@ class TrainingHelpTests(unittest.TestCase):
             self.assertIn('href="topic:local_sam"', self.help.browser.toHtml())
 
     def test_marker_separation_is_searchable_and_matches_the_commands(self):
-        from src.desktop import segmentation_ui_text
+        import_module('src.desktop.segmentation_ui_text')
         for language in ('en', 'ru', 'he'):
             self.help.retranslate(language)
             label = tr('Split by markers', language=language)
@@ -135,7 +139,7 @@ class TrainingHelpTests(unittest.TestCase):
 
     def test_pair_controls_match_help_in_all_languages(self):
         from src.desktop.tile_pair_text import PAIR_SETTINGS, _TEXT
-        from src.desktop import training_controls
+        import_module('src.desktop.training_controls')
         for index, language in enumerate(('en', 'ru', 'he')):
             for key in _TEXT:
                 value = tr(key, language=language)

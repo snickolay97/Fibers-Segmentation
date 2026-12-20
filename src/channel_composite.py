@@ -1,6 +1,5 @@
 """Render an additive RGB visualization from registered samples of one TIFF."""
 
-import os
 from pathlib import Path
 import tempfile
 
@@ -9,6 +8,7 @@ from PIL import Image
 import tifffile
 
 from .image_io import _close_mapping, inspect_tiff, open_tiff_array, tiff_plane
+from .desktop.export_safety import publish_new, require_new_export
 
 
 MAX_COMPRESSED_BYTES = 512 * 1024**2
@@ -39,6 +39,8 @@ def composite(path, plane, layers, *, destination=None, cancelled=lambda: False)
         raise ValueError('Choose TIFF for images over 32 megapixels.')
     if cancelled():
         return None
+    if target:
+        target = require_new_export(target, source=path)
     step = max(1, (max(height, width) + 1599) // 1600)
     preview_height, preview_width = (height + step - 1) // step, (width + step - 1) // step
     if not layers:
@@ -81,7 +83,7 @@ def composite(path, plane, layers, *, destination=None, cancelled=lambda: False)
             finally:
                 _close_mapping(output)
             if not cancelled():
-                os.replace(staged_output, target)
+                publish_new(staged_output, target, source=path)
                 return target
             return None
     finally:

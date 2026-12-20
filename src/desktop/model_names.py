@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from . import model_chart_text
+from . import model_chart_text as model_chart_text  # Register the shared model names.
 from .i18n import tr
 from .model_catalog import OBJECT_MODEL_IDS, models_for
 from .project import atomic_json

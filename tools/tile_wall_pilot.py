@@ -100,7 +100,7 @@ def wall_trace(image, guide, inward_sign, min_contrast, search):
     trend = np.interp(xs, guide_x, guide_y)
     traced = trend + gaussian_filter1d(np.interp(xs, anchor_x, anchor_offset), 10)
     support = np.zeros(width, dtype=bool)
-    for left, right in zip(anchor_x[:-1].astype(int), anchor_x[1:].astype(int)):
+    for left, right in zip(anchor_x[:-1].astype(int), anchor_x[1:].astype(int), strict=True):
         if right - left <= 42:
             support[left:right + 1] = True
     for endpoint in (0, width - 1):
@@ -211,10 +211,11 @@ def render_overview(view, walls, supports, results, owners, raw_shape, output):
         edges = (owners != np.roll(owners, 1, axis=0)) | (owners != np.roll(owners, 1, axis=1))
         edges[0, :] = edges[:, 0] = False
         tint[edges] = .52 * tint[edges] + .48 * np.asarray([.11, .15, .19])
-        for ax, image, title in zip(axes, (background, tint), ('Traced walls', 'Native tile ownership and suggestions')):
+        titles = ('Traced walls', 'Native tile ownership and suggestions')
+        for ax, image, title in zip(axes, (background, tint), titles, strict=True):
             ax.set_title(title, color='white', fontsize=14, pad=10, loc='left')
             ax.imshow(image, interpolation='nearest')
-            for wall, support in zip(walls, supports):
+            for wall, support in zip(walls, supports, strict=True):
                 ax.plot(np.where(support, np.nan, wall), color='#7de3ff', lw=1.1, ls='--', alpha=.88)
                 ax.plot(np.where(support, wall, np.nan), color='#26dcff', lw=1.25)
             ax.set(xlim=(-.5, view.shape[1] - .5), ylim=(view.shape[0] - .5, -.5))
@@ -276,8 +277,8 @@ def analyze(args):
     view = raw[::step, ::step].copy()
     names = ('upper', 'lower')
     traces = [wall_trace(view, guide[name]['points'], sign, guide[name]['min_contrast'], search)
-              for name, sign in zip(names, (1, -1))]
-    walls, supports, evidence = zip(*traces)
+              for name, sign in zip(names, (1, -1), strict=True)]
+    walls, supports, evidence = zip(*traces, strict=True)
     if not np.all(walls[0] < walls[1]):
         raise ValueError('Wall traces cross')
 
@@ -317,7 +318,7 @@ def analyze(args):
         json.dump(payload, stream, ensure_ascii=False, indent=2)
         stream.write('\n')
     render_overview(view, walls, supports, results, owners, raw.shape, output / 'wall_map.jpg')
-    return dict(counts=counts, wall_stations=dict(zip(names, map(len, evidence))), valid_pixels=raw.size)
+    return dict(counts=counts, wall_stations=dict(zip(names, map(len, evidence), strict=True)), valid_pixels=raw.size)
 
 
 def main(argv=None):

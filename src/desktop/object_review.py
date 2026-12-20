@@ -95,8 +95,8 @@ class _GalleryModel(QtCore.QAbstractListModel):
         super().__init__(gallery)
         self.gallery = gallery
 
-    def rowCount(self, parent=QtCore.QModelIndex()):
-        return 0 if parent.isValid() else len(self.gallery.visible_rows)
+    def rowCount(self, parent=None):
+        return 0 if parent is not None and parent.isValid() else len(self.gallery.visible_rows)
 
     def data(self, index, role=QtCore.Qt.ItemDataRole.DisplayRole):
         if not index.isValid() or not 0 <= index.row() < len(self.gallery.visible_rows):

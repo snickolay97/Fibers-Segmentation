@@ -16,9 +16,9 @@ if (-not (Test-Path -LiteralPath $samPython -PathType Leaf)) {
 & $samPython -c 'import sys; sys.exit(sys.version_info[:2] != (3, 11) or sys.prefix == sys.base_prefix)'
 if ($LASTEXITCODE -ne 0) { throw 'Expected a Python 3.11 virtual environment in .sam3-env.' }
 
-& $samPython -m pip install 'torch==2.7.1+cu128' 'torchvision==0.22.1+cu128' --index-url 'https://download.pytorch.org/whl/cu128'
+& $samPython -m pip install --no-deps 'torch==2.14.1+cu130' 'torchvision==0.29.1+cu130' --index-url 'https://download.pytorch.org/whl/cu130'
 if ($LASTEXITCODE -ne 0) { throw 'SAM 3 PyTorch installation failed.' }
-& $samPython -m pip install 'transformers==5.3.0' 'huggingface_hub==1.33.0' 'safetensors==0.8.0' 'numpy==2.2.5' 'Pillow==11.3.0'
+& $samPython -m pip install 'torch==2.14.1+cu130' 'torchvision==0.29.1+cu130' 'filelock==4.7.0' 'setuptools==84.2.1' 'transformers==5.27.1' 'huggingface_hub==2.8.0' 'safetensors==0.8.0' 'numpy==2.2.5' 'Pillow==13.0.0'
 if ($LASTEXITCODE -ne 0) { throw 'SAM 3 Transformers installation failed.' }
 & $samPython -m pip check
 if ($LASTEXITCODE -ne 0) { throw 'SAM 3 dependency check failed.' }

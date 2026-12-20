@@ -28,6 +28,18 @@ _LABELS = {
         'Enter sends your question. Shift+Enter adds a line. Open separately moves the conversation to its own window. Dock brings it back. In the left sidebar search by title or date, open a saved chat to continue it or select it and confirm deletion. Windows encrypts text exchanges, sources and steps locally for your account. New chat and closing the assistant preserve saved chats.',
         'Enter отправляет вопрос, Shift+Enter добавляет строку. Нажмите «Отдельное окно», чтобы читать переписку отдельно, и «Вернуть в чат», чтобы вернуть её в панель. Слева можно найти чат по заголовку или дате, открыть его для продолжения или выбрать и подтвердить удаление. Windows шифрует текстовые сообщения, источники и шаги на этом компьютере для вашей учётной записи. Сохранённые чаты остаются доступны после нажатия «Новый чат» и закрытия помощника.',
         'Enter שולח את השאלה ו־Shift+Enter מוסיף שורה. בחרו ״פתיחה בחלון נפרד״ לקריאת ההתכתבות ו״החזרה לשיחה״ כדי להשיב אותה ללוח. בלוח הצד אפשר לחפש לפי כותרת או תאריך, לפתוח שיחה שמורה כדי להמשיך בה או לבחור שיחה ולאשר את מחיקתה. Windows מצפינה במחשב את הודעות הטקסט, המקורות והשלבים עבור החשבון שלכם. שיחות שמורות נשארות זמינות גם לאחר פתיחת שיחה חדשה או סגירת העוזר.'),
+    'chat_context_help': (
+        'A link back from Help restores your chat only if the key and chat version are unchanged. If another window edits or deletes the chat, choose a chat again or start a new one before sending. Requests already under way can still finish. To delete a chat, open it, keep its title visible in the list and check the title in the confirmation.',
+        'При возврате из справки чат откроется автоматически, только если ключ и версия чата остались прежними. Если в другом окне чат изменили или удалили, перед отправкой снова выберите чат или начните новый. Уже отправленные запросы могут завершиться. Для удаления откройте чат, оставьте его заголовок видимым в списке и проверьте заголовок в подтверждении.',
+        'בחזרה מהעזרה השיחה תיפתח אוטומטית רק אם המפתח וגרסת השיחה נשארו ללא שינוי. אם השיחה נערכה או נמחקה בחלון אחר, בחרו שוב שיחה או התחילו שיחה חדשה לפני השליחה. בקשות שכבר נשלחו עשויות להסתיים. כדי למחוק שיחה, פתחו אותה, ודאו שכותרתה גלויה ברשימה ובדקו את הכותרת בחלון האישור.'),
+    'draft_help': (
+        'Click a chat or press Enter on its title to open it. Tab and the arrow keys only move focus. Send or clear an unfinished question and remove any picture before switching chats. New chat discards the draft unless a changed chat requires you to choose where to send it. If some titles cannot be read, the remaining chats stay available. The unreadable entries are kept on this PC.',
+        'Чтобы открыть чат, нажмите на его название или выберите его и нажмите Enter. Tab и стрелки только перемещают фокус. До перехода в другой чат отправьте вопрос или очистите поле и уберите снимок. «Новый чат» сбрасывает черновик, кроме случая, когда из-за изменения чата нужно выбрать, куда его отправить. Если часть заголовков не читается, остальные чаты доступны, а повреждённые записи остаются на компьютере.',
+        'לפתיחת שיחה לחצו על הכותרת או בחרו אותה והקישו Enter. מקש Tab והחצים מעבירים את המיקוד בלבד. לפני מעבר לשיחה אחרת שלחו את השאלה או רוקנו את השדה והסירו את התמונה. שיחה חדשה מנקה את הטיוטה, אלא אם שינוי בשיחה מחייב בחירה של יעד השליחה. אם אי אפשר לקרוא חלק מהכותרות, שאר השיחות עדיין זמינות והרשומות שלא נקראו נשמרות במחשב.'),
+    'retry_help': (
+        'If a request with a picture fails, the picture is removed. Send retries the text only. With “Retry without saving” checked, the question and reply stay out of saved history and later requests. Clear that box to save the text exchange or attach a picture again to send it once. Changing the question, attachment or search options closes Preview.',
+        'При сбое запроса со снимком вложение снимается. Повторная отправка передаст только текст. Пока включён «Повтор без сохранения», вопрос и ответ не попадут в историю и следующие запросы. Снимите флажок для сохранения текстовой переписки или прикрепите снимок заново для однократной отправки. Изменение вопроса, вложения или режима поиска закрывает предпросмотр.',
+        'אם בקשה עם תמונה נכשלה, התמונה מוסרת. שליחה חוזרת תעביר רק את הטקסט. כשהאפשרות ״ניסיון חוזר ללא שמירה״ מסומנת, השאלה והתשובה לא ייכללו בהיסטוריה השמורה ובבקשות הבאות. בטלו את הסימון לשמירת ההתכתבות או צרפו שוב תמונה לשליחה אחת. שינוי השאלה, התמונה או מצב החיפוש סוגר את התצוגה המקדימה.'),
     'search_help': (
         'Hybrid search combines words and meaning. Send uses paid OpenAI Embeddings for your question and any manual passages missing from the local index. The first run in each language can take longer. Enable Embeddings → Request, Responses → Write and List models → Read. Turn off hybrid search for local keyword retrieval. Preview is offline and shows the keyword version. Final sources can differ.',
         'Гибридный поиск учитывает слова и смысл. При отправке оплачиваются запросы OpenAI Embeddings для вопроса и ещё не проиндексированных фрагментов справки. Первый запуск на каждом языке может занять больше времени. Права ключа — Embeddings → Request, Responses → Write и List models → Read. Отключите гибридный режим для локального поиска по словам. Предпросмотр работает без сети и показывает вариант по словам. Итоговые источники могут отличаться.',
@@ -74,7 +86,15 @@ _LABELS = {
     'local': ('Saved on this PC', 'Сохранены на этом ПК', 'נשמר במחשב זה'),
     'empty_chats': ('Text chats will appear here.', 'Здесь появятся текстовые чаты.', 'שיחות טקסט יופיעו כאן.'),
     'delete_chat': ('Delete chat', 'Удалить чат', 'מחיקת שיחה'),
-    'delete_confirm': ('Permanently delete this chat from this PC?', 'Навсегда удалить этот чат с компьютера?', 'למחוק את השיחה לצמיתות מהמחשב?'),
+    'delete_confirm': ('Permanently delete “{title}” from this PC?', 'Навсегда удалить чат «{title}» с компьютера?', 'למחוק את השיחה ״{title}״ לצמיתות מהמחשב?'),
+    'chat_changed': (
+        'The chat or key changed. Choose a chat or start a new one before sending.',
+        'Чат или ключ изменился. Перед отправкой выберите чат или начните новый.',
+        'השיחה או המפתח השתנו. לפני השליחה בחרו שיחה או התחילו שיחה חדשה.'),
+    'chat_changed_after_send': (
+        'Chat changed during the request. Reply not saved. Choose a chat or start a new one.',
+        'Чат изменился во время запроса. Ответ не сохранён. Выберите чат или начните новый.',
+        'השיחה השתנתה במהלך הבקשה. התשובה לא נשמרה. בחרו שיחה או התחילו שיחה חדשה.'),
     'hybrid_short': ('Hybrid · paid', 'Гибридный поиск · платно', 'חיפוש משולב בתשלום'),
     'preview_short': ('Preview', 'Просмотр', 'תצוגה מקדימה'),
     'back_to_chat': ('Back to chat', 'К переписке', 'חזרה לשיחה'),
@@ -83,6 +103,15 @@ _LABELS = {
     'answer_window': ('Conversation', 'Переписка', 'תוכן השיחה'),
     'welcome': ('Ask a question above or open a past chat.', 'Задайте вопрос выше или откройте прошлый чат.', 'כתבו שאלה למעלה או פתחו שיחה קודמת.'),
     'history_error': ('Could not access local chats.', 'Не удалось открыть историю чатов.', 'לא ניתן לפתוח שיחות מקומיות.'),
+    'partial_history': (
+        'Some chat titles could not be read. Their entries are still on this PC.',
+        'Некоторые заголовки не читаются. Записи остались на компьютере.',
+        'אי אפשר לקרוא חלק מהכותרות. הרשומות עדיין במחשב.'),
+    'finish_draft': (
+        'Send your draft or use New chat to discard it before switching.',
+        'Перед переходом отправьте черновик или сбросьте его кнопкой «Новый чат».',
+        'לפני המעבר שלחו את הטיוטה או בחרו שיחה חדשה כדי לנקות אותה.'),
+    'private_retry': ('Retry without saving', 'Повтор без сохранения', 'ניסיון חוזר ללא שמירה'),
     'not_saved': ('Reply not saved. Keep this chat open.', 'Ответ не сохранён. Оставьте чат открытым.', 'התשובה לא נשמרה. השאירו את השיחה פתוחה.'),
     'attach': ('Attach window', 'Прикрепить окно', 'צירוף חלון'),
     'detach': ('Remove picture', 'Убрать снимок', 'הסרת תמונה'),
@@ -100,7 +129,7 @@ _LABELS = {
     'offline_preview': ('Offline preview · Hybrid search can change the excerpts.', 'Предпросмотр без сети · Гибридный поиск может изменить подборку статей.', 'תצוגה מקדימה מקומית · חיפוש משולב עשוי לשנות את הקטעים.'),
     'attached': ('One window picture attached', 'Прикреплён снимок окна', 'צורפה תמונת חלון'),
     'text_only': ('Text preview · One PNG is also attached.', 'Предпросмотр текста · К запросу также прикреплён снимок PNG.', 'תצוגת טקסט · צורפה גם תמונת PNG.'),
-    'changed': ('The saved key changed. Chat cleared. Verify the key.', 'Сохранённый ключ изменился. Чат очищен. Проверьте ключ.', 'המפתח השמור השתנה. השיחה נמחקה. בדקו את המפתח.'),
+    'changed': ('The saved key changed. Verify it before continuing.', 'Сохранённый ключ изменился. Проверьте его перед продолжением.', 'המפתח השמור השתנה. בדקו אותו לפני שתמשיכו.'),
     'live': ('Show in app', 'Показать в программе', 'הצגה בתוכנה'),
     'pictures': ('Pictures', 'Снимки с указателями', 'תמונות עם סימונים'),
     'from_answer': ('Steps from answer', 'Шаги из ответа', 'שלבים מהתשובה'),
@@ -153,5 +182,6 @@ def label(name, language, **values):
 
 ARTICLE = dict(title=_LABELS['manual'][0], parameters=(),
                paragraphs=tuple(_LABELS[k][0] for k in (
-                   'setup', 'model_help', 'billing', 'privacy', 'chat_help', 'search_help', 'picture_help',
+                   'setup', 'model_help', 'billing', 'privacy', 'chat_help', 'chat_context_help',
+                   'draft_help', 'search_help', 'picture_help', 'retry_help',
                    'tour_help', 'review_help', 'example')))

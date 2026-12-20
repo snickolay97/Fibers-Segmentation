@@ -18,6 +18,8 @@ from . import service
 from .file_revision import file_revision
 from .i18n import register_translations, tr
 from .object_labels import object_key
+from .object_merging import UNVERIFIED_MANUAL, UnverifiedManualMask, check_manual_digest, decode_locations
+from .storage_names import filesystem_path
 from .tile_pixels import read_original_tile_region, tile_origin
 
 
@@ -53,7 +55,7 @@ def inputs_are_current(project, snapshots):
         return False
     try:
         for relative, saved in snapshots.items():
-            path = dataset_path(project.workspace, relative)
+            path = filesystem_path(dataset_path(project.workspace, relative))
             if saved == {'missing': True}:
                 if path.exists():
                     return False
@@ -81,12 +83,13 @@ class _Files:
         resolved = Path(path).resolve()
         if self.root not in resolved.parents:
             raise ValueError(_STALE)
-        if not resolved.exists():
+        if not filesystem_path(resolved).exists():
             self.snapshots.setdefault(resolved.relative_to(self.root).as_posix(), dict(missing=True))
         return resolved
 
     def record(self, path, revision, data=None):
         relative = self.owned(path).relative_to(self.root).as_posix()
+        path = filesystem_path(path)
         previous = self.snapshots.get(relative)
         if previous and previous['revision'] != list(revision):
             raise ValueError(_STALE)
@@ -108,8 +111,8 @@ class _Files:
 
     def read(self, path):
         path = self.owned(path)
-        revision = file_revision(path)
-        data = path.read_bytes()
+        revision = file_revision(filesystem_path(path))
+        data = filesystem_path(path).read_bytes()
         return data, self.record(path, revision, data)
 
     def binary(self, path, max_shape):
@@ -135,13 +138,11 @@ def _version(files, dataset, *, require_digests=False, per_tile=False):
             or service._measurement_status(dataset, per_tile=per_tile) != 'current'):
         raise ValueError(_STALE)
     csv = files.owned(dataset['last_csv'])
-    if csv.parent != folder or run.get('csv_sha256') not in (None, files.record(csv, file_revision(csv))):
+    if csv.parent != folder or run.get('csv_sha256') not in (None, files.record(csv, file_revision(filesystem_path(csv)))):
         raise ValueError(_STALE)
     verification = dataset_path(folder, 'verification_masks')
-    data, sha = files.read(dataset_path(verification, 'object_locations.json'))
-    if run.get('object_locations_sha256') not in (None, sha):
-        raise ValueError(_STALE)
-    locations = json.loads(data)
+    data, _ = files.read(dataset_path(verification, 'object_locations.json'))
+    locations = decode_locations(data, run)
     manifest = service.dataset_manifest(dataset)
     if (locations['schema_version'] != 1 or manifest['schema_version'] != 3
             or run['manifest_signature'] != service.fingerprint(manifest)):
@@ -182,7 +183,7 @@ def _tile(files, dataset, record, source_shape):
         metadata = files.read(dataset_path(dataset['path'], revision + '/edit.json'))[0]
         synthetic = bool(json.loads(metadata).get('contains_synthetic_signal'))
     return valid, dict(tile_id=record['id'], tile_origin_xy=[x, y], tile_shape=[height, width],
-                       validity_sha256=digest, native_sha256=files.record(native, file_revision(native)),
+                       validity_sha256=digest, native_sha256=files.record(native, file_revision(filesystem_path(native))),
                        edit_reference=revision, contains_synthetic_signal=synthetic)
 
 
@@ -209,6 +210,18 @@ def _original(files, project, dataset, manifest, record, valid, info):
     return pixels
 
 
+def _manual_layer(files, verification, entry, mask):
+    if 'manual_added_mask' not in entry:
+        if 'manual_added_sha256' in entry:
+            raise ValueError(_MASK)
+        return None
+    manual, digest = files.binary(dataset_path(verification, entry['manual_added_mask']), mask.shape)
+    check_manual_digest(entry, digest)
+    if manual.shape != mask.shape or np.any(manual & ~mask):
+        raise ValueError(_MASK)
+    return manual
+
+
 def _verified_mask(files, verification, row, entry, valid, info):
     """Align the padded mask crop with the owned native grid, never the model canvas."""
     height, width = valid.shape
@@ -233,13 +246,9 @@ def _verified_mask(files, verification, row, entry, valid, info):
     tile = np.s_[y0:y1, x0:x1]
     if np.count_nonzero(mask[inside] & valid[tile]) != area:
         raise ValueError(_MASK)
-    manual = None
-    if entry.get('manual_added_mask'):
-        manual, manual_hash = files.binary(dataset_path(verification, entry['manual_added_mask']), mask.shape)
-        if (manual.shape != mask.shape or np.any(manual & ~mask)
-                or entry.get('manual_added_sha256') not in (None, manual_hash)):
-            raise ValueError(_MASK)
-        info['manual_added_sha256'] = manual_hash
+    manual = _manual_layer(files, verification, entry, mask)
+    if manual is not None:
+        info['manual_added_sha256'] = entry['manual_added_sha256']
         manual = manual[inside]
     elif entry.get('mask_origin') in ('automatic_threshold', 'yolo_assisted_threshold',
                                       'manual_union', 'manual_correction'):
@@ -284,6 +293,7 @@ def feret_preview_mask(project, dataset, row):
         entry = indexed[row['Tile_Name'], row['Object_ID']]
         h, w = info['tile_shape']
         mask, digest = files.binary(dataset_path(verification, entry['mask']), (h+4, w+4))
+        _manual_layer(files, verification, entry, mask)
         if (digest != info['mask_sha256'] or np.count_nonzero(mask) != row['area_px2']
                 or not inputs_are_current(project, files.snapshots)):
             raise ValueError
@@ -292,6 +302,8 @@ def feret_preview_mask(project, dataset, row):
         if [ox+x-.5, oy+y-.5] != info['feret_overlay']['source_corner_xy']:
             raise ValueError
         return mask[y:y+h, x:x+w]
+    except UnverifiedManualMask:
+        raise
     except _INPUT_ERRORS as error:
         raise ValueError(tr(_MASK)) from error
 
@@ -470,7 +482,7 @@ def selected_mask_rois(project, dataset, keys):
         if len(rows) != len(by_key) or not by_key.keys() >= set(requested):
             raise ValueError(_STALE)
         # Manual targets are mutable and version-scoped. Never infer them from YOLO Class_ID.
-        labels = service.get_object_labels(active, current=True)
+        labels = service.get_object_labels(active, current=True, project=project)
         training = run.get('training_annotation') or {}
         annotation = dict(training, links=run.get('training_annotation_links', {}),
                           objects={obj['id']: obj for obj in training.get('objects', [])},
@@ -522,6 +534,8 @@ def selected_mask_rois(project, dataset, keys):
                 or not inputs_are_current(project, files.snapshots)):
             raise ValueError(_STALE)
         return path, channel, plane, [regions[k] for k in requested]
+    except UnverifiedManualMask:
+        raise
     except _INPUT_ERRORS as error:
         raise ValueError(tr(reason)) from error
 
@@ -583,6 +597,8 @@ def iter_measurements(project, dataset, rows, keys=None, *, include_intensity=Tr
                     result.update(_measure(files, verification, row, indexed[tile, ident], valid, pixels,
                                            provenance, save_calipers))
                     result['status'] = 'geometry_only' if reason else 'ok'
+                except UnverifiedManualMask:
+                    result['reason'] = UNVERIFIED_MANUAL
                 except _INPUT_ERRORS:
                     result['reason'] = _MASK
             yield result

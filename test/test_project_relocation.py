@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -191,9 +190,10 @@ class ProjectRelocationTests(unittest.TestCase):
         outside.mkdir()
         (outside / 'image.tif').write_bytes(b'outside project fixture')
         if os.name == 'nt':
-            result = subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), str(outside)],
-                                    capture_output=True, check=False)
-            if result.returncode:
+            try:
+                from _winapi import CreateJunction
+                CreateJunction(str(outside), str(link))
+            except (ImportError, PermissionError):
                 self.skipTest('Directory junction creation is unavailable')
             self.addCleanup(link.rmdir)
         else:

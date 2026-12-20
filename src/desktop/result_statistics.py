@@ -444,7 +444,9 @@ class StatisticsDialog(QtWidgets.QDialog):
             try:
                 fields, rows = read_results(dataset)
                 self._class_counts[ident] = (
-                    class_counts_by_tile(rows, get_object_labels(dataset, current=True)['labels']) if fields else None)
+                    class_counts_by_tile(rows, get_object_labels(
+                        dataset, current=True, project=getattr(self.parent(), 'project', None))['labels'])
+                    if fields else None)
             except (OSError, ValueError, KeyError):
                 self._class_counts[ident] = None
         counts = self._class_counts[ident]

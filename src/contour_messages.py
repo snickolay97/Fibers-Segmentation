@@ -2,6 +2,9 @@
 from src.desktop.i18n import register_translations, tr as message
 
 
+__all__ = ['STRINGS', 'message']
+
+
 STRINGS = [
     ('Rename {actual} to {expected} to match the tile, then import again.',
      'Имя {actual} отличается регистром от ожидаемого {expected}. Исправьте имя файла и повторите импорт.',

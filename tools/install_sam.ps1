@@ -19,33 +19,34 @@ if (Test-Path -LiteralPath (Join-Path $EnvironmentPath 'python.exe')) {
 }
 if (-not (Test-Path -LiteralPath $samPython)) {
     if (-not $Python) { throw 'Supply -Python with a Python 3.11 interpreter. The application interpreter remains unchanged.' }
-    & $Python -c "import sys; assert sys.version_info[:2] == (3,11), 'The tested SAM environment needs Python 3.11'"
+    & $Python -c "import sys; sys.exit(0 if sys.version_info[:2] == (3,11) else 'The tested SAM environment needs Python 3.11')"
     if ($LASTEXITCODE -ne 0) { throw 'Python 3.11 is required by this reproducible installer.' }
     & $Python -m venv $EnvironmentPath
     if ($LASTEXITCODE -ne 0) { throw 'Failed to create the optional SAM environment.' }
 }
-& $samPython -c "import sys; assert sys.version_info[:2] == (3,11), 'The tested SAM environment needs Python 3.11'"
+& $samPython -c "import sys; sys.exit(0 if sys.version_info[:2] == (3,11) else 'The tested SAM environment needs Python 3.11')"
 if ($LASTEXITCODE -ne 0) { throw 'The tested optional environment requires Python 3.11.' }
 if ($Device -eq 'cuda') {
-    $torchIndex = 'https://download.pytorch.org/whl/cu128'
-    $torchPackages = @('torch==2.7.1+cu128', 'torchvision==0.22.1+cu128')
+    $torchIndex = 'https://download.pytorch.org/whl/cu130'
+    $torchPackages = @('torch==2.14.1+cu130', 'torchvision==0.29.1+cu130')
     $requirements = Join-Path $PSScriptRoot 'sam-requirements-cuda.txt'
     $constraints = Join-Path $PSScriptRoot 'sam-tested-lock-cuda-win-py311.txt'
 }
 else {
     $torchIndex = 'https://download.pytorch.org/whl/cpu'
-    $torchPackages = @('torch==2.5.1+cpu', 'torchvision==0.20.1+cpu')
+    $torchPackages = @('torch==2.14.1+cpu', 'torchvision==0.29.1+cpu')
     $requirements = Join-Path $PSScriptRoot 'sam-requirements.txt'
     $constraints = Join-Path $PSScriptRoot 'sam-tested-lock-cpu-win-py311.txt'
 }
-& $samPython -m pip install @torchPackages --index-url $torchIndex -c $constraints
+# Fetch only the two platform wheels here. Resolve their dependencies on PyPI below.
+& $samPython -m pip install --no-deps @torchPackages --index-url $torchIndex -c $constraints
 if ($LASTEXITCODE -ne 0) { throw 'PyTorch installation failed.' }
 & $samPython -m pip install -r $requirements -c $constraints
 if ($LASTEXITCODE -ne 0) { throw 'SAM common dependency installation failed.' }
 if ('all' -in $Backend -or 'sam1' -in $Backend -or 'micro_sam' -in $Backend) {
     & $samPython -m pip install 'segment-anything-py==1.0.1' -c $constraints
     if ($LASTEXITCODE -ne 0) { throw 'SAM1 installation failed.' }
-    & $samPython -c "from segment_anything import SamPredictor, sam_model_registry; assert {'vit_b', 'vit_l', 'vit_h'} <= sam_model_registry.keys()"
+    & $samPython -c "import sys; from segment_anything import SamPredictor, sam_model_registry; sys.exit(0 if {'vit_b', 'vit_l', 'vit_h'} <= sam_model_registry.keys() else 'Incomplete SAM1 model registry')"
     if ($LASTEXITCODE -ne 0) { throw 'SAM1 import check failed.' }
 }
 if ('all' -in $Backend -or 'micro_sam' -in $Backend) {

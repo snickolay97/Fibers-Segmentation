@@ -5,10 +5,10 @@ import json
 from pathlib import Path
 import shutil
 import sqlite3
-import tempfile
 import unittest
 from unittest.mock import patch
 
+from tools.test_workspace import TemporaryWorkspace
 from src.desktop import service
 from src.desktop.dataset_trash import remove_dataset, removed_datasets, restore_dataset
 from src.desktop.i18n import get_language, set_language
@@ -21,7 +21,7 @@ from src.desktop.storage_migration import migrate_storage_names
 
 class DatasetTrashTests(unittest.TestCase):
     def setUp(self):
-        folder = tempfile.TemporaryDirectory()
+        folder = TemporaryWorkspace()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
         self.project = Project.create(self.root/'p'/'project.json')

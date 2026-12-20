@@ -1,7 +1,5 @@
 """Corrected segmentation must preserve pixel evidence and old measurement versions."""
-import csv
 import hashlib
-import json
 import os
 from pathlib import Path
 import tempfile
@@ -232,6 +230,7 @@ class SegmentationReviewTests(unittest.TestCase):
         self.assertEqual(len(rows),2)
         total = sum(float(r['Area']) for r in rows)
         summary = merge_objects(self.project,'one',self.tile,[int(r['Object_ID']) for r in rows],self.dataset['measurement_signature'])
+        self.assertEqual(summary['objects'], 1)
         fields,rows = service.read_results(self.dataset)
         self.assertEqual(len(rows),1)
         self.assertEqual(float(rows[0]['Area']),200)

@@ -102,7 +102,7 @@ def compare(root):
                 or run['code_sha256'] != reference['code_sha256']
                 or len(run['rows']) != len(reference['rows'])):
             raise ValueError('The runs do not cover the same TIFF, code and prompts.')
-        for row, ref in zip(run['rows'], reference['rows']):
+        for row, ref in zip(run['rows'], reference['rows'], strict=True):
             for key in ('checkpoint_sha256', 'group', 'native_sha256', 'bounds', 'points', 'box'):
                 if row[key] != ref[key]:
                     raise ValueError(f'Inconsistent benchmark inputs: {key}')
@@ -113,7 +113,7 @@ def compare(root):
         pairs_to_check.append(('session_cpu_cu128', 'session_cuda'))
     for baseline, current in pairs_to_check:
         pairs = []
-        for left, right in zip(runs[baseline]['rows'], runs[current]['rows']):
+        for left, right in zip(runs[baseline]['rows'], runs[current]['rows'], strict=True):
             with (np.load(root / baseline / left['job'] / 'result.npz', allow_pickle=False) as a,
                   np.load(root / current / right['job'] / 'result.npz', allow_pickle=False) as b):
                 before = a['mask_00000']

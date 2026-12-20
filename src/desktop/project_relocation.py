@@ -33,6 +33,19 @@ DATASET_PATHS = ('path', 'raw_path', 'source_path', 'labels_dir', 'results_dir',
 PREVIEW_PATHS = ('input_path', 'filtered_path', 'mask_path', 'native_filtered_path', 'native_mask_path')
 
 
+def pending_label_path(project, dataset):
+    """Pending imports use a project-relative locator, even after a move."""
+    from .project_ownership import require_owned_path
+    draft = dataset.get('pending_labels')
+    folder = draft.get('folder') if isinstance(draft, dict) else None
+    root = Path(project.workspace)
+    if (not isinstance(folder, str) or not folder or PureWindowsPath(folder).anchor
+            or PurePosixPath(folder).anchor or '..' in PureWindowsPath(folder).parts
+            or root / 'annotations' not in (root / folder).parents):
+        raise ValueError(tr('A relocated project path leaves the project folder. Restore an intact project copy.'))
+    return require_owned_path(project, root / folder)
+
+
 def _absolute(value):
     if not isinstance(value, str) or not value:
         return None
@@ -108,6 +121,9 @@ def apply_relocation(project, saved, raw):
         key=lambda root: len(_absolute(root).parts), reverse=True))
     if not moved:
         return
+    for dataset in (*project.datasets, *hidden):
+        if 'pending_labels' in dataset:
+            pending_label_path(project, dataset)
     changed = []
 
     def update(record, key, location):

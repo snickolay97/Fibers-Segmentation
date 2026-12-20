@@ -43,12 +43,12 @@ def load_review_selection(dataset):
         raise ValueError(tr(_BAD)) from error
 
 
-def review_selection_rows(dataset):
+def review_selection_rows(dataset, *, project=None):
     """Resolve the pool against live manual labels and active tile ownership."""
     from .service import tile_records
     output, _, _, _, indexed, identity = _measurement(dataset)
     keys = set(load_review_selection(dataset)['object_keys'])
-    labels = _load_document(output, indexed, identity)['labels']
+    labels = _load_document(output, indexed, identity, project=project)['labels']
     active = {Path(r['filename']).stem for r in tile_records(dataset) if not r.get('excluded')}
     return [row for key, row in indexed.items()
             if key in keys and key not in labels and row['Tile_Name'] in active]
@@ -77,7 +77,7 @@ def save_review_selection(project, dataset_id, tile_name, object_id, selected):
             raise ValueError(tr(_BAD))
         keys = set(document['object_keys'])
         if selected:
-            labels = _load_document(output, indexed, identity)['labels']
+            labels = _load_document(output, indexed, identity, project=project)['labels']
             active = {Path(r['filename']).stem for r in tile_records(dataset) if not r.get('excluded')}
             if key in labels or tile_name not in active:
                 raise ValueError(tr(SELECTION_ERROR))

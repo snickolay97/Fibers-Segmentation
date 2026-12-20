@@ -14,7 +14,7 @@ from src.partition_geometry import dataset_path, png_shape
 from src.default_settings import EDITOR_DEFAULTS, EDITOR_DEFAULTS_VERSION
 from src.tile_scale import fixed_canvas
 from src.tile_edits import (ACTIVE_EDITS_FILE, EDIT_ARTIFACTS, active_tile_edits,
-                            effective_tile_record, file_sha256, tile_artifact_path)
+                            effective_tile_record, file_sha256)
 from .i18n import register_translations, tr
 from .project import atomic_json, timestamp
 from .storage_names import readable_name, version_path
@@ -151,7 +151,6 @@ class TileEdit:
         left, top = max(0, min(xs) - radius), max(0, min(ys) - radius)
         right, bottom = min(width, max(xs) + radius + 1), min(height, max(ys) + radius + 1)
         box = (left, top, right, bottom)
-        region = _region(box)
         path = np.asarray(points, dtype=np.int32) - np.array([left, top], dtype=np.int32)
         stroke = np.ones((bottom - top, right - left), dtype=np.uint8)
         stroke[path[0, 1], path[0, 0]] = 0
@@ -447,13 +446,28 @@ def publish_active_tile(context, pixels, valid, metadata):
     return target
 
 
-def import_saved_tile_edit(context, metadata_file):
+def import_saved_tile_edit(context, metadata_file, *, imported=None):
     """Activate an older copy only when its source pixels and scale are provable."""
     base = _owned_dataset(context)
     source = Path(metadata_file).resolve()
-    metadata = json.loads(source.read_text(encoding='utf-8'))
+    raw = source.read_bytes()
+    metadata = json.loads(raw)
+    metadata_hash = hashlib.sha256(raw).hexdigest()
     record = context.record
-    if metadata.get('dataset_id') != context.dataset_id or metadata.get('tile_id') != record['id']:
+    # Import assigns a new dataset ID. Only the original, locally copied active
+    # bundle is allowed to carry the old ID. A matching filename is insufficient.
+    hashes = None
+    if (isinstance(imported, dict) and imported.get('version')
+            and source == dataset_path(base, imported['version']) / 'edit.json'):
+        hashes = imported.get('sha256')
+        if (not isinstance(hashes, dict) or metadata.get('schema_version') != 2
+                or hashes.get('edit.json') != metadata_hash
+                or metadata.get('tile_filename') != record['filename']
+                or any(file_sha256(source.parent / name) != hashes.get(name)
+                       for name in ('model.png', 'coverage.png'))):
+            raise ValueError(tr('The prepared pixels differ from this saved edit.'))
+    if (metadata.get('tile_id') != record['id']
+            or (metadata.get('dataset_id') != context.dataset_id and hashes is None)):
         raise ValueError(tr('This saved edit belongs to another tile or dataset.'))
     transform = record['transform']
     if metadata.get('transform') != transform:
@@ -462,7 +476,9 @@ def import_saved_tile_edit(context, metadata_file):
         if (metadata.get('prepared_native_sha256') != file_sha256(dataset_path(base, record['native_filename']))
                 or metadata.get('prepared_mask_sha256') != file_sha256(dataset_path(base, record['valid_mask']))):
             raise ValueError(tr('The prepared pixels differ from this saved edit.'))
-        pixels, _ = _read_png(source.parent / 'native.png')
+        pixels, native_hash = _read_png(source.parent / 'native.png')
+        if hashes is not None and native_hash != hashes.get('native.png'):
+            raise ValueError(tr('The prepared pixels differ from this saved edit.'))
     elif metadata.get('schema_version') == 1:
         allowed_sources = (record['native_filename'], record['filename'], 'excluded_tiles/' + record['filename'])
         relative = metadata.get('source_image')
@@ -475,7 +491,9 @@ def import_saved_tile_edit(context, metadata_file):
         pixels, _ = _read_png(source.parent / 'tile.png')
     else:
         raise ValueError(tr('The saved edit has invalid image dimensions or ownership.'))
-    valid, _ = _read_png(source.parent / 'valid_mask.png')
+    valid, validity_hash = _read_png(source.parent / 'valid_mask.png')
+    if hashes is not None and validity_hash != hashes.get('valid_mask.png'):
+        raise ValueError(tr('The prepared pixels differ from this saved edit.'))
     if pixels is None or valid is None or pixels.ndim != 2 or valid.shape != pixels.shape:
         raise ValueError(tr('The saved edit has invalid image dimensions or ownership.'))
     native, _ = _read_png(dataset_path(base, record['native_filename']))
@@ -486,5 +504,5 @@ def import_saved_tile_edit(context, metadata_file):
     return publish_active_tile(context, pixels[:height, :width], valid[:height, :width] > 0, dict(
         operations=metadata.get('operations', []), imported_copy=str(source),
         contains_synthetic_signal=metadata.get('contains_synthetic_signal', False),
-        imported_copy_sha256=file_sha256(source), pixel_coordinates='zero_based_xy',
+        imported_copy_sha256=metadata_hash, pixel_coordinates='zero_based_xy',
         rectangle_bounds='right_and_bottom_exclusive'))

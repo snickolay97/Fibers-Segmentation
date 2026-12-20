@@ -1,7 +1,6 @@
 """Exercise the persistent process protocol with real pipes and fixture masks."""
 from contextlib import contextmanager
 from dataclasses import replace
-import json
 from pathlib import Path
 import subprocess
 import sys

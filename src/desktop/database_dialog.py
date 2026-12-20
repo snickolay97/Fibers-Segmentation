@@ -1,5 +1,6 @@
 """Project metadata diagnostics and bounded SQL browsing for desktop owners."""
 from datetime import datetime
+import json
 from pathlib import Path
 import sqlite3
 
@@ -7,7 +8,7 @@ from .i18n import register_translations, tr
 from .project_display import dataset_display_name, source_display_name
 from .qt import QtCore, QtGui, QtWidgets
 from .table_style import configure_table
-from .storage_names import version_path
+from .storage_names import filesystem_path, version_path
 
 
 _TEXT = {
@@ -20,9 +21,11 @@ _TEXT = {
     'SQLite catalog: unavailable': ('Каталог SQLite требует проверки', 'קטלוג SQLite דורש בדיקה'),
     'Refresh catalog': ('Обновить каталог', 'עדכון הקטלוג'),
     'Check project files': ('Проверить файлы проекта', 'בדיקת קובצי הפרויקט'),
-    'Checks recorded paths and reads tile manifests. Image pixels, individual tiles and file hashes are outside this check.': (
-        'Проверены записанные пути и манифесты нарезки. Проверка пикселей, отдельных тайлов и контрольных сумм выполняется отдельно.',
-        'הבדיקה בוחנת נתיבים רשומים וקוראת את קובצי המטא־נתונים של האריחים. בדיקת פיקסלים, אריחים בודדים וערכי גיבוב נעשית בנפרד.'),
+    'Checks paths, tile manifests, pending annotations and manual labels. Image pixels are checked separately.': (
+        'Проверяются пути, манифесты нарезки, разметка перед измерением и ручные метки. Пиксели проверяются отдельно.',
+        'נבדקים נתיבים, מידע על אריחים, תיוגים ממתינים ותוויות ידניות. הפיקסלים נבדקים בנפרד.'),
+    'Pending annotations': ('Разметка перед измерением', 'תיוגים ממתינים'),
+    'Manual labels': ('Ручные метки', 'תוויות ידניות'),
     'Paths and manifests checked: {checked}. Issues: {issues}.': (
         'Проверено путей и манифестов: {checked}. Замечаний: {issues}.',
         'נתיבים וקובצי מטא־נתונים שנבדקו: {checked}. בעיות: {issues}.'),
@@ -98,9 +101,13 @@ register_translations({key: value[0] for key, value in _TEXT.items()},
 
 
 def _project_file_report(project):
-    """Check active locators without opening scientific images or searching other folders."""
+    """Check active locators, pending imports and labels without opening images."""
+    from contextlib import closing
+    from .label_database import LabelDatabase
+    from .object_labels import LABELS_FILENAME, _load_legacy_document, _measurement
     from .project import is_unfinished_preparation
-    from .service import dataset_manifest
+    from .project_relocation import pending_label_path
+    from .service import _measurement_labels, dataset_manifest
 
     root = Path(project.workspace).resolve()
     checks = {}
@@ -109,7 +116,7 @@ def _project_file_report(project):
         # A source TIFF is commonly registered both on its own and on each run.
         key = (kind, str(value or ''))
         if key in checks:
-            return
+            return not checks[key][2]
         path = Path(value) if isinstance(value, str) and value.strip() else None
         display = str(path) if path is not None else '—'
         error = ''
@@ -126,6 +133,7 @@ def _project_file_report(project):
         except (KeyError, TypeError, OSError, ValueError, RuntimeError) as exc:
             error = str(exc) or tr('Missing or inaccessible')
         checks[key] = (tr(label), display, error)
+        return not error
 
     for source in project.sources:
         add('Source TIFF', source.get('path'), 'file')
@@ -134,18 +142,61 @@ def _project_file_report(project):
             add('Source TIFF', dataset['source_path'], 'file')
         if is_unfinished_preparation(dataset):
             continue
-        add('Prepared tiles', dataset.get('path'), 'dataset', dataset)
+        accessible = add('Prepared tiles', dataset.get('path'), 'dataset', dataset)
         for field, label, kind in (('raw_path', 'Raw tiles folder', 'dir'),
                                    ('labels_dir', 'Annotations folder', 'dir'),
                                    ('results_dir', 'Measurement folder', 'dir'),
                                    ('last_csv', 'Measurement CSV', 'file')):
             if dataset.get(field):
                 add(label, dataset[field], kind)
+        if 'pending_labels' in dataset:
+            display, error = '—', ''
+            try:
+                display = str(pending_label_path(project, dataset))
+                if accessible:
+                    _measurement_labels(project, dataset)
+                elif not Path(display).is_dir():
+                    error = tr('Missing or inaccessible')
+            except (KeyError, TypeError, OSError, ValueError, RuntimeError) as exc:
+                error = str(exc) or tr('Missing or inaccessible')
+            checks['pending', dataset.get('id')] = (tr('Pending annotations'), display, error)
+        if dataset.get('results_dir') and not checks['dir', str(dataset['results_dir'])][2]:
+            store = LabelDatabase(dataset['results_dir'])
+            label_path = store.path
+            error = ''
+            try:
+                database = store.present
+                if not database:
+                    reference = f"{dataset.get('id')}:{dataset.get('measurement_signature')}"
+                    store.check_checkpoint(reference, (), project=project)
+                    store.check_legacy_allowed()
+                    label_path = store.output / LABELS_FILENAME
+                    if filesystem_path(label_path).is_symlink():
+                        raise ValueError(tr('Manual label output must not be a symlink'))
+                    if not filesystem_path(label_path).exists():
+                        continue
+                identity, indexed = None, None
+                if dataset.get('last_csv') and not checks['file', str(dataset['last_csv'])][2]:
+                    indexed, identity = _measurement(dataset, fresh=True)[-2:]
+                if database:
+                    with closing(store.connect(readonly=True, recover_journal=False)) as db, db:
+                        db.execute('BEGIN')
+                        document, events = store.checked_contents(db, identity, indexed=indexed, project=project)
+                        store.check_checkpoint(document['measurement_reference'], events, project=project)
+                else:
+                    if identity is None:
+                        raise ValueError(tr('Measurement CSV is missing or outside its measurement directory'))
+                    _load_legacy_document(filesystem_path(store.output), indexed, identity)
+            except (json.JSONDecodeError, UnicodeError, RecursionError):
+                error = tr('Invalid manual object labels')
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                error = str(exc)
+            checks['labels', str(label_path)] = (tr('Manual labels'), str(label_path), error)
 
     issues = [f'{label} · {error}\n{path}' for label, path, error in checks.values() if error]
     lines = [tr('Paths and manifests checked: {checked}. Issues: {issues}.',
                 checked=len(checks), issues=len(issues)),
-             tr('Checks recorded paths and reads tile manifests. Image pixels, individual tiles and file hashes are outside this check.')]
+             tr('Checks paths, tile manifests, pending annotations and manual labels. Image pixels are checked separately.')]
     if issues:
         lines.extend(['', *issues, '', tr('For missing files, open a complete project copy. Check any external paths separately.')])
     elif not checks:
@@ -263,6 +314,8 @@ class DatabaseDialog(QtWidgets.QDialog):
                                 **self.report['counts'])
         elif self.report.get('error'):
             text += '\n' + tr(self.report['error'])
+        if getattr(self.project, '_label_history_error', None):
+            text += '\n' + self.project._label_history_error
         self.state.setText(text)
         self.backup_button.setEnabled(state == 'current')
         self.rebuild_button.setEnabled(state != 'current')

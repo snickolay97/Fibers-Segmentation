@@ -82,9 +82,20 @@ def main(argv=None):
         result = runs.rollback(root)
     else:
         python = runs.training_python()
-        if Path(sys.executable).resolve()!=python.resolve():
-            return subprocess.run([str(python),'-B','-m','tools.segmentation_training',
-                                   *(sys.argv[1:] if argv is None else argv)],cwd=runs.APP).returncode
+        # A virtual environment can symlink to the same base Python as the caller.
+        if Path(sys.executable).absolute() != python.absolute():
+            for name in (args.run, args.reference_run):
+                if name is not None and not runs.RUN.fullmatch(name):
+                    raise ValueError('Invalid segmentation run ID.')
+            # Rebuild the parsed request so changing cwd cannot select another project.
+            command = [str(python), '-B', '-m', 'tools.segmentation_training', 'compare',
+                       '--project', str(file), '--run', args.run, '--split', args.split,
+                       '--device', args.device]
+            if args.reference:
+                command.extend(['--reference', args.reference])
+            if args.reference_run:
+                command.extend(['--reference-run', args.reference_run])
+            return subprocess.run(command, cwd=runs.APP).returncode  # noqa: S603 - Fixed training environment, module and validated options. Propagate its exit code.
         from src.desktop.segmentation_compare import compare
         result = compare(root,args.run,split=args.split,reference=args.reference,reference_run=args.reference_run,device=args.device)
     print(json.dumps(result,ensure_ascii=True,allow_nan=False))
@@ -96,4 +107,4 @@ if __name__=='__main__':
         raise SystemExit(main())
     except Exception as error:
         print(json.dumps({'error':str(error)},ensure_ascii=True), file=sys.stderr)
-        raise SystemExit(1)
+        raise SystemExit(1) from None

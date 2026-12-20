@@ -12,6 +12,6 @@ if (-not $Python) {
 }
 & (Join-Path $PSScriptRoot 'install_sam.ps1') -Python $Python -Device $Device -Backend sam1,sam2 -EnvironmentPath $trainingEnv
 $trainingPython = Join-Path $trainingEnv 'Scripts/python.exe'
-& $trainingPython -c "import sys, torch; from segment_anything.modeling import MaskDecoder; x=torch.tensor([2.],device=sys.argv[1],requires_grad=True); x.square().sum().backward(); assert x.grad.device==x.device and x.grad.item()==4; print('Training backward check:', x.device)" $Device
+& $trainingPython -c "import sys, torch; from segment_anything.modeling import MaskDecoder; x=torch.tensor([2.],device=sys.argv[1],requires_grad=True); x.square().sum().backward(); (x.grad.device==x.device and x.grad.item()==4) or sys.exit('Incorrect gradient device or value'); print('Training backward check:', x.device)" $Device
 if ($LASTEXITCODE -ne 0) { throw 'SAM decoder training dependency or backward check failed.' }
 Write-Output "Segmentation training Python: $trainingPython"

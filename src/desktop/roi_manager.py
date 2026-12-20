@@ -4,7 +4,8 @@ from pathlib import Path
 from src.default_settings import ROI_DEFAULTS
 from src.imagej_roi import read_rois, write_rois
 from src.roi_geometry import combine
-from . import fiber_text, roi_sets as sets, roi_text  # Register all controls before constructing widgets.
+# Register all controls before constructing widgets.
+from . import fiber_text as fiber_text, roi_sets as sets, roi_text as roi_text
 from .help import image_help_button, install_image_help
 from .i18n import get_language, tr
 from .input_safety import install_parameter_wheel_guard

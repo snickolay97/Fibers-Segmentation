@@ -13,6 +13,15 @@
 !/README_RU.md
 !/src/
 !/tools/
+!/packaging/
+/packaging/*
+!/packaging/windows/
+/packaging/windows/*
+!/packaging/windows/*.cs
+!/packaging/windows/*.iss
+!/packaging/windows/*.md
+!/packaging/windows/*.ps1
+!/packaging/windows/*.py
 
 # Never include generated Python files, environments or local secrets.
 __pycache__/

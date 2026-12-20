@@ -74,7 +74,7 @@ class TileWallPilotTests(unittest.TestCase):
         )), encoding='utf-8')
 
     def run_pilot(self):
-        return subprocess.run([
+        return subprocess.run([  # noqa: S603 - Fixed pilot script with synthetic TIFF, manifest and output paths.
             sys.executable, '-B', '-X', 'utf8', str(TOOL), '--tiff', str(self.source),
             '--manifest', str(self.manifest), '--guide', str(self.guide),
             '--channel', '1', '--output', str(self.output),

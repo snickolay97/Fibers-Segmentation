@@ -2,12 +2,12 @@
 import os
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from pathlib import Path
-import tempfile
 import unittest
 
 import numpy as np
 import tifffile
 
+from tools.test_workspace import TemporaryWorkspace
 from src.desktop.qt import QtCore, QtWidgets
 from src.desktop.project import Project
 from src.desktop.service import add_sources
@@ -33,7 +33,7 @@ class TrainingEditorTests(unittest.TestCase):
 
     def test_single_tile_check_matches_full_list_including_exclusions(self):
         from src.desktop.service import tile_records
-        with tempfile.TemporaryDirectory() as folder:
+        with TemporaryWorkspace() as folder:
             root = Path(folder)
             (root / 'excluded_tiles').mkdir()
             (root / 'first.png').touch()
@@ -50,7 +50,7 @@ class TrainingEditorTests(unittest.TestCase):
         from unittest.mock import patch
         from PyQt6.QtTest import QTest
 
-        with tempfile.TemporaryDirectory() as folder:
+        with TemporaryWorkspace() as folder:
             root = Path(folder)
             img = np.full((32, 40), 512, np.uint16)
             tifffile.imwrite(root / 'tile.tif', img)
@@ -81,7 +81,7 @@ class TrainingEditorTests(unittest.TestCase):
             editor.close()
 
     def test_source_can_be_annotated_without_yolo_or_measurements_and_reopened(self):
-        with tempfile.TemporaryDirectory() as folder:
+        with TemporaryWorkspace() as folder:
             root = Path(folder)
             pixels = np.arange(48 * 64, dtype=np.uint16).reshape(48, 64)
             tifffile.imwrite(root / 'sample.tif', pixels)
@@ -109,7 +109,7 @@ class TrainingEditorTests(unittest.TestCase):
             editor.close()
 
     def test_scene_coordinates_follow_zoom_and_native_crop(self):
-        with tempfile.TemporaryDirectory() as folder:
+        with TemporaryWorkspace() as folder:
             project = Project.create(Path(folder) / 'project.json')
             editor = TrainingEditor(project)
             editor.open_region(np.zeros((60, 80), np.uint16), np.ones((60, 80), bool),
@@ -127,7 +127,7 @@ class TrainingEditorTests(unittest.TestCase):
             editor.close()
 
     def test_small_request_does_not_decode_an_entire_large_compressed_tiff(self):
-        with tempfile.TemporaryDirectory() as folder:
+        with TemporaryWorkspace() as folder:
             root=Path(folder)
             source=root/'large_compressed.tif'
             tifffile.imwrite(source,np.zeros((8193,8193),np.uint8),compression='deflate')
@@ -140,7 +140,7 @@ class TrainingEditorTests(unittest.TestCase):
         from src.app_settings import PipelineSettings
         from src.block2_slicer import SmartSlicer
         from src.desktop.service import tile_records
-        with tempfile.TemporaryDirectory() as folder:
+        with TemporaryWorkspace() as folder:
             root=Path(folder)
             project=Project.create(root/'project.json')
             settings=PipelineSettings(target_size=64,channel=2,plane=3)
@@ -158,7 +158,7 @@ class TrainingEditorTests(unittest.TestCase):
 
     def test_brush_action_on_zoomed_native_grid_supports_undo_redo(self):
         from PyQt6.QtTest import QTest
-        with tempfile.TemporaryDirectory() as folder:
+        with TemporaryWorkspace() as folder:
             project = Project.create(Path(folder) / 'project.json')
             editor = TrainingEditor(project)
             valid = np.ones((60, 80), bool)
@@ -182,7 +182,7 @@ class TrainingEditorTests(unittest.TestCase):
 
     def test_reopened_proposal_can_be_refined_undone_and_accepted_only_as_draft(self):
         from PyQt6.QtTest import QTest
-        with tempfile.TemporaryDirectory() as folder:
+        with TemporaryWorkspace() as folder:
             project = Project.create(Path(folder) / 'project.json')
             editor = TrainingEditor(project)
             editor.open_region(np.zeros((60,80),np.uint16), np.ones((60,80),bool), dict(source_id='example'))
@@ -209,7 +209,7 @@ class TrainingEditorTests(unittest.TestCase):
 
     def test_model_change_keeps_saved_proposals_visible_and_new_brush_targets_new_object(self):
         from PyQt6.QtTest import QTest
-        with tempfile.TemporaryDirectory() as folder:
+        with TemporaryWorkspace() as folder:
             project=Project.create(Path(folder)/'project.json')
             editor=TrainingEditor(project)
             editor.open_region(np.zeros((60,80),np.uint8),np.ones((60,80),bool),dict(source_id='example'))

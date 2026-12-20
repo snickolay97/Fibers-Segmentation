@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import tifffile
 
-from src.app_settings import PipelineSettings, PipelineCancelled
+from src.app_settings import PipelineSettings
 from src.image_io import inspect_tiff, load_tiff_channel, preview_tiff
 from src.pipeline_manager import BiomedicalPipelineManager
 
@@ -83,6 +83,27 @@ class ManagerTests(unittest.TestCase):
                                           features_dir=self.root/'features', settings=self.settings,
                                           **kwargs)
 
+    def test_exclusion_and_restore_require_matching_raw_provenance(self):
+        self.source()
+        self.settings.save_raw_tiles = True
+        manager = self.manager()
+        self.assertEqual(manager.run()['processed'], 1)
+        raw = self.root / 'raw' / 'sample'
+        filtered = self.root / 'tiles' / 'sample'
+        path = raw / 'overview' / 'sample_tiles_coords.json'
+        manifest = json.loads(path.read_text())
+        name = manifest['tiles'][0]['filename']
+        self.assertEqual(manager.tile_manager.exclude('sample', [1]), 1)
+        for base in (filtered, raw):
+            self.assertTrue((base / 'excluded_tiles' / name).exists())
+        self.assertEqual(manager.tile_manager.restore('sample', [1]), 1)
+        manifest['run_info']['source']['sha256'] = '0' * 64
+        path.write_text(json.dumps(manifest))
+        with self.assertRaises(ValueError):
+            manager.tile_manager.exclude('sample', [1])
+        for base in (filtered, raw):
+            self.assertTrue((base / name).exists())
+
     def test_fresh_labeled_end_to_end_and_complete_reuse(self):
         source, _ = self.source()
         labels = self.root/'labels'; labels.mkdir()
@@ -136,6 +157,42 @@ class ManagerTests(unittest.TestCase):
         self.assertTrue(result['cancelled'])
         self.assertFalse((self.root/'tiles/sample').exists())
         self.assertEqual(list((self.root/'tiles').iterdir()),[])
+
+    def test_modified_source_failure_reaches_the_russian_window_log(self):
+        from unittest.mock import Mock
+        from src.desktop.i18n import get_language, set_language
+        from src.desktop.main_window import MainWindow
+
+        self.addCleanup(set_language, get_language())
+        set_language('ru')
+        source, pixels = self.source()
+        window = Mock(_cancel_requested=False)
+
+        def deliver(event):
+            if event.get('message') == 'Slicing complete':
+                tifffile.imwrite(source, pixels + 1, photometric='minisblack')
+            MainWindow.handle_worker_event(window, dict(event, type='progress'))
+
+        result = self.manager(progress=deliver).run()
+        self.assertEqual(result['failed'], 1)
+        self.assertFalse((self.root / 'tiles' / 'sample').exists())
+        window._log.assert_any_call('Исходный TIFF изменился во время обработки. Результаты не опубликованы.')
+
+    def test_pipeline_failure_messages_are_translated(self):
+        from src.desktop.i18n import tr
+        for message in (
+                'Operation cancelled',
+                'Existing dataset uses different settings. Choose a new output folder.',
+                'Existing dataset comes from a different or modified source. Choose a new output folder.',
+                'Dataset publication must stay inside the selected output directory',
+                'Filtered and raw outputs have different tile manifests',
+                'Raw output already exists without matching filtered output. Choose new output folders.',
+                'Source TIFF changed during processing; results were not published',
+                'Unsafe publication rollback path',
+                'Dataset names must be safe filenames'):
+            with self.subTest(message=message):
+                self.assertRegex(tr(message, 'ru'), '[А-Яа-я]')
+                self.assertRegex(tr(message, 'he'), '[א-ת]')
 
     def test_existing_dataset_with_changed_settings_is_not_reused(self):
         self.source()

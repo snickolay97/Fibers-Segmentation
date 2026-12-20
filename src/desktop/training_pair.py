@@ -1,7 +1,7 @@
 """Read a tile's other pixel variant and transfer one exact native object."""
 import numpy as np
 
-from . import tile_pair_text
+from . import tile_pair_text as tile_pair_text  # Register tile pair controls.
 from .file_revision import file_revision
 from .i18n import tr
 from .segmentation_feedback import mask_key

@@ -106,7 +106,7 @@ def _feret(hull, sx, sy, overlay=None):
         ax, ay = points[i]
         dx, dy = points[i + 1][0] - ax, points[i + 1][1] - ay
 
-        def cross(k):
+        def cross(k, ax=ax, ay=ay, dx=dx, dy=dy):
             x, y = points[k]
             return dx * (y - ay) - dy * (x - ax)
 

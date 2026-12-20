@@ -59,17 +59,25 @@ def main():
             job.cancel()
             raise RuntimeError('Smoke request exceeded five minutes.')
         time.sleep(.1)
-    assert result.is_current(model, request)
+    if not result.is_current(model, request):
+        raise ValueError('The result does not match the model and request.')
     for mask in result.masks:
-        assert mask.shape == image.shape and mask.dtype == bool
-        assert not (mask & ~valid).any()
-    assert hashlib.sha256(image.tobytes()).hexdigest() == original
+        if mask.shape != image.shape or mask.dtype != bool:
+            raise ValueError('Expected a boolean mask at the native image size.')
+        if (mask & ~valid).any():
+            raise ValueError('The mask includes invalid pixels.')
+    if hashlib.sha256(image.tobytes()).hexdigest() != original:
+        raise ValueError('The original uint16 pixels changed.')
     execution = result.provenance['execution']
-    assert execution['actual_device'].split(':')[0] == args.device
+    if execution['actual_device'].split(':')[0] != args.device:
+        raise ValueError('The model ran on the wrong device.')
     if args.device == 'cuda':
-        assert execution['gpu_name'] and execution['peak_allocated_bytes'] > 0
-        assert execution['peak_reserved_bytes'] >= execution['peak_allocated_bytes']
-    assert result.provenance['reviewed'] is False
+        if not execution['gpu_name'] or not execution['peak_allocated_bytes'] > 0:
+            raise ValueError('Missing GPU name or CUDA allocation.')
+        if not execution['peak_reserved_bytes'] >= execution['peak_allocated_bytes']:
+            raise ValueError('Peak CUDA reservation is smaller than peak allocation.')
+    if result.provenance['reviewed'] is not False:
+        raise ValueError('The simulated prediction must remain unreviewed.')
     summary = dict(simulated_image=True, profile=args.profile, backend=model.backend, device=args.device,
                    mode=request.mode, mask_count=len(result.masks), mask_areas=[int(m.sum()) for m in result.masks],
                    native_shape=list(image.shape), original_uint16_unchanged=True,

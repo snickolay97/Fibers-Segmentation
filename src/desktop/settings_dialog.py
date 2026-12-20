@@ -74,11 +74,20 @@ _CHOICES = {'oversized_policy': ('preserve', 'error'), 'calibration_mode': ('aut
 _LABELS = {'auto': 'Automatic from TIFF', 'manual': 'Manual / pixels', 'preserve': 'Preserve', 'error': 'Error'}
 
 
+def help_settings(processing, mode, automatic_pixel_size):
+    """Show the selected image's effective scale without changing batch settings."""
+    snapshot = dict(processing, calibration_mode=mode)
+    if mode == 'auto':
+        snapshot['pixel_size_um'] = automatic_pixel_size
+    return snapshot
+
+
 class SettingsDialog(QtWidgets.QDialog):
     """Edit a draft and return one complete validated snapshot."""
 
-    def __init__(self, parent, settings, calibration, profile, factory_profile=None):
+    def __init__(self, parent, settings, calibration, profile, factory_profile=None, *, automatic_pixel_size=None):
         super().__init__(parent)
+        self._automatic_pixel_size = automatic_pixel_size
         self.setWindowTitle(tr('Settings…'))
         self.resize(960, 680)
         self.result_values = None
@@ -271,7 +280,8 @@ class SettingsDialog(QtWidgets.QDialog):
             return None
         if key in _INTEGER or (kind != 'processing' and type(factory) is int):
             return int(raw)
-        return float(raw.replace(',', '.'))
+        number = float(raw.replace(',', '.'))
+        return None if key == 'pixel_size_um' and number == 0 else number
 
     def _filter(self, query):
         words = query.casefold().split()
@@ -338,10 +348,14 @@ class SettingsDialog(QtWidgets.QDialog):
                 except (ValueError, OverflowError):
                     invalid.append((name, rule))
         values['calibration_mode'] = values['processing'].pop('calibration_mode')
+        self._help_settings = help_settings(values['processing'], mode, self._automatic_pixel_size)
         for issue in inspect_settings(values['processing']):
             _, name, rule, _, _ = self._rows['processing'][issue['field']]
             invalid.append((name, rule))
+            self._help_settings.pop(issue['field'], None)
         self.result_values = values if not invalid else None
+        if self._help_center is not None:
+            self._help_center.refresh_settings(self._help_settings)
         self.ok.setEnabled(not invalid)
         processing = {**values['processing'], 'calibration_mode': mode}
         self.restore_factory_button.setEnabled(self.tabs.currentWidget() is not self._tabs['processing']
@@ -357,9 +371,8 @@ class SettingsDialog(QtWidgets.QDialog):
         if key is None:
             widget = self.focusWidget()
             key = widget.property('helpKey') if widget is not None else None
-        settings = self.result_values['processing'] if self.result_values is not None else {}
         if self._help_center is None:
-            self._help_center = HelpCenter(parent=self, current_settings=settings)
+            self._help_center = HelpCenter(parent=self, current_settings=self._help_settings)
         else:
-            self._help_center.refresh_settings(settings)
+            self._help_center.refresh_settings(self._help_settings)
         self._help_center.open_parameter(key or 'settings')

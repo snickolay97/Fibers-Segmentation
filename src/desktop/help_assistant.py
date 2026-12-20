@@ -1,5 +1,6 @@
 """Opt-in help chat, explicit screenshot review and local guided tours."""
 
+from html import escape
 from queue import Empty, SimpleQueue
 from threading import Thread
 
@@ -13,6 +14,10 @@ from .parameter_reference import PARAMETER_REFERENCE
 from .qt import QtCore, QtGui, QtWidgets
 
 
+_CHAT_ID = QtCore.Qt.ItemDataRole.UserRole
+_UPDATED = int(_CHAT_ID) + 1
+
+
 _GUIDES = {
     'import_guide': ('data_page', 'add_images', 'source_table'),
     'size_guide': ('preparation_page', 'tile_size', 'preview'),
@@ -23,6 +28,15 @@ _GUIDES = {
     'model_guide': ('models_page', 'model_classes', 'model_split'),
     'solo_guide': ('soloimage_page', 'soloimage_search', 'soloimage_open'),
 }
+
+
+class _ChatList(QtWidgets.QListWidget):
+    """Explicit row requests activate a chat. Qt focus and cursor moves do not."""
+
+    def setCurrentRow(self, row, *args):
+        super().setCurrentRow(row, *args)
+        if row >= 0 and self.currentRow() == row:
+            self.itemActivated.emit(self.currentItem())
 
 
 class _Composer(QtWidgets.QPlainTextEdit):
@@ -60,10 +74,13 @@ class Assistant(QtWidgets.QDialog):
         self.previous_parameters = ()
         self.turns = []
         self.chat_id = None
-        self.resume_id = None
+        self.chat_updated = None
+        self.resume_chat = None
+        self.needs_choice = False
         self.floating = None
         self.selected = -1
         self.image = None
+        self.retry_pending = False
         self.account_id = None
         self.exchange = None
         self.guide = None
@@ -146,11 +163,13 @@ class Assistant(QtWidgets.QDialog):
         self.filter.setClearButtonEnabled(True)
         self.filter.textChanged.connect(self.filter_chats)
         side.addWidget(self.filter)
-        self.chats = QtWidgets.QListWidget()
+        self.chats = _ChatList()
         self.chats.setWordWrap(True)
         self.chats.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.chats.setSpacing(3)
-        self.chats.currentItemChanged.connect(self.choose_chat)
+        self.chats.currentItemChanged.connect(self.update_delete)
+        self.chats.itemClicked.connect(self.choose_chat)
+        self.chats.itemActivated.connect(self.choose_chat)
         side.addWidget(self.chats, 1)
         self.store_status = note(side, 'local')
         self.delete_chat = button(side, 'delete_chat', self.remove_chat)
@@ -180,6 +199,10 @@ class Assistant(QtWidgets.QDialog):
         self.hybrid.setChecked(CONFIG['hybrid'])
         self.hybrid.setToolTip(self.text('search_help'))
         options.addWidget(self.hybrid)
+        self.private_retry = QtWidgets.QCheckBox(self.text('private_retry'))
+        self.private_retry.setToolTip(self.text('retry_help'))
+        self.private_retry.hide()
+        options.addWidget(self.private_retry)
         options.addStretch()
         self.attach = button(options, 'attach', self.attach_window)
         self.attach.setVisible(isinstance(self.main, QtWidgets.QMainWindow))
@@ -223,10 +246,11 @@ class Assistant(QtWidgets.QDialog):
         panel.addWidget(guides)
         guides.setVisible(isinstance(self.main, QtWidgets.QMainWindow))
         self.privacy = note(layout, 'privacy')
-        self.key.textChanged.connect(self.update_buttons)
-        self.question.textChanged.connect(self.update_buttons)
-        self.hybrid.toggled.connect(self.update_buttons)
         self.previewing = False
+        self.key.textChanged.connect(self.request_changed)
+        self.question.textChanged.connect(self.request_changed)
+        self.hybrid.toggled.connect(self.request_changed)
+        self.private_retry.toggled.connect(self.request_changed)
 
     def _fit_controls(self):
         # The main window can span a much larger screen than this dialog.
@@ -288,38 +312,67 @@ class Assistant(QtWidgets.QDialog):
         for index in range(self.chats.count()):
             item = self.chats.item(index)
             item.setHidden(query.casefold().strip() not in item.text().casefold())
+        self.update_delete()
+
+    def active_chat(self):
+        return (self.chat_id, self.chat_updated) if self.chat_id else None
+
+    def delete_target(self):
+        item = self.chats.currentItem()
+        if (self.busy or not self.chat_updated or item is None or item.isHidden()
+                or (item.data(_CHAT_ID), item.data(_UPDATED)) != self.active_chat()):
+            return None
+        return self.chat_id, self.chat_updated, item.text().split('\n', 1)[0]
+
+    def update_delete(self):
+        self.delete_chat.setEnabled(self.delete_target() is not None)
 
     def reload_chats(self):
         with QtCore.QSignalBlocker(self.chats):
             self.chats.clear()
+            self.update_delete()
             try:
-                rows = help_chat_store.list_chats()
+                rows, partial = help_chat_store.list_chats(with_warning=True)
             except help_chat_store.StoreError:
                 self.store_status.setText(self.text('history_error'))
                 return
             for chat_id, title, date in rows:
                 item = QtWidgets.QListWidgetItem(title + '\n' + date[:10])
-                item.setData(QtCore.Qt.ItemDataRole.UserRole, chat_id)
+                item.setData(_CHAT_ID, chat_id)
+                item.setData(_UPDATED, date)
                 self.chats.addItem(item)
                 if chat_id == self.chat_id:
                     self.chats.setCurrentItem(item)
             self.filter_chats(self.filter.text())
-            self.store_status.setText(self.text('local' if rows else 'empty_chats'))
+            status = 'local' if rows else 'empty_chats'
+            self.store_status.setText(self.text('partial_history' if partial else status))
 
     def choose_chat(self, item, _previous=None):
-        if item is None or self.busy:
+        if item is None or item.isHidden() or self.busy:
             return
-        chat_id = item.data(QtCore.Qt.ItemDataRole.UserRole)
-        if chat_id == self.chat_id:
+        chat_id, updated = item.data(_CHAT_ID), item.data(_UPDATED)
+        if (chat_id, updated) == self.active_chat():
+            return
+        if not self.needs_choice and (self.question.text() or self.image or self.retry_pending):
+            # The highlighted row should not imply a different send destination.
+            active = next((i for i in range(self.chats.count())
+                           if self.chats.item(i).data(_CHAT_ID) == self.chat_id), -1)
+            with QtCore.QSignalBlocker(self.chats):
+                self.chats.setCurrentRow(active)
+            self.update_delete()
+            self.info.setText(self.text('finish_draft'))
             return
         try:
-            turns = help_chat_store.load(chat_id)
+            turns = help_chat_store.load(chat_id, expected=updated)
+        except help_chat_store.ChatChanged:
+            self.require_choice()
+            return
         except help_chat_store.StoreError:
             self.reload_chats()
             self.store_status.setText(self.text('history_error'))
             return
-        self.discard()
-        self.chat_id = chat_id
+        self.discard(keep_draft=self.needs_choice)
+        self.chat_id, self.chat_updated = chat_id, updated
         # Apply current checks before displaying or resending a legacy reply.
         for turn in turns:
             text, steps = review_answer(turn['question'], turn['answer'], turn['steps'],
@@ -332,14 +385,21 @@ class Assistant(QtWidgets.QDialog):
         self.refresh()
 
     def remove_chat(self):
-        if not self.chat_id or self.busy:
+        target = self.delete_target()
+        if target is None:
             return
+        chat_id, updated, title = target
         buttons = QtWidgets.QMessageBox.StandardButton
-        if QtWidgets.QMessageBox.question(self, self.text('delete_chat'), self.text('delete_confirm'),
-                                          buttons.Yes | buttons.No, buttons.No) != buttons.Yes:
+        message = '<p>' + escape(self.text('delete_confirm', title=title)) + '</p>'
+        if (QtWidgets.QMessageBox.question(self, self.text('delete_chat'), message,
+                                           buttons.Yes | buttons.No, buttons.No) != buttons.Yes
+                or target != self.delete_target()):
             return
         try:
-            help_chat_store.delete(self.chat_id)
+            help_chat_store.delete(chat_id, expected=updated)
+        except help_chat_store.ChatChanged:
+            self.require_choice()
+            return
         except help_chat_store.StoreError:
             self.store_status.setText(self.text('history_error'))
             return
@@ -375,6 +435,8 @@ class Assistant(QtWidgets.QDialog):
         self._fit_controls()
         if self.guide is not None:
             self.guide.close()
+        if self.previewing and self.current != (kind, key):
+            self.show_history()
         self.current = (kind, key)
         self.paths.setCurrentIndex(0)
         for index, group in enumerate(_GUIDES.values()):
@@ -384,12 +446,16 @@ class Assistant(QtWidgets.QDialog):
         self.context.setText(self.text('context') + ' · ' + title)
         self.refresh()
         self.reload_chats()
-        if self.resume_id:
+        if self.resume_chat:
+            chat, account = self.resume_chat
+            self.resume_chat = None
             for index in range(self.chats.count()):
-                if self.chats.item(index).data(QtCore.Qt.ItemDataRole.UserRole) == self.resume_id:
+                item = self.chats.item(index)
+                if account == self.account_id and (item.data(_CHAT_ID), item.data(_UPDATED)) == chat:
                     self.chats.setCurrentRow(index)
                     break
-            self.resume_id = None
+            else:
+                self.require_choice()
         self.settings.setChecked(not self.saved)
         self.toggle_account()
         if self.height() < 670:
@@ -414,8 +480,11 @@ class Assistant(QtWidgets.QDialog):
             identity = None
             self.saved = False
             self.status.setText(self.text('vault'))
-        if self.account_id and self.account_id != identity:
-            self.discard()
+        if self.account_id != identity and (self.account_id is not None or self.chat_id):
+            # A saved chat can also be read offline before another window adds a key.
+            if self.image:
+                self.prepare_private_retry()
+            self.require_choice()
             self.answer.setPlainText(self.text('changed'))
         self.account_id = identity
         try:
@@ -443,21 +512,24 @@ class Assistant(QtWidgets.QDialog):
         ready = self.saved and not pending and not self.busy
         length = len(self.question.text().strip())
         question = 0 < length <= CONFIG['question_length']
-        for widget in (self.key, self.question, self.attach, self.hybrid, self.clear_chat,
+        for widget in (self.key, self.question, self.attach, self.hybrid, self.private_retry, self.clear_chat,
                        self.live, self.pictures, self.manual, self.settings, self.sources,
                        self.paths, self.filter, self.chats):
             widget.setEnabled(not self.busy)
         self.attach.setText(self.text('detach' if self.image else 'attach'))
+        self.private_retry.setVisible(self.retry_pending and self.image is None)
         self.recent.setVisible(self.previewing and not self.busy)
-        self.delete_chat.setEnabled(bool(self.chat_id) and not self.busy)
+        self.update_delete()
         self.save.setEnabled(pending and not self.busy)
         self.remove.setEnabled(self.saved and not self.busy)
         self.check.setEnabled(ready)
         self.preview.setEnabled(question and not self.busy)
-        self.send.setEnabled(question and ready and self.available)
+        self.send.setEnabled(question and ready and self.available and not self.needs_choice)
         self.sources.setVisible(self.sources.count() > 1)
         if not self.busy:
-            if length > CONFIG['question_length']:
+            if self.needs_choice:
+                self.info.setText(self.text('chat_changed'))
+            elif length > CONFIG['question_length']:
                 self.info.setText(f"{self.text('large')} {length}/{CONFIG['question_length']}")
             else:
                 self.info.setText(self.text('attached' if self.image else 'answer_window'))
@@ -487,24 +559,35 @@ class Assistant(QtWidgets.QDialog):
             return
         self.reset_chat()
 
+    def require_choice(self):
+        self.discard(keep_draft=True)
+        self.needs_choice = True
+        self.reload_chats()
+        self.update_buttons()
+
     def reset_chat(self):
-        self.discard()
+        self.discard(keep_draft=self.needs_choice)
         self.account_id = None
         self.filter.clear()
         self.refresh()
         self.reload_chats()
         self.question.setFocus()
 
-    def discard(self):
+    def discard(self, *, keep_draft=False):
         self.chat_id = None
+        self.chat_updated = None
+        self.needs_choice = False
         self.turns = []
         self.previewing = False
         self.selected = -1
         self.history.clear()
         self.previous_parameters = ()
         self.answer.clear()
-        self.question.setText('')
-        self.image = None
+        if not keep_draft:
+            self.question.setText('')
+            self.image = None
+            self.retry_pending = False
+            self.private_retry.setChecked(False)
         self.set_sources([])
         self.set_steps(())
 
@@ -551,6 +634,7 @@ class Assistant(QtWidgets.QDialog):
         self.guide = launch(self.main, ids, self.language, finished)
 
     def attach_window(self):
+        previous = self.image
         if self.image:
             self.image = None
         else:
@@ -561,6 +645,8 @@ class Assistant(QtWidgets.QDialog):
                 return
             if self.confirm_image(image):
                 self.image = image
+        if previous != self.image:
+            self.request_changed()
         self.refresh()
 
     def confirm_image(self, image):
@@ -598,7 +684,19 @@ class Assistant(QtWidgets.QDialog):
     def request(self):
         return Exchange(self.question.text().strip(), self.language, self.current, self.targets,
                         tuple(self.history), self.hybrid.isChecked(), self.image, self.account_id,
-                        previous_parameters=self.previous_parameters)
+                        previous_parameters=self.previous_parameters, chat=self.active_chat(),
+                        private_retry=self.retry_pending and self.private_retry.isChecked())
+
+    def request_changed(self):
+        if self.previewing:
+            self.show_history()
+        else:
+            self.update_buttons()
+
+    def prepare_private_retry(self):
+        self.image = None
+        self.retry_pending = True
+        self.private_retry.setChecked(True)
 
     def show_preview(self):
         self.previewing = True
@@ -621,7 +719,7 @@ class Assistant(QtWidgets.QDialog):
         self.update_buttons()
 
     def start(self, check):
-        if self.busy:
+        if self.busy or (not check and self.needs_choice):
             return
         if self.previewing:
             self.show_history()
@@ -644,7 +742,9 @@ class Assistant(QtWidgets.QDialog):
             return
         self.timer.stop()
         exchange, self.exchange = self.exchange, None
-        if exchange:
+        if exchange and exchange.image and status == 'error':
+            self.prepare_private_retry()
+        elif exchange:
             self.image = None
         self.busy = False
         self.refresh()
@@ -652,6 +752,12 @@ class Assistant(QtWidgets.QDialog):
             self.status.setText(self.text(data if status == 'error' else 'ok'))
         elif status == 'answer' and self.account_id == exchange.account:
             self.receive(exchange, *data)
+        elif status == 'answer' and exchange.image:
+            # A key change discarded the reply. Keep the retained draft private
+            # through the required chat selection, just like a failed upload.
+            self.prepare_private_retry()
+        elif status == 'error' and data == 'chat_changed':
+            self.require_choice()
         elif status == 'error':
             self.info.setText(self.text(data))
         self.question.setFocus()
@@ -662,15 +768,22 @@ class Assistant(QtWidgets.QDialog):
                     sources=[list(source) for source in sources], mode=mode, language=self.language)
         self.turns.append(turn)
         self.selected = len(self.turns) - 1
+        self.retry_pending = False
+        self.private_retry.setChecked(False)
         self.question.clear()
         self.show_history()
-        if exchange.image:
+        if exchange.image or exchange.private_retry:
             return
         self.history.append((exchange.question, answer))
         self.remember_parameters(turn)
         del self.history[:-CONFIG['history_turns']]
         try:
-            self.chat_id = help_chat_store.append(self.chat_id, turn)
+            self.chat_id, self.chat_updated = help_chat_store.append(
+                self.chat_id, turn, expected=self.chat_updated, return_version=True)
+        except help_chat_store.ChatChanged:
+            self.require_choice()
+            self.info.setText(self.text('chat_changed_after_send'))
+            return
         except help_chat_store.StoreError:
             self.info.setText(self.text('not_saved'))
             return
@@ -685,7 +798,7 @@ class Assistant(QtWidgets.QDialog):
     def navigate(self, kind, key):
         # Return to the saved conversation after reading a source. Do not
         # retain unsent text or an attached window when leaving the assistant.
-        self.resume_id = self.chat_id
+        self.resume_chat = (self.active_chat(), self.account_id) if self.chat_id else None
         self.close()
         if kind == 'parameter':
             self.center.open_parameter(key)

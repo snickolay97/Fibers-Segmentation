@@ -5,8 +5,10 @@ every query verifies its byte digest instead of trusting a second writer.
 Connections are short-lived and never shared between Qt and worker processes.
 """
 from contextlib import closing
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
+from itertools import islice
 import json
 import os
 from pathlib import Path
@@ -15,12 +17,95 @@ import sqlite3
 import stat
 import uuid
 
-from .i18n import tr
+from .i18n import register_translations, tr
 from .storage_names import new_version
 
 
 SCHEMA_VERSION = 1
 APPLICATION_ID = 0x534F4C4F  # SOLO; refuse unrelated or newer databases.
+
+
+@dataclass(frozen=True)
+class _Table:
+    fields: tuple[str, ...]
+    count: str
+    scan: str
+    write: str
+    trim: str
+    pages: dict[tuple[str, ...], str]
+
+
+# Keep identifiers out of runtime SQL. Separate exact-filter queries allow SQLite
+# to use the existing indexes, including those covering history in saved order.
+_TABLES = {
+    'sources': _Table(
+        fields=('id', 'name', 'path'),
+        count='SELECT count(*) FROM sources',
+        scan='SELECT * FROM sources ORDER BY position',
+        write='INSERT OR REPLACE INTO sources VALUES(?,?,?,?,?)',
+        trim='DELETE FROM sources WHERE position >= ?',
+        pages={
+            (): 'SELECT * FROM sources ORDER BY position LIMIT :limit OFFSET :offset',
+            ('source_id',): 'SELECT * FROM sources WHERE source_id = :source_id '
+                            'ORDER BY position LIMIT :limit OFFSET :offset',
+        },
+    ),
+    'datasets': _Table(
+        fields=('id', 'source_id', 'name', 'status', 'path'),
+        count='SELECT count(*) FROM datasets',
+        scan='SELECT * FROM datasets ORDER BY position',
+        write='INSERT OR REPLACE INTO datasets VALUES(?,?,?,?,?,?,?)',
+        trim='DELETE FROM datasets WHERE position >= ?',
+        pages={
+            (): 'SELECT * FROM datasets ORDER BY position LIMIT :limit OFFSET :offset',
+            ('status',): 'SELECT * FROM datasets WHERE status = :status '
+                         'ORDER BY position LIMIT :limit OFFSET :offset',
+            ('source_id',): 'SELECT * FROM datasets WHERE source_id = :source_id '
+                            'ORDER BY position LIMIT :limit OFFSET :offset',
+            ('dataset_id',): 'SELECT * FROM datasets WHERE dataset_id = :dataset_id '
+                             'ORDER BY position LIMIT :limit OFFSET :offset',
+            ('status', 'source_id'):
+                'SELECT * FROM datasets WHERE status = :status AND source_id = :source_id '
+                'ORDER BY position LIMIT :limit OFFSET :offset',
+            ('status', 'dataset_id'):
+                'SELECT * FROM datasets WHERE status = :status AND dataset_id = :dataset_id '
+                'ORDER BY position LIMIT :limit OFFSET :offset',
+            ('source_id', 'dataset_id'):
+                'SELECT * FROM datasets WHERE source_id = :source_id AND dataset_id = :dataset_id '
+                'ORDER BY position LIMIT :limit OFFSET :offset',
+            ('status', 'source_id', 'dataset_id'):
+                'SELECT * FROM datasets WHERE status = :status AND source_id = :source_id '
+                'AND dataset_id = :dataset_id ORDER BY position LIMIT :limit OFFSET :offset',
+        },
+    ),
+    'history': _Table(
+        fields=('time', 'action', 'dataset_id'),
+        count='SELECT count(*) FROM history',
+        scan='SELECT * FROM history ORDER BY position',
+        write='INSERT OR REPLACE INTO history VALUES(?,?,?,?,?)',
+        trim='DELETE FROM history WHERE position >= ?',
+        pages={
+            (): 'SELECT * FROM history ORDER BY position LIMIT :limit OFFSET :offset',
+            ('action',): 'SELECT * FROM history WHERE action = :action '
+                         'ORDER BY position LIMIT :limit OFFSET :offset',
+            ('dataset_id',): 'SELECT * FROM history WHERE dataset_id = :dataset_id '
+                             'ORDER BY position LIMIT :limit OFFSET :offset',
+            ('action', 'dataset_id'):
+                'SELECT * FROM history WHERE action = :action AND dataset_id = :dataset_id '
+                'ORDER BY position LIMIT :limit OFFSET :offset',
+        },
+    ),
+}
+_LINKS = {
+    'sources': 'SELECT source_id AS id, position + 1 AS number, name, path FROM sources WHERE source_id = ?',
+    'datasets': 'SELECT dataset_id AS id, position + 1 AS number, name, path FROM datasets WHERE dataset_id = ?',
+}
+_ROWS_CHANGED = 'Catalog rows differ from the saved project. Choose Rebuild catalog.'
+register_translations({
+    _ROWS_CHANGED: 'Записи каталога расходятся с сохранённым проектом. Выберите «Пересоздать каталог».',
+}, hebrew={
+    _ROWS_CHANGED: 'רשומות הקטלוג שונות מהפרויקט שנשמר. בחרו בבנייה מחדש של הקטלוג.',
+})
 
 
 class CatalogError(ValueError):
@@ -33,6 +118,41 @@ def _digest(raw):
 
 def _json(value):
     return json.dumps(value, ensure_ascii=False)
+
+
+def _text(value):
+    return None if value is None else str(value)
+
+
+def _row(table, position, item):
+    return (position, *(_text(item.get(key)) for key in table.fields), _json(item))
+
+
+def _expected_page(kind, items, filters, limit, offset):
+    """Reproduce saved order, including rows a damaged SQL filter might omit."""
+    table = _TABLES[kind]
+    if not filters:
+        return [_row(table, i, item) for i, item in enumerate(items[offset:offset+limit], offset)]
+    alias = {'sources': 'source_id', 'datasets': 'dataset_id'}.get(kind)
+    fields = [('id' if key == alias else key, str(value)) for key, value in filters.items()]
+    matches = ((i, item) for i, item in enumerate(items)
+               if all(_text(item.get(key)) == value for key, value in fields))
+    return [_row(table, i, item) for i, item in islice(matches, offset, offset + limit)]
+
+
+def _check_rows(connection, document, *, full=True):
+    """Check positions, filter columns and payloads against the same JSON generation."""
+    counts = {}
+    for kind, table in _TABLES.items():
+        items = document.get(kind, [])
+        counts[kind] = connection.execute(table.count).fetchone()[0]
+        if counts[kind] != len(items):
+            raise CatalogError(tr(_ROWS_CHANGED))
+        if full:
+            rows = connection.execute(table.scan)
+            if any(tuple(row) != _row(table, i, items[i]) for i, row in enumerate(rows)):
+                raise CatalogError(tr(_ROWS_CHANGED))
+    return counts
 
 
 def _changed():
@@ -143,7 +263,7 @@ class ProjectCatalog:
         if (not isinstance(document, dict) or type(document.get('schema_version')) is not int
                 or document['schema_version'] != 1):
             raise CatalogError('Unsupported project JSON')
-        for key in ('sources', 'datasets', 'history'):
+        for key in _TABLES:
             items = document.get(key, [])
             if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
                 raise CatalogError('Invalid project metadata list: ' + key)
@@ -163,27 +283,21 @@ class ProjectCatalog:
                 digest, payload = previous
                 if not isinstance(payload, bytes) or _digest(payload) != digest:
                     raise _changed()
-                if payload == raw:
-                    return False
                 previous_document = self._document(payload)
-            encoders = {
-                'sources': lambda i, item: (i, item.get('id'), item.get('name'), item.get('path'), _json(item)),
-                'datasets': lambda i, item: (i, item.get('id'), item.get('source_id'), item.get('name'),
-                                              item.get('status'), item.get('path'), _json(item)),
-                'history': lambda i, item: (i, item.get('time'), item.get('action'), item.get('dataset_id'), _json(item)),
-            }
-            for table, encode in encoders.items():
-                items = document.get(table, [])
-                old = previous_document.get(table, [])
+            _check_rows(connection, previous_document)
+            if previous and payload == raw:
+                return False
+            for kind, table in _TABLES.items():
+                items = document.get(kind, [])
+                old = previous_document.get(kind, [])
                 # Labeling typically appends one history entry. Keep unchanged
                 # SQL rows and indexes instead of rewriting the growing history.
-                changed = [encode(i, item) for i, item in enumerate(items)
-                           if i >= len(old) or item != old[i]]
+                changed = [_row(table, i, item) for i, item in enumerate(items)
+                           if i >= len(old) or _json(item) != _json(old[i])]
                 if changed:
-                    placeholders = ','.join('?' for _ in changed[0])
-                    connection.executemany('INSERT OR REPLACE INTO ' + table + ' VALUES(' + placeholders + ')', changed)
+                    connection.executemany(table.write, changed)
                 if len(items) < len(old):
-                    connection.execute('DELETE FROM ' + table + ' WHERE position >= ?', (len(items),))
+                    connection.execute(table.trim, (len(items),))
             connection.execute('INSERT OR REPLACE INTO snapshot VALUES(1,?,?,?)',
                                (_digest(raw), raw, datetime.now(timezone.utc).isoformat()))
             if self.project_path.read_bytes() != raw:
@@ -196,6 +310,7 @@ class ProjectCatalog:
         raw = self.project_path.read_bytes()
         if row is None or row[1] != raw or row[0] != _digest(raw):
             raise CatalogError('Project catalog is out of date; synchronize or rebuild it')
+        return raw
 
     def status(self, *, check_integrity=True):
         """Check freshness, optionally scanning all SQLite pages for integrity.
@@ -216,10 +331,9 @@ class ProjectCatalog:
                     result['integrity'] = integrity
                     if integrity != ['ok']:
                         raise CatalogError('Catalog integrity check failed')
-                self._fresh(connection)
-                result.update(state='current', counts={
-                    table: connection.execute('SELECT count(*) FROM ' + table).fetchone()[0]
-                    for table in ('sources', 'datasets', 'history')})
+                document = self._document(self._fresh(connection))
+                counts = _check_rows(connection, document, full=check_integrity)
+                result.update(state='current', counts=counts)
         except (OSError, ValueError, sqlite3.Error) as error:
             result.update(state='unavailable', error=str(error))
         return result
@@ -227,42 +341,49 @@ class ProjectCatalog:
     def records(self, kind, *, status=None, source_id=None, action=None, dataset_id=None,
                 limit=100, offset=0):
         """Return a bounded page in saved order with parameterized exact filters."""
-        allowed = {'sources': {'source_id'}, 'datasets': {'status', 'source_id', 'dataset_id'},
-                   'history': {'action', 'dataset_id'}}
-        if kind not in allowed:
+        if kind not in _TABLES:
             raise ValueError('Unknown catalog record kind')
         if type(limit) is not int or not 1 <= limit <= 10000 or type(offset) is not int or offset < 0:
             raise ValueError('Limit must be 1..10000 and offset must be nonnegative')
         filters = dict(status=status, source_id=source_id, action=action, dataset_id=dataset_id)
-        clauses, parameters = [], []
-        for key, value in filters.items():
-            if value is not None:
-                if key not in allowed[kind]:
-                    raise ValueError('Unsupported catalog filter: ' + key)
-                clauses.append(key + ' = ?')
-                parameters.append(value)
-        query = 'SELECT payload_json FROM ' + kind
-        if clauses:
-            query += ' WHERE ' + ' AND '.join(clauses)
-        query += ' ORDER BY position LIMIT ? OFFSET ?'
+        queries = _TABLES[kind].pages
+        parameters = {key: value for key, value in filters.items() if value is not None}
+        for key in parameters:
+            if (key,) not in queries:
+                raise ValueError('Unsupported catalog filter: ' + key)
+        query = queries[tuple(parameters)]
         with closing(self._connect(readonly=True)) as connection, connection:
             connection.execute('BEGIN')
-            self._fresh(connection)
-            return [json.loads(row[0]) for row in connection.execute(query, parameters + [limit, offset])]
+            document = self._document(self._fresh(connection))
+            _check_rows(connection, document, full=False)
+            items = document.get(kind, [])
+            expected = _expected_page(kind, items, parameters, limit, offset)
+            rows = connection.execute(query, dict(parameters, limit=limit, offset=offset))
+            if [tuple(row) for row in rows] != expected:
+                raise CatalogError(tr(_ROWS_CHANGED))
+            return [items[row[0]] for row in expected]
 
     def linked_records(self, kind, identifiers):
         """Resolve the names and one-based positions referenced by a browser page."""
-        key = {'sources': 'source_id', 'datasets': 'dataset_id'}[kind]
-        keys = {item for item in identifiers if item}
+        query = _LINKS[kind]
+        keys = {str(item) for item in identifiers if item}
         if not keys:
             return {}
-        placeholders = ','.join('?' for _ in keys)
-        query = (f'SELECT {key} AS id, position + 1 AS number, name, path FROM {kind} '
-                 f'WHERE {key} IN ({placeholders})')
         with closing(self._connect(readonly=True)) as connection, connection:
             connection.execute('BEGIN')
-            self._fresh(connection)
-            return {row['id']: dict(row) for row in connection.execute(query, tuple(keys))}
+            document = self._document(self._fresh(connection))
+            _check_rows(connection, document, full=False)
+            expected = {}
+            for number, item in enumerate(document.get(kind, []), start=1):
+                ident = _text(item.get('id'))
+                if ident in keys:
+                    expected[ident] = dict(id=ident, number=number, name=_text(item.get('name')),
+                                           path=_text(item.get('path')))
+            # Reuse one indexed lookup per distinct page ID in the same snapshot.
+            links = {row['id']: dict(row) for key in keys for row in connection.execute(query, (key,))}
+            if links != expected:
+                raise CatalogError(tr(_ROWS_CHANGED))
+            return links
 
     def backup(self, destination):
         """Create a new metadata-only backup with matching JSON and SQLite bytes.
@@ -283,6 +404,7 @@ class ProjectCatalog:
                         raise CatalogError('Project changed during backup; retry after the writer finishes')
                     if output.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
                         raise CatalogError('Backup integrity check failed')
+                    _check_rows(output, self._document(raw))
             (destination / self.project_path.name).write_bytes(raw)
             (destination / 'METADATA_ONLY.txt').write_text(
                 'Metadata only. Images, masks, labels, CSVs and models are NOT included.\n', encoding='utf-8')

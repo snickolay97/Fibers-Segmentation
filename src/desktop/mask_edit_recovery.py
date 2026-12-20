@@ -229,7 +229,7 @@ def recover_tile_eraser(project, dataset_id, tile_id, *, progress=None, cancelle
             return dict(result, recovery_backup=str(backup), recovered_tile_id=tile_id,
                         recovered_mask_pixels=plan['removed_mask'], erased_valid_pixels=plan['removed_valid'],
                         background_erased_pixels=plan['removed_valid'] - plan['removed_mask'])
-        except Exception:
+        except Exception as original_error:
             failures = []
             try:
                 _require(registry.read_bytes() in recoverable_registry_values, _CHANGED)
@@ -259,7 +259,7 @@ def recover_tile_eraser(project, dataset_id, tile_id, *, progress=None, cancelle
             except Exception as error:
                 failures.append(str(error))
             if failures:
-                raise RuntimeError(tr(_ROLLBACK, path=str(backup)))
+                raise RuntimeError(tr(_ROLLBACK, path=str(backup))) from original_error
             raise
     finally:
         lock.unlock()

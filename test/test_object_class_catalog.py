@@ -4,6 +4,7 @@ import tempfile
 import unittest
 
 from src.block3_feature_extractor import CLASS_MAP, TopologicalFeatureExtractor
+from src.desktop.i18n import get_language, set_language
 from src.desktop.object_labels import CLASS_BY_KEY
 
 
@@ -31,6 +32,8 @@ class SharedObjectClassTests(unittest.TestCase):
                 self.assertEqual(polygon.reshape(-1, 2).tolist(), [[10, 20], [70, 20], [10, 160]])
 
     def test_unknown_source_class_remains_invalid_annotation(self):
+        self.addCleanup(set_language, get_language())
+        set_language('en')
         with tempfile.TemporaryDirectory() as directory:
             labels = Path(directory) / 'tile.txt'
             for ident in (-1, 6):

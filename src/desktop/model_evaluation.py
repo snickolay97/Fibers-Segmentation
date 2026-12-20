@@ -24,6 +24,10 @@ def _counts(targets):
     return {str(label): counts[label] for label in CLASS_IDS}
 
 
+def _split_rng(seed):
+    return random.Random(seed)  # noqa: S311 - Replay the same scientific partition from its saved seed, without generating secrets.
+
+
 def _validation_folds(rows, targets, train, train_groups, folds, seed, cancelled):
     """Construct stratified group folds and verify the class support of each fit."""
     from sklearn.model_selection import StratifiedGroupKFold
@@ -36,7 +40,7 @@ def _validation_folds(rows, targets, train, train_groups, folds, seed, cancelled
         return None
 
     best, best_key = None, None
-    rng = random.Random(seed)
+    rng = _split_rng(seed)
     # In sklearn 1.7.2, shuffle=True permutes the group histograms without
     # remapping their IDs before the fold indices are returned. Permuting the
     # group IDs instead preserves the mapping and varies the greedy tie order.
@@ -103,7 +107,7 @@ def _object_plan(rows, targets, seed, folds, cancelled):
         allocation[label] -= 1
         difference += 1
 
-    rng = random.Random(seed)
+    rng = _split_rng(seed)
     train, test = [], []
     for label in classes:
         _check_cancel(cancelled)
@@ -131,7 +135,7 @@ def _object_plan(rows, targets, seed, folds, cancelled):
                 demo=False, test_fraction=len(test) / len(rows), seed=seed, split_mode='object')
 
 
-def plan_split(rows, seed=42, folds=0, cancelled=None, split_mode=MODEL_DEFAULTS['split_mode']):
+def plan_split(rows, seed=MODEL_DEFAULTS['seed'], folds=0, cancelled=None, split_mode=MODEL_DEFAULTS['split_mode']):
     """Return snapshot row indices for a holdout and optional CV folds.
 
     Group membership is decided upstream from source/experiment provenance.
@@ -169,7 +173,7 @@ def plan_split(rows, seed=42, folds=0, cancelled=None, split_mode=MODEL_DEFAULTS
     best = None
     best_key = None
     cv_candidates = {}
-    rng = random.Random(seed)
+    rng = _split_rng(seed)
     order = rng.sample(names, len(names))
     rank = {name: index for index, name in enumerate(order)}
 

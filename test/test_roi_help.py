@@ -1,5 +1,6 @@
 """Check the ROI workflow and its entry points in each help language."""
 
+from importlib import import_module
 import os
 import unittest
 
@@ -12,7 +13,9 @@ try:
 except ImportError:
     QtWidgets = None
 else:
-    from src.desktop import roi_results, roi_text  # Register control labels for all three languages.
+    # Register control labels for all three languages.
+    import_module('src.desktop.roi_results')
+    import_module('src.desktop.roi_text')
     from src.desktop.help import help_label, help_text
     from src.desktop.help_center import HelpCenter
     from src.desktop.roi_help import HINT

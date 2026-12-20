@@ -1,5 +1,6 @@
 """Per-run orchestration with validated outputs and cooperative cancellation."""
 import os
+import re
 from pathlib import Path
 import tempfile
 from datetime import datetime, timezone
@@ -9,24 +10,36 @@ from src.app_settings import PipelineSettings, PipelineCancelled
 from src.default_settings import FACTORY_DEFAULTS, STRAIGHT_SHIFT_FIELDS
 from src.desktop.dataset_identity import (INVALID_REVISION, file_sha256, published_revision_matches,
                                           write_preparation_revision)
-from src.desktop.i18n import tr
+from src.desktop.i18n import register_translations, tr
 from src.image_io import inspect_tiff, load_tiff_channel
 from src.block1_preprocessor import GlobalPreprocessor
 from src.block2_slicer import SmartSlicer
 from src.block3_feature_extractor import TopologicalFeatureExtractor
 from src.tile_manager import TileManager
-from src.partition_geometry import validate_dataset
+from src.tile_selection import valid_dataset_name
+from src.partition_geometry import find_dataset_manifest, read_manifest, validate_dataset, validate_first_revision
+
+
+_NEW_RESULTS = 'Choose a new directory for feature results.'
+_EXISTING_RESULTS = 'Existing results at {path} will be kept. Choose another directory.'
+register_translations({
+    _NEW_RESULTS: 'Выберите другую папку для результатов измерений.',
+    _EXISTING_RESULTS: 'Результаты в {path} сохранятся. Выберите другую папку.',
+}, hebrew={
+    _NEW_RESULTS: 'בחרו תיקייה אחרת לתוצאות המדידה.',
+    _EXISTING_RESULTS: 'התוצאות הקיימות בנתיב {path} יישמרו. בחרו תיקייה אחרת.',
+})
 
 
 class BiomedicalPipelineManager:
     """Run the scientific stages with a shared snapshot of the run settings."""
     def __init__(self, input_dir=config.INPUT_DIR, output_dir=config.OUTPUT_DIR,
-                 raw_output_dir=config.RAW_OUTPUT_DIR, labels_dir=config.LABELS_DIR,
+                 raw_output_dir=None, labels_dir=config.LABELS_DIR,
                  features_dir=config.FEATURES_DIR, settings=None, progress=None,
                  cancelled=None, input_files=None, calibration=None):
         self.input_dir = str(Path(input_dir).resolve())
         self.output_dir = str(Path(output_dir).resolve())
-        self.raw_output_dir = str(Path(raw_output_dir).resolve())
+        self.raw_output_dir = str(Path(config.RAW_OUTPUT_DIR if raw_output_dir is None else raw_output_dir).resolve())
         self.labels_dir = str(Path(labels_dir).resolve())
         self.features_dir = str(Path(features_dir).resolve())
         self.settings = (PipelineSettings.from_dict(settings.to_dict()) if isinstance(settings, PipelineSettings)
@@ -40,7 +53,7 @@ class BiomedicalPipelineManager:
                                   cancelled=self.cancelled,
                                   animation_dir=str(Path(self.output_dir).parent/'animations'))
         self.tile_manager = TileManager(output_dir=self.output_dir,
-                                        raw_output_dir=self.raw_output_dir)
+                                        raw_output_dir=self.raw_output_dir, implicit_raw=raw_output_dir is None)
         self._current_dataset = None
 
     @staticmethod
@@ -75,12 +88,14 @@ class BiomedicalPipelineManager:
                                                    polygon_profile=kwargs.get('polygon_profile'),
                                                    allow_legacy=False)
             elif mode == 'extract_features':
+                selected = kwargs.get('dataset_names')
+                if selected is None and kwargs.get('dataset_name') is not None:
+                    selected = [kwargs['dataset_name']]
                 summary = self._execute_extract_features(
                     labels_mode=kwargs.get('labels_mode', 'auto'),
                     polygon_profile=kwargs.get('polygon_profile'),
                     allow_legacy=kwargs.get('allow_legacy', False),
-                    dataset_names=kwargs.get('dataset_names') or
-                    ([kwargs['dataset_name']] if kwargs.get('dataset_name') else None))
+                    dataset_names=selected)
             elif mode == 'manage_tiles':
                 dataset = kwargs.get('dataset_name', 'FL01_G3_RGB_Red')
                 self._current_dataset = dataset
@@ -232,11 +247,11 @@ class BiomedicalPipelineManager:
                             self._publish(raw_stage, raw_final, raw_root)
                             try:
                                 self._publish(stage, final, out_root)
-                            except Exception:
+                            except Exception as error:
                                 # Roll back only this run's just-published raw
                                 # directory into its owned staging location.
                                 if raw_final.parent.resolve() != raw_root.resolve() or raw_root.resolve() not in raw_stage.resolve().parents:
-                                    raise ValueError('Unsafe publication rollback path')
+                                    raise ValueError('Unsafe publication rollback path') from error
                                 os.rename(raw_final, raw_stage)
                                 raise
                     else:
@@ -263,6 +278,26 @@ class BiomedicalPipelineManager:
                 self._event(dict(stage='dataset', status='failed', message=str(error)))
         return summary
 
+    def _publish_measurement(self, stage, name):
+        """Keep the original standalone path, then publish complete numbered versions."""
+        root = Path(self.features_dir)
+        first = root / name
+        if not first.exists():
+            self._publish(stage, first, root)
+            return first
+        if first.resolve() != first or not first.is_dir():
+            raise ValueError(tr(_NEW_RESULTS))
+        latest = 1
+        for path in first.iterdir():
+            match = re.fullmatch(r'Measurement_([0-9]+)', path.name, re.IGNORECASE)
+            if match:
+                latest = max(latest, int(match[1]))
+        destination = first / f'Measurement_{latest + 1:03d}'
+        if destination.exists() or destination.is_symlink():
+            raise FileExistsError(tr(_EXISTING_RESULTS, path=destination))
+        os.rename(stage, destination)
+        return destination
+
     def _execute_extract_features(self, records=None, summary=None, labels_mode='auto',
                                   allow_legacy=False, dataset_names=None, polygon_profile=None):
         """Measure prepared datasets, or reuse successful records from this run."""
@@ -270,9 +305,11 @@ class BiomedicalPipelineManager:
         combined = records is not None
         if records is None:
             root = Path(self.output_dir)
+            if isinstance(dataset_names, str):
+                dataset_names = [dataset_names]
             selected = set(dataset_names) if dataset_names is not None else None
             if selected is not None:
-                if any(Path(name).name != name or name in ('.', '..') for name in selected):
+                if any(not valid_dataset_name(name) for name in selected):
                     raise ValueError('Dataset names must be safe filenames')
                 folders = sorted(root/name for name in selected)
             else:
@@ -288,17 +325,28 @@ class BiomedicalPipelineManager:
             prior_status = record['status']
             try:
                 self._checkpoint()
-                if not allow_legacy:
-                    validate_dataset(folder, require_v3=True)
+                # A legacy switch only permits older layouts, never weaker v3 checks.
+                if not allow_legacy or (folder / 'native').exists():
+                    validate_first_revision(folder)
+                elif any((folder / 'overview').glob('*_tiles_coords.json')):
+                    manifest = read_manifest(find_dataset_manifest(folder))
+                    if manifest['schema_version'] == 3:
+                        validate_first_revision(folder, manifest=manifest)
                 if published_revision_matches(folder) is False:
                     raise ValueError(tr(INVALID_REVISION))
-                extractor = TopologicalFeatureExtractor(
-                    image_dir=str(folder), labels_dir=self.labels_dir,
-                    output_dir=str(Path(self.features_dir)/name), large_image_name=name,
-                    settings=self.settings, progress=self._event, cancelled=self.cancelled,
-                    labels_mode=labels_mode, allow_legacy=allow_legacy,
-                    polygon_profile=polygon_profile)
-                result = extractor.execute()
+                Path(self.features_dir).mkdir(parents=True, exist_ok=True)
+                with tempfile.TemporaryDirectory(dir=self.features_dir, prefix='.measurement_') as work:
+                    stage = Path(work) / 'results'
+                    extractor = TopologicalFeatureExtractor(
+                        image_dir=str(folder), labels_dir=self.labels_dir,
+                        output_dir=str(stage), large_image_name=name,
+                        settings=self.settings, progress=self._event, cancelled=self.cancelled,
+                        labels_mode=labels_mode, allow_legacy=allow_legacy,
+                        polygon_profile=polygon_profile)
+                    result = extractor.execute()
+                    self._checkpoint()
+                    destination = self._publish_measurement(stage, name)
+                    result['csv_path'] = str(destination / Path(result['csv_path']).name)
                 record['features'] = result
                 if combined:
                     record['slice_status'] = prior_status

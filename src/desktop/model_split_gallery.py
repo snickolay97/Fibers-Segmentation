@@ -40,6 +40,7 @@ _TEXT = {
         'לא נמצאה גרסת מדידה מאומתת בפרויקט לשורה זו.'),
     'No objects in this partition.': ('В этой части нет объектов.', 'אין עצמים בחלק זה.'),
     'Exact saved mask': ('Точная сохранённая маска', 'מסכה מדויקת שמורה'),
+    'Unverified saved mask': ('Непроверенная сохранённая маска', 'מסכה שמורה שלא אומתה'),
     'Saved review crop': ('Сохранённый контрольный фрагмент', 'חיתוך ביקורת שמור'),
     'Inspect a split without changing classes': (
         'Просмотр разбиения без изменения классов', 'בדיקת חלוקה ללא שינוי מחלקות'),
@@ -245,7 +246,10 @@ class ModelSplitGallery(QtWidgets.QDialog):
 
     def _resolve(self, card):
         row = card['Snapshot_Row']
-        return self._crops.resolve(self._measurement_dir(card), row['tile_name'], row['object_id'])
+        dataset = self._datasets[row['dataset_id']]
+        signature = (dataset.get('measurement_reference') or '').partition(':')[2]
+        return self._crops.resolve(self._measurement_dir(card), row['tile_name'], row['object_id'],
+                                   signature=signature)
 
     def _change_partition(self, *_):
         part = self.part.currentData()
@@ -333,8 +337,9 @@ class ModelSplitGallery(QtWidgets.QDialog):
                              else 'Saved object image unavailable.')
         elif str(path) != self.image.filename:
             scale = self._crops.ruler_scale(self._measurement_dir(self._selected), row['tile_name'], row['object_id'])
-            self.image.set_image(str(path), tr('Exact saved mask' if kind == 'exact' else 'Saved review crop'),
-                                 ruler_scale=scale)
+            caption = {'exact': 'Exact saved mask', 'unverified': 'Unverified saved mask',
+                       'legacy': 'Saved review crop'}
+            self.image.set_image(str(path), tr(caption[kind]), ruler_scale=scale)
 
     def closeEvent(self, event):
         if self._preferences is not None:

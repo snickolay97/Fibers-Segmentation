@@ -9,7 +9,7 @@ from .input_safety import install_parameter_wheel_guard
 from .model_evaluation_ui import _class_name, _fill, _table
 from .model_names import model_display_name, model_title
 from .object_labels import object_key
-from .object_prediction import PREDICTABLE_MODEL_IDS
+from .object_prediction import PREDICTABLE_MODEL_IDS, review_evidence
 from .project_display import dataset_display_name
 from .qt import QtCore, QtGui, QtWidgets
 from .widgets import ImageViewer
@@ -34,7 +34,9 @@ _TEXT = {
     'No active tiles with saved measurements': ('Нет активных тайлов с сохранёнными измерениями', 'אין אריחים פעילים עם מדידות שמורות'),
     'Select all tiles': ('Выбрать все тайлы', 'בחירת כל האריחים'),
     'Clear tile selection': ('Снять выделение тайлов', 'ניקוי בחירת האריחים'),
-    'Exact binary mask': ('Точная бинарная маска', 'מסכה בינארית מדויקת'),
+    'Saved binary mask': ('Сохранённая бинарная маска', 'מסכה בינארית שמורה'),
+    'Mask without a verified checksum': ('Маска без подтверждённой контрольной суммы',
+                                         'מסכה ללא סכום ביקורת מאומת'),
     'Saved intensity crop': ('Сохранённый фрагмент яркости', 'חיתוך עוצמה שמור'),
     'Predicted class': ('Прогноз модели', 'מחלקה חזויה'),
     'Correct prediction': ('Верно', 'נכון'),
@@ -206,7 +208,7 @@ class PredictionSetupDialog(_ReviewDialog):
         self.mask_preview = ImageViewer()
         self.crop_preview = ImageViewer()
         self.preview_tabs.addTab(self.tile_preview, tr('Tile'))
-        self.preview_tabs.addTab(self.mask_preview, tr('Exact binary mask'))
+        self.preview_tabs.addTab(self.mask_preview, tr('Saved binary mask'))
         self.preview_tabs.addTab(self.crop_preview, tr('Saved intensity crop'))
         self.splitter.addWidget(self.preview_tabs)
         self.splitter.setSizes([430, 650])
@@ -278,7 +280,7 @@ class PredictionSetupDialog(_ReviewDialog):
             try:
                 from .object_review_selection import review_selection_rows
                 dataset = self.project.get_dataset(ident)
-                for row in review_selection_rows(dataset):
+                for row in review_selection_rows(dataset, project=self.project):
                     key = object_key(row['Tile_Name'], row['Object_ID'])
                     self._pool_rows[key] = row
                     item = QtWidgets.QListWidgetItem(f"{row['Tile_Name']} · #{row['Object_ID']}")
@@ -338,10 +340,18 @@ class PredictionSetupDialog(_ReviewDialog):
         if row:
             from .evaluation_crops import EvaluationCrops
             crops = EvaluationCrops(Path(self.project.workspace).resolve())
-            mask, crop = crops.paths(dataset['results_dir'], row['Tile_Name'], int(row['Object_ID']))
+            try:
+                mask, crop, verified = crops.checked_paths(dataset['results_dir'], row['Tile_Name'],
+                                                          int(row['Object_ID']),
+                                                          signature=dataset['measurement_signature'])
+            except ValueError as error:
+                self.mask_preview.clear(str(error))
+                self.crop_preview.clear(str(error))
+                return
             for viewer, path in ((self.mask_preview, mask), (self.crop_preview, crop)):
                 if path:
-                    viewer.set_image(path)
+                    caption = tr('Mask without a verified checksum') if viewer is self.mask_preview and not verified else ''
+                    viewer.set_image(path, caption=caption)
                 else:
                     viewer.clear(tr('No saved image is available for this object.'))
 
@@ -395,8 +405,7 @@ class PredictionReviewDialog(_ReviewDialog):
         dataset, = report['snapshot']['datasets']
         from .evaluation_crops import EvaluationCrops
         self._crops = EvaluationCrops(self.workspace)
-        self._results_dir = dataset['results_dir']
-        self.mask_root = (self.workspace / dataset['results_dir'] / 'verification_masks').resolve()
+        self._dataset = dataset
         model = report['model']
         self.model_classes = tuple(model['classes'])
         self.cell_filter = None
@@ -435,7 +444,7 @@ class PredictionReviewDialog(_ReviewDialog):
         self.crop = ImageViewer(empty_text=tr('No saved image is available for this object.'))
         self.mask.view.setBackgroundBrush(QtGui.QColor('#34454d'))
         self.finished.connect(self._clear_previews)
-        for viewer, title in ((self.mask, 'Exact binary mask'), (self.crop, 'Saved intensity crop')):
+        for viewer, title in ((self.mask, 'Saved binary mask'), (self.crop, 'Saved intensity crop')):
             box = QtWidgets.QGroupBox(tr(title))
             layout = QtWidgets.QVBoxLayout(box)
             layout.addWidget(viewer)
@@ -543,16 +552,17 @@ class PredictionReviewDialog(_ReviewDialog):
             return
         row = self.rows[index]
         self._show_caption(row)
-        for viewer, field in ((self.mask, 'mask_path'), (self.crop, 'crop_path')):
-            relative = row.get(field)
-            try:
-                filename = (self.workspace / relative).resolve() if relative else None
-            except (OSError, RuntimeError):
-                filename = None
-            if (filename and self.mask_root in filename.parents
-                    and self.workspace in filename.parents and filename.is_file()):
-                viewer.set_image(filename, ruler_scale=self._crops.ruler_scale(
-                    self._results_dir, row['tile_name'], row['object_id']))
+        try:
+            mask, crop, verified = review_evidence(self._crops, self._dataset, row)
+        except ValueError as error:
+            self.mask.clear(str(error))
+            self.crop.clear(str(error))
+            return
+        for viewer, filename in ((self.mask, mask), (self.crop, crop)):
+            if filename:
+                caption = tr('Mask without a verified checksum') if viewer is self.mask and not verified else ''
+                viewer.set_image(filename, caption=caption, ruler_scale=self._crops.ruler_scale(
+                    self._dataset['results_dir'], row['tile_name'], row['object_id']))
             else:
                 viewer.clear(tr('No saved image is available for this object.'))
 

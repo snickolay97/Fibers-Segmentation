@@ -201,8 +201,9 @@ class SamBoundaryTests(unittest.TestCase):
             with self.subTest(raw=raw), tempfile.TemporaryDirectory() as tmp:
                 directory = Path(tmp)
                 (directory / 'request.json').write_text(raw, encoding='utf-8')
-                completed = subprocess.run([sys.executable, '-B', '-m', 'src.desktop.sam_worker', str(directory)],
-                                           capture_output=True, timeout=15)
+                completed = subprocess.run(  # noqa: S603 - Malformed test inputs stay in files outside the command.
+                    [sys.executable, '-B', '-m', 'src.desktop.sam_worker', str(directory)],
+                    cwd=Path(__file__).resolve().parents[1], capture_output=True, timeout=15)
                 self.assertNotEqual(completed.returncode, 0)
                 self.assertTrue((directory / 'response.json').is_file(), completed.stderr.decode('utf-8', errors='replace'))
                 response = json.loads((directory / 'response.json').read_text(encoding='utf-8'))

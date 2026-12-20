@@ -51,6 +51,13 @@ def _spin(value=0):
     return spin
 
 
+def _batch_step(operation, *args):
+    """Keep the selected source or reviewed draft with its own worker."""
+    def run(progress, cancelled):
+        return operation(*args, cancelled=cancelled)
+    return run
+
+
 def _task(parent, caption, operation):
     progress = ArchiveProgress(tr(_TITLE), operation, parent)
     progress.label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
@@ -317,8 +324,8 @@ class RecipeDialog(Q.QDialog):
             caption = f'{n} / {len(selected)} · {source.name}'
             self.table.selectRow(i)
             try:
-                draft = _task(self, caption, lambda progress, cancelled: batch.prepare(
-                    self.project, self.plan, source, folder, cancelled=cancelled))
+                draft = _task(self, caption, _batch_step(
+                    batch.prepare, self.project, self.plan, source, folder))
                 if isinstance(draft, Path):
                     self._set_status(i, 'reused', tr('Reused · {name}', name=draft.name), draft.name)
                     continue
@@ -334,8 +341,8 @@ class RecipeDialog(Q.QDialog):
                     if approved is None:
                         self._set_status(i, 'stopped', tr('Batch stopped'))
                         break
-                target = _task(self, caption, lambda progress, cancelled: batch.publish(
-                    self.project, draft, approved, cancelled=cancelled))
+                target = _task(self, caption, _batch_step(
+                    batch.publish, self.project, draft, approved))
                 if target is None:
                     self._set_status(i, 'stopped', tr('Batch stopped'))
                     break

@@ -7,7 +7,8 @@ import numpy as np
 
 from src.object_classes import OBJECT_CLASS_CATALOG
 
-from . import model_chart_text, model_evaluation_text
+# Register evaluation labels before rendering charts.
+from . import model_chart_text, model_evaluation_text as model_evaluation_text
 from .i18n import get_language, tr
 from .input_safety import install_parameter_wheel_guard
 from .model_evaluation import CLASS_IDS
@@ -176,8 +177,9 @@ class DataChartsDialog(_ChartsDialog):
             axes.set_axis_off()
             _figure_title(figure, 'Train and test counts', plot_warning)
         else:
+            no_test = not plan.get('test')
             caption = tr('All available objects are used for demonstration training; no held-out test is drawn.'
-                         if warning else 'Blue shows training counts and orange shows test counts.')
+                         if no_test else 'Blue shows training counts and orange shows test counts.')
             if plan.get('split_mode') == 'object':
                 caption += '\n' + tr('Same-source object test. Scores apply to these TIFFs.')
             figure = self._chart('Train and test counts', caption + '\n' + class_key, warning=warning)
@@ -187,11 +189,11 @@ class DataChartsDialog(_ChartsDialog):
             # Count the actual snapshot indices assigned to each split. Fixed
             # class positions make missing classes and imbalances visible.
             positions = np.asarray(classes)
-            series = [('train', 0, '#0072b2')] if warning else [('train', -.19, '#0072b2'), ('test', .19, '#e69f00')]
+            series = [('train', 0, '#0072b2')] if no_test else [('train', -.19, '#0072b2'), ('test', .19, '#e69f00')]
             for split, offset, color in series:
                 counts = Counter(targets[index] for index in plan[split])
                 bars = axes.bar(positions + offset, [counts[label] for label in classes],
-                                width=.7 if warning else .38, color=color, label=_plot_text(split.capitalize()))
+                                width=.7 if no_test else .38, color=color, label=_plot_text(split.capitalize()))
                 axes.bar_label(bars, padding=3)
             _class_axis(axes, classes, class_names)
             axes.legend(loc='lower center', bbox_to_anchor=(.5, 1.01), ncols=2, frameon=False)
@@ -273,6 +275,9 @@ class PerformanceChartsDialog(_ChartsDialog):
             scope = QtWidgets.QLabel(tr('Same-source object test. Scores apply to these TIFFs.'))
             scope.setWordWrap(True)
             self.layout().insertWidget(0, scope)
+        elif report.get('source_identity_verified') is False and report.get('predictions'):
+            self._plot_scope = (_plot_text(model_chart_text.SOURCE_SCOPE),)
+            self.layout().insertWidget(0, _warning_label(tr(model_chart_text.SOURCE_WARNING)))
         scored = {key: result for key, result in report['models'].items() if 'macro_f1' in result}
         if not scored:
             self._message('Macro-F1', 'No test scores are available for this evaluation.')

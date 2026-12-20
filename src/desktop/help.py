@@ -165,6 +165,15 @@ HELP_HEBREW.update({
 
 
 for key, english, russian, hebrew in (
+    ('model_evaluation', 'Choose classes and models, then compare predictions with reference labels. Check which samples were used for training and testing.',
+     'Выберите классы и модели, затем сравните прогнозы с эталонными метками. Проверьте, какие образцы попали в обучение и в проверку.',
+     'בחרו מחלקות ומודלים והשוו את התחזיות לתוויות הייחוס. בדקו אילו דגימות שימשו לאימון ואילו לבדיקה.'),
+    ('training_charts', 'Use the charts to compare model performance and see which classes the models confuse. Check the number of examples per class.',
+     'Сравните показатели моделей на графиках и посмотрите, какие классы модели путают. Учитывайте число примеров каждого класса.',
+     'השוו את ביצועי המודלים בתרשימים ובדקו בין אילו מחלקות המודלים מתבלבלים. שימו לב למספר הדוגמאות בכל מחלקה.'),
+    ('source_viewer', 'View the whole TIFF and zoom in to inspect details at source resolution.',
+     'Откройте снимок TIFF целиком и увеличьте нужную область для проверки деталей в исходном разрешении.',
+     'פתחו את תמונת ה־TIFF המלאה והגדילו את האזור הרצוי לבדיקת פרטים ברזולוציה המקורית.'),
     ('manual_object', 'Close a contour in Objects → Masks → Automatic, then Create object from contour. Refine the draft with Brush/Eraser and Save object and label. Cancel discards the draft.',
      'Замкните контур в разделе «Объекты → Маски → Автоматический» и нажмите «Создать объект из контура». Подправьте черновик кистью и ластиком, затем «Сохранить объект и разметить». Отмена удаляет черновик.',
      'סגרו מתאר בעצמים ← מסכות ← אוטומטי ובחרו יצירת עצם ממתאר. תקנו את הטיוטה במברשת ובמחק ואז שמרו ועברו לתיוג. ביטול משליך את הטיוטה.'),

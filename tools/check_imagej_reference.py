@@ -16,7 +16,6 @@ import hashlib
 import json
 import math
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -33,6 +32,7 @@ from src.imagej_roi import read_rois, write_rois
 from src.roi_geometry import line_profile, raster
 from test_imagej_mask_reference import RECTANGLES, SAMPLES, measure_fixture
 from test_imagej_roi import roi
+from tools.local_executables import find_program
 
 
 COMMIT = 'a376e43fad41a7337f7f01433c9673ed376b40e6'
@@ -63,9 +63,10 @@ def compile_control(archive, work, javac):
         target = source / name.removeprefix(prefix)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
-    subprocess.run([javac, '-proc:none', '-nowarn', '--release', '17', '-encoding', 'UTF-8',
-                    '-d', classes, '-classpath', classes, '-sourcepath', source,
-                    ROOT / 'tools' / 'ImageJReference.java'], cwd=work, check=True, timeout=120)
+    subprocess.run(  # noqa: S603 - The selected JDK compiles only the pinned Java tree and our local control, without a shell.
+        [javac, '-proc:none', '-nowarn', '--release', '17', '-encoding', 'UTF-8',
+         '-d', classes, '-classpath', classes, '-sourcepath', source,
+         ROOT / 'tools' / 'ImageJReference.java'], cwd=work, check=True, timeout=120)
     return classes
 
 
@@ -181,18 +182,19 @@ def main():
     parser.add_argument('--jdk-bin', type=Path, help='JDK bin directory if not already on PATH')
     parser.add_argument('--output', type=Path, required=True, help='New synthetic output directory')
     args = parser.parse_args()
-    path = str(args.jdk_bin.resolve()) if args.jdk_bin else None
-    java, javac = (shutil.which(name, path=path) for name in ('java', 'javac'))
-    if not java or not javac:
+    try:
+        java, javac = (find_program(name, args.jdk_bin) for name in ('java', 'javac'))
+    except FileNotFoundError:
         parser.error('Supply the bin folder of a JDK with Java 17 bytecode support via --jdk-bin')
     folder = args.output.resolve()
     folder.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         classes = compile_control(args.archive, Path(tmp), javac)
         records = export_regions(folder)
-        run = subprocess.run([java, '-Djava.awt.headless=true', f'-Duser.home={tmp}',
-                              f'-Djava.io.tmpdir={tmp}', '-classpath', classes, 'ImageJReference'],
-                             cwd=folder, check=True, text=True, stdout=subprocess.PIPE, timeout=60)
+        run = subprocess.run(  # noqa: S603 - Use the absolute Java path and the fresh control classpath, without a shell.
+            [java, '-Djava.awt.headless=true', f'-Duser.home={tmp}',
+             f'-Djava.io.tmpdir={tmp}', '-classpath', classes, 'ImageJReference'],
+            cwd=folder, check=True, text=True, stdout=subprocess.PIPE, timeout=60)
     source = tifffile.imread(folder / 'synthetic.tif')
     control = np.zeros(SHAPE, np.uint16)
     control[2:6, 4:7] = np.asarray(SAMPLES).reshape(4, 3)

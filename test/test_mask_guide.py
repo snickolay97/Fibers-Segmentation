@@ -1,7 +1,6 @@
 """Exercise the task guide on a synthetic region without loading a model."""
 import os
 from pathlib import Path
-import tempfile
 import unittest
 
 import numpy as np
@@ -9,6 +8,7 @@ import tifffile
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
+from tools.test_workspace import TemporaryWorkspace
 from src.desktop.i18n import get_language, set_language, tr
 from src.desktop.project import Project
 from src.desktop.qt import QtCore, QtWidgets
@@ -23,7 +23,7 @@ class MaskGuideTests(unittest.TestCase):
 
     def setUp(self):
         self.addCleanup(set_language, get_language())
-        tmp = tempfile.TemporaryDirectory()
+        tmp = TemporaryWorkspace()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
         self.project = Project.create(root / 'study' / 'project.json')

@@ -84,12 +84,16 @@ class SamLargeTests(unittest.TestCase):
             cpu = root / '.sam-env' / 'python.exe'
             cpu.parent.mkdir()
             cpu.touch()
-            self.assertEqual(installed_worker_python('cpu', application_root=root), str(cpu.resolve()))
+            cpu_path = Path(installed_worker_python('cpu', application_root=root))
+            self.assertEqual(cpu_path, cpu.absolute())
+            self.assertTrue(cpu_path.samefile(cpu))
             self.assertIsNone(installed_worker_python('cuda', application_root=root))
             gpu = root / '.sam-gpu-env' / 'Scripts' / 'python.exe'
             gpu.parent.mkdir(parents=True)
             gpu.touch()
-            self.assertEqual(installed_worker_python('cuda', application_root=root), str(gpu.resolve()))
+            gpu_path = Path(installed_worker_python('cuda', application_root=root))
+            self.assertEqual(gpu_path, gpu.absolute())
+            self.assertTrue(gpu_path.samefile(gpu))
             with self.assertRaises(SamError):
                 installed_worker_python('automatic', application_root=root)
 
@@ -165,13 +169,13 @@ class SamLargeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary, patch.dict(OFFICIAL_WEIGHTS, {'sam2.1_hiera_large': asset}):
             source = io.BytesIO(data)
             source.headers = {'Content-Length': str(len(data))}
-            with patch('urllib.request.urlopen', return_value=source) as urlopen:
+            with patch('urllib.request.OpenerDirector.open', return_value=source) as urlopen:
                 result = download_official('sam2.1_hiera_large', temporary)
                 urlopen.assert_called_once_with(asset['url'], timeout=30)
             self.assertTrue(result['official_checksum_verified'])
             target = Path(result['path'])
             self.assertEqual(target.read_bytes(), data)
-            with patch('urllib.request.urlopen') as urlopen, self.assertRaises(SamError):
+            with patch('urllib.request.OpenerDirector.open') as urlopen, self.assertRaises(SamError):
                 download_official('sam2.1_hiera_large', temporary)
             urlopen.assert_not_called()
             self.assertEqual(target.read_bytes(), data)
@@ -180,7 +184,7 @@ class SamLargeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             source = io.BytesIO(b'corrupt-download')
             source.headers = {}
-            with patch('urllib.request.urlopen', return_value=source), self.assertRaises(SamError) as failure:
+            with patch('urllib.request.OpenerDirector.open', return_value=source), self.assertRaises(SamError) as failure:
                 download_official('sam2.1_hiera_large', temporary)
             self.assertEqual(failure.exception.code, 'checksum')
             self.assertFalse(list(Path(temporary).iterdir()))

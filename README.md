@@ -1,6 +1,14 @@
-# SoLoData 0.2.0
+# SoLoData 0.2.1
 
-### Visual help and optional AI chat (Windows)
+[Start](#start) · [Workflow](#workflow) · [Backups](#project-database-and-backups) · [Models](#models) · [Verification](#verification) · [Русский](README_RU.md)
+
+## Windows updates
+
+Close SoLoData, back up your projects and run the **full 0.2.1 installer** under the same Windows account to upgrade from 0.2.0 or earlier. The new Python and SAM libraries need a separate runtime. Select CUDA in the full installer for GPU support. Projects, preferences and downloaded weights stay in place.
+
+Use the small offline update for repairs and later compatible application releases. It checks the installed runtime and refuses a downgrade. If it requests the full installer, use the full package for the target version. See the [Windows build and update guide](packaging/windows/README.md).
+
+## Visual help and optional AI chat (Windows)
 
 The assistant checks suggested routes locally before displaying or reopening a conversation. It can omit conflicting steps and hide potentially harmful advice about data removal or relabeling. These checks have limits. Verify the cited instructions and keep a backup before changing data. Changing classifiers does not require changing manual labels. Check the split again after changing the model selection.
 
@@ -34,7 +42,7 @@ The Windows launcher opens a small progress window before dependency checks. Per
 
 In **Objects → Masks → Automatic**, choose **Trace new object**, close the contour with Enter or a double-click, then **Create object from contour**. Refine the draft using Brush and Eraser, adjust brush width, and use Undo or Show original mask as needed. Choose **Save object and label** to publish the final mask and open the new object in Gallery. Cancel discards the unpublished draft. The enclosed region becomes a manual mask without intensity thresholding, with a new unclassified ID and all six features recalculated for labeling. A simple contour must form one 8-connected component within valid native pixels and must not touch existing masks. Current measurements are required; tiles with no detections are supported, up to 32 MP. Publication creates a new measurement version; Undo last mask change restores the parent. Full extraction starts fresh.
 
-Double-click **launch_app.cmd**. The launcher checks the configured interpreter, the project environment and PATH. Qt uses PyQt6 or PySide6. Processing works offline. The app reopens the last successfully selected project. If that project cannot be opened, the default project opens with an explanation. An explicit `--project` takes precedence.
+Double-click **launch_app.cmd**. The launcher checks the configured interpreter, the project environment and PATH. Qt uses PyQt6 or PySide6. Processing works offline. The app reopens the last successfully selected project. If that project cannot be opened, the default project opens with an explanation. An explicit project takes precedence. Use `app.py --project <project.json>` or `launch_app.ps1 -ProjectFile <project.json>`.
 
 When the header says **No project selected**, choose **New project** or **Open** in the highlighted bar to enable image and prepared tile imports. This applies on first launch and after automatic fallback. To continue using the default project, open `data/projects/default/project.json` explicitly.
 
@@ -44,7 +52,7 @@ Alternatively, from the project directory:
 & ".venv\Scripts\python.exe" -B app.py
 ```
 
-On another computer, install Python 3.10+ and create a local environment:
+On another computer, install Python 3.11+ and create a local environment:
 
 ```powershell
 python -m venv .venv
@@ -53,6 +61,23 @@ python -m venv .venv
 ```
 
 This release includes source code and a Windows launcher. An independent bundled EXE is not included.
+
+### Standalone pipeline and integrity checks
+
+For OME-TIFF with linked planes, keep the referenced TIFFs beside the main file or in subfolders and use relative references. Project import copies only the selected file. For project import, stack viewing, cross-channel ROI measurement or an instance map, export a self-contained TIFF and verify the axes and scale. OME-XML with a DTD, custom entities or more than 16 MiB of UTF-8 metadata is rejected. See Help → Sources for the structural limits.
+
+Choose a trusted local Python executable outside the data project for SAM. Official weight downloads check HTTPS destinations, redirects and the file digest. Keep existing weights when a download fails.
+
+Run `python main.py --help` for all paths and modes. For one prepared dataset use `python main.py --mode extract_features --output-dir <tiles> --features-dir <results> --dataset <name>`. Repeat `--dataset` for several datasets. Omitting it selects all eligible datasets. In Python, `dataset_names=None` selects all and `dataset_names=[]` selects none. Read the JSON summary on stdout and the diagnostics on stderr. Exit codes are 0 for success, 1 for processing failure, 2 for invalid arguments and 130 for interruption. The first CSV is under the dataset directory. Later measurements use numbered subdirectories. Read `datasets[i].features.csv_path` from the summary.
+
+For tile exclusion use `python main.py --mode manage_tiles --output-dir <tiles> --dataset <name> --exclude 4,12-18`. RAW copies move only if the manifests confirm a shared preparation. An unrelated default RAW folder is skipped. With an explicit `--raw-output-dir`, an incompatible pair stops the operation. A blank name or malformed range produces usage on stderr and exit 2. On Ctrl+C during processing, `cancelled` is true. If `incomplete` is true the counts are placeholders. Check the output folders for completed work.
+
+- Export the complete OME-TIFF stack if a plane is missing. Recorded black frames are valid. Reduced previews use one area averaging grid across strips and channel layouts.
+- Keep the original CSV, masks and project databases together. If a recorded digest changes, restore a verified copy or repeat measurement. Earlier versions without a digest cannot prove the original CSV contents. A new measurement does not inherit manual review automatically.
+- Archives check recorded source hashes and the measurement history required for Undo. Check project files also inspects legacy labels. Corrections check masks on other tiles before carrying them forward. Keep older manual layers without a checksum for reference only.
+- Confirm a changed selection when reimporting tiles. Repair incomplete annotations or missing masks before export. Preserve experiment groups across copies and class filters. Recreate an incomplete comparison report before activating a model.
+- After changing an AI key or removing a conversation, select a chat again before sending a draft. A failed screenshot is removed. The default text retry stays out of history. Replies flagged for key or embedded image data are discarded before display and reuse.
+- Rebuild older 16-bit overview maps to display the corrected colours. Source intensities remain unchanged.
 
 ## Workflow
 
@@ -137,9 +162,9 @@ An empty TXT confirms there are no objects on that tile. Automatic detection may
 
 When preparing files with `BiomedicalPipelineManager`, a numeric `pixel_size_um` sets a manual scale. If neither scale nor mode is set, the program checks each TIFF's metadata. To explicitly keep pixel units, pass `calibration={"mode": "manual", "pixel_size_um": None}` with no scale. A separate `extract_features` run uses the recorded v3 preparation settings. An older dataset without a preparation record cannot establish the origin of its scale.
 
-## Help and safe settings
+## Project database and backups
 
-### Project database and backups
+Excluding, restoring and automatically excluding black tiles in the app keep the project write lock through the file moves and history update. If saving fails before the new `project.json` is published, the app restores the previous tile locations, RAW copies, exclusion reasons and measurement status. A completed save remains in effect even if the final notification is interrupted. Reopen the project and check the active tiles before retrying.
 
 **Project → Save project to archive…** creates a ZIP of the whole project folder, including its TIFFs, tiles, annotations, measurements and manual labels. Pick a destination outside the project with space for the ZIP and a temporary unpacked copy. SoLoData checks each file's SHA-256 and the data needed to open the project before publishing the archive. Restore any missing project files or import external files before archiving.
 
@@ -153,7 +178,7 @@ Opening this window and refreshing/rebuilding the catalog performs a full integr
 
 **Back up project metadata…** creates matching JSON/SQLite snapshots with a `METADATA_ONLY.txt` notice. For a complete backup, stop processing, close SoLoData and copy the **entire project folder** to another disk. Opening its `project.json` resolves owned active paths under the new folder. Opening does not modify files; the next normal save preserves the original JSON in `backups/Project_relocation_001` and records relocation. Scientific files, manual labels and historical signatures remain unchanged. Annotation drafts verify pixels, validity and context. External images, weights and Python environments must be copied or installed separately. Work on a local disk; a shared SQLite file on a network drive or cloud synchronization of a live database is not supported.
 
-#### The project opens after a transfer but its tiles are unavailable
+### The project opens after a transfer but its tiles are unavailable
 
 1. Open **Help → Project database… → Check project files**. This quick check identifies missing files and folders referenced by the project, independently of the SQLite catalog. On **Tiles**, read the path shown for the selected dataset. For example, `runs/Preparation_001/tiles/<image>/overview` is under the folder containing `project.json` and must contain exactly one `*_tiles_coords.json` file.
 2. If the folder or file is missing, locate the same preparation run on the original computer or in a full backup. If several manifests match, compare with that run. A different run can use the same image name with different tile boundaries. Preserve the partial copy and its measurements. With SoLoData closed, copy the whole original project to a **new folder**, including its `sources`, `runs` or imported `datasets`, `annotations` and `measurements` folders.
@@ -161,11 +186,13 @@ Opening this window and refreshing/rebuilding the catalog performs a full integr
 
 Developer diagnostics: `python tools/project_database.py --project <project.json> status`; `sync`, `rebuild`, `list datasets --status ready`, `list history --action assign_object_class`, and `backup <new-directory>` are also available. Maintenance commands use the desktop project lock. [Database research and implementation report](docs/DATABASE_RESEARCH_2026-11-11_RU.md).
 
+## Help and safe settings
+
 **Help** opens a searchable application guide and the pipeline parameter reference. **F1** opens help for the focused parameter or current page. Use the clickable **?** badges or a field’s **Explain this parameter** context action for the same article.
 
 The start page walks through a first run with one TIFF. Each workflow chapter starts with practical instructions and links to related guides and parameters. Search accepts several words, for example `empty TXT` or `Excel ML`.
 
-The reference shows a comparison table above the detailed guide. Select a row to read the article below, or browse the linked index grouped by processing stage. Each article shows where to find the setting and gives a practical check alongside units, validation rules and related controls. Factory defaults come from the immutable version 3 catalog. Help displays a snapshot of the form, including unsaved edits.
+The reference shows a comparison table above the detailed guide. Select a row to read the article below, or browse the linked index grouped by processing stage. Each article shows where to find the setting and gives a practical check alongside units, validation rules and related controls. Factory defaults come from the immutable version 4 catalog. Help displays a snapshot of the form, including unsaved edits.
 
 Use **Help → Restore saved settings** to return the form to the last successfully saved project settings. **Restore factory defaults** restores the full baseline for future processing; a field's right-click **Use factory default** restores just that parameter. These controls update settings rather than completed runs or annotations.
 
@@ -252,6 +279,8 @@ New automatic and YOLO measurements record the method version in `measurement_ru
 
 ## Manual classes and training export
 
+When mask edits or published annotations produce a new measurement, its signature includes a SHA-256 checksum of the initial object-to-class assignments, even if empty. SoLoData checks these assignments by tracing the SQLite label history backwards. Older versions are checked against the evidence available at the time. If the labels and history disagree, stop editing and restore the entire project from one consistent backup. Keep the measurement files, database, marker and history together.
+
 **Objects → Masks → Automatic → Merge without a bridge** takes the pixelwise union of two or more exact masks from one active tile. It recalculates all six predictors and calibrated area in a new immutable Measurement version. Gaps retain their existing pixels; tile intensities and YOLO files stay intact. Overlaps count once. Disconnected pieces can be one reviewed object, so topology and shape features reflect the remaining gaps. Unchanged object types carry forward; the new merged object starts unclassified. **Undo last mask change** reactivates the complete parent measurement and its labels while retaining the merged version on disk. Old results without exact binary locations and stale results require recalculation. A full measurement run creates fresh segmentation without these merge decisions.
 
 The **Gallery** displays real verification crops saved during feature extraction. Select a card to inspect the larger image and choose its type with one of the six class buttons or keys **1–6**. Both save the class and advance by default. **←/→** move between visible objects, and **U** finds the next unclassified object. Gallery filters select a tile, search objects/classes, or show only unclassified objects; the feature table has separate search and class filters.
@@ -276,6 +305,8 @@ Manual targets are saved in `manual_object_labels.sqlite3` beside the selected m
 The numerical predictors are `Area`, `Aspect_Ratio`, `Solidity`, `Euler_Number`, `Endpoints`, and `Branch_Points`. `Area_um2` is included when calibrated. `Manual_Class_ID` is the training target. Original YOLO `Class_ID`/`Class_Name`, source identifiers, and measurement references remain in the CSV as metadata and are excluded from the predictor list.
 
 ## Models
+
+Retain `Source_ID`, `Source_SHA256` and `Experiment_Group` when exchanging training tables. Older tables remain readable. If `Measurement_Space` is present it must be `source_pixels`. A warning about unverified provenance means you still need to establish independence. Copies and saved experiment groups also apply to classifier evaluation. If experiment assignments change, recheck the split before reusing a segmentation run. Resolve ambiguous contours and confirm shape and class again before using them as reference instances. If a saved crop, mask or model fails verification, restore the corresponding measurement or run.
 
 | Tab | Input and workflow | Result |
 | --- | --- | --- |
@@ -512,7 +543,7 @@ After installation, reopen the editor, select **SAM 3 · Meta** and click **Use 
 & .\tools\install_sam.ps1 -Python 'C:\path\to\Python311\python.exe' -Backend sam1 -Device cuda
 ```
 
-CPU installs use `.sam-env` with PyTorch 2.5.1 / torchvision 0.20.1. `-Device cuda` creates the separate `.sam-gpu-env` with PyTorch 2.7.1 / torchvision 0.22.1 and CUDA 12.8, including NVIDIA Blackwell support, and tests actual GPU operations. `-EnvironmentPath` selects another folder. `-Backend micro_sam` adds μSAM 1.8.14, `-Backend sam2` installs a fixed SAM2 source revision with its optional CUDA extension disabled, and `-Backend all` includes both. Packages and weights are installed separately. [Official PyTorch versions](https://pytorch.org/get-started/previous-versions/) specify the CUDA build; [SAM2 installation](https://github.com/facebookresearch/sam2/blob/main/INSTALL.md) recommends WSL on Windows, so verify the selected native runtime.
+CPU installs use `.sam-env` with PyTorch 2.14.1 / torchvision 0.29.1. `-Device cuda` creates the separate `.sam-gpu-env` with PyTorch 2.14.1 / torchvision 0.29.1 and CUDA 13.0, including NVIDIA Blackwell support, and tests actual GPU operations. `-EnvironmentPath` selects another folder. `-Backend micro_sam` adds μSAM 1.8.14, `-Backend sam2` installs a fixed SAM2 source revision with its optional CUDA extension disabled, and `-Backend all` includes both. Packages and weights are installed separately. [Official PyTorch versions](https://pytorch.org/get-started/previous-versions/) specify the CUDA build; [SAM2 installation](https://github.com/facebookresearch/sam2/blob/main/INSTALL.md) recommends WSL on Windows, so verify the selected native runtime.
 
 To run SAM 2.1 on the GPU, choose **SAM 2.1 · Hiera Large**, then click **Use GPU environment** and **Use installed weights** and request a proposal. The button selects the installed `.sam-gpu-env` and `cuda`; enter Worker Python manually for another environment. Unavailable CUDA reports an error. Result provenance records the actual device, GPU name, precision and peak memory. Factory defaults remain CPU. A larger model uses more memory and does not guarantee higher accuracy on a particular specimen.
 

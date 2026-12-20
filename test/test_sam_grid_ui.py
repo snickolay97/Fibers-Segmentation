@@ -1,7 +1,6 @@
 """Exercise both coordinate systems through the embedded editor and Qt events."""
 import os
 from pathlib import Path
-import tempfile
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -10,6 +9,7 @@ import numpy as np
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
+from tools.test_workspace import TemporaryWorkspace
 from src.app_settings import PipelineSettings
 from src.block2_slicer import SmartSlicer
 from src.desktop import service
@@ -34,7 +34,7 @@ class SamGridUiTests(unittest.TestCase):
     def setUp(self):
         self.addCleanup(set_language, get_language())
         set_language('ru')
-        tmp = tempfile.TemporaryDirectory()
+        tmp = TemporaryWorkspace()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
         project = Project.create(root / 'project.json')

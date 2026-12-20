@@ -46,7 +46,7 @@ $taskPython = $null
 foreach ($taskCandidate in $taskCandidates) {
     if ($taskCandidate -ne 'python' -and -not (Test-Path -LiteralPath $taskCandidate)) { continue }
     try {
-        & $taskCandidate -c "import importlib.util; import cv2, numpy, skimage, scipy, pandas, tifffile, PIL; assert importlib.util.find_spec('PySide6') or importlib.util.find_spec('PyQt6')" 2>$null
+        & $taskCandidate -c "import importlib.util, sys; import cv2, numpy, skimage, scipy, pandas, tifffile, PIL; sys.exit(0 if sys.version_info >= (3, 11) and int(PIL.__version__.split('.')[0]) >= 13 and (importlib.util.find_spec('PySide6') or importlib.util.find_spec('PyQt6')) else 1)" 2>$null
         if ($LASTEXITCODE -eq 0) { $taskPython = $taskCandidate; break }
     } catch { continue }
 }

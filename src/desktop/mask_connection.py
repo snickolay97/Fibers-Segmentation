@@ -17,7 +17,7 @@ from skimage.morphology import skeletonize
 
 from src.default_settings import MASK_EDITOR_DEFAULTS as DEFAULTS
 from .i18n import tr
-from . import mask_correction_text
+from . import mask_correction_text as mask_correction_text  # Register mask validation errors for standalone use.
 
 
 def component_count(mask):

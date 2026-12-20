@@ -20,6 +20,8 @@ class Exchange:
     account: bytes | None = field(default=None, repr=False)
     cancelled: Event = field(default_factory=Event)
     previous_parameters: tuple = ()
+    chat: tuple | None = field(default=None, repr=False)
+    private_retry: bool = False
 
     def build(self, embed=None):
         return prepare(self.question, self.language, self.current, targets=self.targets,
@@ -32,7 +34,7 @@ class Exchange:
             if self.cancelled.is_set():
                 raise help_openai.HelpError('cancelled')
             reserved = help_openai.HOLD + (help_openai.IMAGE_HOLD if self.image else 0)
-            return help_openai.embed(texts, leave=reserved, account=self.account)
+            return help_openai.embed(texts, leave=reserved, account=self.account, chat=self.chat)
 
         try:
             body, sources = self.build(embed if self.hybrid else None)
@@ -44,7 +46,7 @@ class Exchange:
         if self.cancelled.is_set():
             return
         results.put(('generating', None))
-        raw = help_openai.ask(body, self.image, account=self.account)
+        raw = help_openai.ask(body, self.image, account=self.account, chat=self.chat)
         answer, steps = decode_answer(raw, self.targets)
         answer, steps = review_answer(self.question, answer, steps, self.language, self.targets)
         results.put(('answer', (answer, steps, sources, fallback)))

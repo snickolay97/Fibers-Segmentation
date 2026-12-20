@@ -1,6 +1,6 @@
-import json
-import tempfile
+import os
 import unittest
+from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 import tifffile
 
+from tools.test_workspace import TemporaryWorkspace
 from src.app_settings import PipelineSettings, PipelineCancelled
 from src.default_settings import STRAIGHT_SHIFT_FIELDS
 from src.desktop.project import Project
@@ -16,7 +17,7 @@ from src.desktop import service
 
 class ProjectServiceTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
+        self.temp = TemporaryWorkspace()
         self.root = Path(self.temp.name)
         self.project = Project.create(self.root / 'project.json', 'Test fibers')
         settings = PipelineSettings()
@@ -76,6 +77,91 @@ class ProjectServiceTests(unittest.TestCase):
         self.assertEqual(manifest['parameters']['straight_shift_right'], 13)
         self.assertEqual(manifest['parameters']['margin_end'], 115)
         self.assertEqual(manifest['run_info']['settings']['search_window_end'], 115)
+
+    def test_failed_exclusion_restores_active_files_raw_and_current_measurement(self):
+        self.project.settings['save_raw_tiles'] = True
+        dataset = self.prepared()
+        service.extract(self.project, dataset['id'], 'auto')
+        ids = [r['id'] for r in service.tile_records(dataset) if not r['excluded']]
+        self.assertGreaterEqual(len(ids), 2)
+        original = deepcopy(self.project.to_dict())
+
+        def files():
+            return {p: p.read_bytes() for key in ('path', 'raw_path')
+                    for p in Path(dataset[key]).rglob('*') if p.is_file()}
+
+        before = files()
+        with patch.object(self.project, '_publish', side_effect=OSError('project write failed')), \
+                self.assertRaises(OSError):
+            service.exclusion(self.project, dataset['id'], ids)
+        self.assertEqual(before.keys(), files().keys())
+        self.assertEqual(before, files())
+        self.assertEqual(self.project.to_dict(), original)
+        reopened = Project.load(self.project.path)
+        self.assertEqual(reopened.to_dict(), original)
+        self.assertTrue(service.results_are_current(reopened.get_dataset(dataset['id'])))
+        self.assertEqual(service.exclusion(self.project, dataset['id'], ids)['count'], len(ids))
+
+    def test_interrupt_after_manifest_replace_keeps_exclusion_and_history_together(self):
+        dataset = self.prepared()
+        tile = next(r for r in service.tile_records(dataset) if not r['excluded'])
+        replace = os.replace
+
+        def interrupted(source, target):
+            replace(source, target)
+            if Path(target) == Path(self.project.path):
+                raise KeyboardInterrupt()
+
+        with patch('os.replace', side_effect=interrupted), self.assertRaises(KeyboardInterrupt):
+            service.exclusion(self.project, dataset['id'], [tile['id']])
+        reopened = Project.load(self.project.path)
+        self.assertEqual(reopened.history[-1]['action'], 'exclude')
+        self.assertEqual(self.project.revision, reopened.revision)
+        self.assertEqual(self.project.to_dict(), reopened.to_dict())
+        saved = service.tile_records(reopened.get_dataset(dataset['id']))
+        self.assertTrue(next(r for r in saved if r['id'] == tile['id'])['excluded'])
+
+    def test_interrupt_during_raw_restore_reverses_only_completed_moves(self):
+        self.project.settings['save_raw_tiles'] = True
+        dataset = self.prepared()
+        ident = next(r['id'] for r in service.tile_records(dataset) if not r['excluded'])
+        service.exclusion(self.project, dataset['id'], [ident])
+        roots = [Path(dataset[k]) for k in ('path', 'raw_path')]
+        before = {p: p.read_bytes() for base in roots for p in base.rglob('*') if p.is_file()}
+        revision = self.project.revision
+        rename = Path.rename
+
+        def interrupt_raw(path, target):
+            result = rename(path, target)
+            if target.parent == roots[1]:
+                raise KeyboardInterrupt()
+            return result
+
+        with patch.object(Path, 'rename', interrupt_raw), self.assertRaises(KeyboardInterrupt):
+            service.exclusion(self.project, dataset['id'], [ident], excluded=False)
+        self.assertEqual(self.project.revision, revision)
+        self.assertEqual(before.keys(), {p for base in roots for p in base.rglob('*') if p.is_file()})
+        for file, original in before.items():
+            self.assertEqual(file.read_bytes(), original)
+
+    def test_exclusion_keeps_other_project_writers_out_until_history_is_saved(self):
+        dataset = self.prepared()
+        other = Project.load(self.project.path)
+        other.name = 'Competing change'
+        tile = next(r for r in service.tile_records(dataset) if not r['excluded'])
+        add_history = self.project.add_history
+
+        def interleave(*args, **kwargs):
+            with self.assertRaises(ValueError):
+                other.save()
+            add_history(*args, **kwargs)
+
+        with patch.object(self.project, 'add_history', side_effect=interleave):
+            service.exclusion(self.project, dataset['id'], [tile['id']])
+        current = Project.load(self.project.path)
+        self.assertEqual(current.name, self.project.name)
+        self.assertEqual(current.history[-1]['action'], 'exclude')
+        current.save()
 
     def test_annotations_exclusion_and_fresh_empty_result(self):
         dataset = self.prepared()

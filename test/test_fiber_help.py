@@ -1,5 +1,6 @@
 """Verify the fiber guide, contextual links and worked examples on synthetic pixels."""
 
+from importlib import import_module
 import os
 import unittest
 
@@ -16,7 +17,9 @@ try:
 except ImportError:
     QtWidgets = None
 else:
-    from src.desktop import fiber_canvas, fiber_profile, fiber_text, roi_text  # Register control labels.
+    # Register the same control labels as the desktop in standalone runs.
+    for module in ('fiber_canvas', 'fiber_profile', 'fiber_text', 'roi_text'):
+        import_module(f'src.desktop.{module}')
     from src.desktop.fiber_help import HINT
     from src.desktop.help import help_label, help_text
     from src.desktop.help_center import HelpCenter

@@ -4,7 +4,7 @@ from collections import defaultdict
 import numpy as np
 
 from src.mask_metrics import METRIC_FIELDS
-from . import roi_canvas, roi_text  # Register control labels before creating widgets.
+from . import roi_canvas as roi_canvas, roi_text as roi_text  # Register control labels before creating widgets.
 from .i18n import register_translations, tr
 from .mask_measurement_ui import _title
 from .qt import QtCore, QtGui, QtWidgets, Signal
@@ -69,11 +69,11 @@ class _Rows(QtCore.QAbstractTableModel):
         self.fields = [key for key in dict.fromkeys(order) if key in populated]
         self.endResetModel()
 
-    def rowCount(self, parent=QtCore.QModelIndex()):
-        return 0 if parent.isValid() else len(self.rows)
+    def rowCount(self, parent=None):
+        return 0 if parent is not None and parent.isValid() else len(self.rows)
 
-    def columnCount(self, parent=QtCore.QModelIndex()):
-        return 0 if parent.isValid() else len(self.fields)
+    def columnCount(self, parent=None):
+        return 0 if parent is not None and parent.isValid() else len(self.fields)
 
     def headerData(self, section, orientation, role=_ROLE.DisplayRole):
         if orientation == QtCore.Qt.Orientation.Horizontal and 0 <= section < len(self.fields):

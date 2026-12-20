@@ -14,21 +14,21 @@ FILES = {
     "processor_config.json": (1712, "9d3bd6df8a54852cd56087a3ae019cce051de2b2"),
     "model.safetensors": (3439938512, "73db27738f64ada2822e1798a378e3e7321811b1"),
 }
+# The Git object IDs identify this revision's tree entries. Verify the actual
+# file bytes, including the materialized LFS weights, with fixed SHA-256 pins.
+CONTENT_SHA256 = {
+    "3e600e765b0f1b4c52680aed9ad242c9a90f7ed1": "4616385e4b21f2e5e22c875b65679185cbccfa95de42542b9166f7dc3d57160f",
+    "9d3bd6df8a54852cd56087a3ae019cce051de2b2": "6420cf2671fa9309ea95bc0144a8b9861666d1c5f43c8db09e410dacda974fce",
+    "73db27738f64ada2822e1798a378e3e7321811b1": "6d06f0a5f84e435071fe6603e61d0b4cc7b40e0d39d487cfd4d67d8cc11cc14a",
+}
 
 
 def verified(path, size, git_oid):
-    if not path.is_file() or path.stat().st_size != size:
+    expected = CONTENT_SHA256.get(git_oid)
+    if expected is None or not path.is_file() or path.stat().st_size != size:
         return False
-    if path.name == "model.safetensors":
-        sha256 = hashlib.sha256()
-        with path.open("rb") as stream:
-            for chunk in iter(lambda: stream.read(4 * 1024**2), b""):
-                sha256.update(chunk)
-        content = f"version https://git-lfs.github.com/spec/v1\noid sha256:{sha256.hexdigest()}\nsize {size}\n".encode()
-    else:
-        content = path.read_bytes()
-    blob = f"blob {len(content)}\0".encode() + content
-    return hashlib.sha1(blob).hexdigest() == git_oid
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest() == expected
 
 
 def install(destination):

@@ -23,7 +23,7 @@ class WorkerLanguageTests(unittest.TestCase):
                         request['language'] = language
                     path = root / 'request.json'
                     path.write_text(json.dumps(request), encoding='utf-8')
-                    result = subprocess.run(
+                    result = subprocess.run(  # noqa: S603 - The language fixture is JSON input to a fixed worker module.
                         [sys.executable, '-B', '-m', 'src.desktop.worker', '--request', str(path)],
                         cwd=Path(__file__).resolve().parents[1],
                         capture_output=True, text=True, encoding='utf-8', timeout=15)

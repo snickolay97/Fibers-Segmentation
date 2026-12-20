@@ -6,6 +6,7 @@ import numpy as np
 import tifffile
 
 from src.default_settings import ANNOTATION_DEFAULTS
+from src.ome_metadata import read_ome
 from .file_revision import file_revision
 from .i18n import register_translations, tr
 from .storage_names import filesystem_path
@@ -69,6 +70,7 @@ def _read_instance_map(path, shape, *, allow_one_bit=False):
         before = file_revision(path)
         with path.open('rb') as stream:
             with tifffile.TiffFile(stream) as tiff:
+                read_ome(tiff)
                 if len(tiff.pages) != 1 or len(tiff.series) != 1:
                     raise MicroscopyImportError(tr(_FILE_LAYOUT))
                 page = tiff.pages[0]

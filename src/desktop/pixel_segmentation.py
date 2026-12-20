@@ -11,12 +11,12 @@ import cv2
 import numpy as np
 
 from src.default_settings import (MODEL_DEFAULTS, PIXEL_SEGMENTATION_DEFAULTS as DEFAULTS,
-                                  PIXEL_SEGMENTATION_DEFAULTS_VERSION as FEATURE_VERSION)
+                                  PIXEL_FEATURE_VERSION as FEATURE_VERSION)
 from src.image_io import _processing_uint8
 from src.object_classes import CLASS_CATALOG_VERSION, OBJECT_CLASS_CATALOG
 from src.partition_geometry import dataset_path, png_shape
 from src.tile_edits import file_sha256, tile_artifact_path
-from . import model_evaluation_text, service
+from . import model_evaluation_text as model_evaluation_text, service  # Register shared model errors for the worker.
 from .i18n import register_translations, tr
 from .model_evaluation import CLASS_IDS, FOREST_TREE_COUNT_RANGE
 from .object_labels import _load_document, _measurement, object_key
@@ -199,7 +199,7 @@ def _collect_samples(gray, valid, codes, reservoirs, seen, rng, cancelled):
 
 
 def train_pixel_segmentation(project, dataset_ids, class_ids,
-                             forest_tree_count=MODEL_DEFAULTS['forest_tree_count'], seed=42,
+                             forest_tree_count=MODEL_DEFAULTS['forest_tree_count'], seed=DEFAULTS['seed'],
                              progress=None, cancelled=None):
     """Fit a balanced demo model from confirmed foreground and candidate background."""
     from joblib import dump
@@ -221,13 +221,14 @@ def train_pixel_segmentation(project, dataset_ids, class_ids,
     seen = dict.fromkeys(label_codes, 0)
     rng = np.random.default_rng(seed)
     datasets = []
+    verified_files = {}
     for ident in sorted(set(dataset_ids)):
         service._check_cancel(cancelled)
         dataset = project.get_dataset(ident)
         if not service.results_are_current(dataset):
             raise ValueError(tr('Pixel segmentation needs current measurements and reviewed exact masks.'))
         output, _, _, rows, indexed, identity = _measurement(dataset)
-        document = _load_document(output, indexed, identity)
+        document = _load_document(output, indexed, identity, project=project)
         labels = document['labels']
         names = {label['Tile_Name'] for label in labels.values() if label['Manual_Class_ID'] in selected}
         if not names:
@@ -238,6 +239,12 @@ def train_pixel_segmentation(project, dataset_ids, class_ids,
         for row in rows:
             rows_by_tile[row['Tile_Name']].append(row)
         source = dict(identity, manual_labels_signature=service.fingerprint(document), tiles=[])
+        locations = output / 'verification_masks' / 'object_locations.json'
+        index_digest = file_sha256(locations)
+        run = json.loads((output / 'measurement_run.json').read_bytes())
+        if run.get('object_locations_sha256', index_digest) != index_digest:
+            raise ValueError(tr('Pixel segmentation needs current measurements and reviewed exact masks.'))
+        verified_files[locations] = index_digest
         for number, name in enumerate(sorted(names), 1):
             service._check_cancel(cancelled)
             service._event(progress, 'pixel_segmentation', 'Sampling reviewed masks and candidate background',
@@ -251,8 +258,13 @@ def train_pixel_segmentation(project, dataset_ids, class_ids,
                 # nearby observed pixel would then get synthetic context.
                 continue
             objects = exact_objects(dataset, name, rows_by_tile[name])
+            for obj in objects:
+                entry = obj['entry']
+                if entry.get('mask_sha256', obj['mask_sha256']) != obj['mask_sha256']:
+                    raise ValueError(tr('Pixel segmentation needs current measurements and reviewed exact masks.'))
+                verified_files[dataset_path(locations.parent, entry['mask'])] = obj['mask_sha256']
             provenance['mask_hashes'] = {str(obj['entry']['object_id']): obj['mask_sha256'] for obj in objects}
-            provenance['location_manifest_sha256'] = file_sha256(output / 'verification_masks' / 'object_locations.json')
+            provenance['location_manifest_sha256'] = index_digest
             codes = _label_pixels(valid, objects, labels, selected)
             _collect_samples(gray, valid, codes, reservoirs, seen, rng, cancelled)
         datasets.append(source)
@@ -287,6 +299,11 @@ def train_pixel_segmentation(project, dataset_ids, class_ids,
              model_path, compress=3)
         metadata['model_sha256'] = file_sha256(model_path)
         atomic_json(staged / 'metadata.json', metadata)
+        # A long fit must not silently publish from an overwritten mask or index.
+        for file, expected in verified_files.items():
+            service._check_cancel(cancelled)
+            if file_sha256(file) != expected:
+                raise ValueError(tr('Pixel segmentation needs current measurements and reviewed exact masks.'))
         path = _publish(staged, root, 'Model', cancelled)
     return dict(status='completed', path=str(path / 'model.joblib'), metadata=str(path / 'metadata.json'))
 

@@ -16,7 +16,7 @@ from .input_safety import install_parameter_wheel_guard
 from .parameter_inputs import ParameterSpinBox, ParameterDoubleSpinBox
 from .source_options import calibration_mode
 from .calibration_text import UINT16_NOTICE
-from .i18n import tr, get_language, set_language, register_translations
+from .i18n import tr, set_language, register_translations
 from .help import attach_help, help_label
 from .channel_composite_dialog import ChannelCompositeDialog
 from .image_comparison import add_comparison
@@ -42,12 +42,12 @@ from .mask_measurement_tab import MeasurementTab
 from .soloimage import SoLoImage, open_layers, current_tile
 from .object_workspace import (ObjectWorkspace, MASKS, CLASSES, FEATURES, GALLERY,
                                OBJECTS, RESULTS, MODELS, row_key)
-from . import black_tile_text
+from . import black_tile_text as black_tile_text  # Register automatic tile exclusion messages.
 from .tile_edit import TileEditContext
 from .editor_sessions import EditorSession, confirm_tile, prepare_transition, retire_editors
 from .image_ruler import measurement_ruler_scale, tile_ruler_scale
 from .editor_preferences import read_factory_profile, read_profile, write_factory_profile, write_profile
-from .settings_dialog import SettingsDialog
+from .settings_dialog import SettingsDialog, help_settings
 from .button_colors import action_stylesheet, button_colors_enabled
 from .sam_prompt_style import AnnotationToolStyle
 from .database_dialog import DatabaseDialog
@@ -57,7 +57,25 @@ from .storage_names import readable_name, version_file, version_path
 from .pixel_segmentation_ui import PixelSegmentationDialog, overlay_legend
 from src.tile_edits import tile_artifact_path
 
+_STALE_RESULTS = ('Check the measurement CSV, annotations and active tiles. '
+                  'Restore the complete version or measure again.')
+
 _PREVIEW_TEXT = {
+    'Create a new dataset version?': ('Создать новую версию набора?', 'ליצור גרסה חדשה של המערך?'),
+    'Added IDs ({count}) — {ids}': ('Добавленные ID ({count}) — {ids}', 'מזהים שנוספו ({count}) — {ids}'),
+    'Removed IDs ({count}) — {ids}': ('Убранные ID ({count}) — {ids}', 'מזהים שהוסרו ({count}) — {ids}'),
+    'The active tile IDs differ from the previous import. Previously active tiles — {old}. Now active — {new}.': (
+        'Состав активных тайлов изменился со времени импорта. Раньше было активно тайлов — {old}. Сейчас — {new}.',
+        'מזהי האריחים הפעילים השתנו מאז הייבוא הקודם. מספר האריחים הפעילים הקודם היה {old}. כעת פעילים {new}.'),
+    'The previous import did not record the selection. Now active — {new}.': (
+        'При прошлом импорте отбор тайлов не был записан. Сейчас активно тайлов — {new}.',
+        'בחירת האריחים לא נשמרה בייבוא הקודם. כעת פעילים {new} אריחים.'),
+    'Import as a new version? The existing local copy and your edits will be kept.': (
+        'Импортировать как новую версию? Локальная копия и ваши правки сохранятся.',
+        'לייבא כגרסה חדשה? העותק המקומי הקיים והעריכות שלכם יישמרו.'),
+    _STALE_RESULTS: (
+        'Проверьте CSV измерений, разметку и активные тайлы. Восстановите версию целиком или повторите измерение.',
+        'בדקו את קובץ ה־CSV של המדידה, את הסימונים ואת האריחים הפעילים. שחזרו את הגרסה המלאה או מדדו שוב.'),
     'Preview tile': ('Просмотр тайла', 'תצוגה מקדימה של האריח'),
     'Saved pixels': ('Пиксели файла', 'פיקסלים מהקובץ'),
     'Automatic': ('Авто', 'אוטומטי'),
@@ -346,6 +364,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._editor_profile = read_profile(self.preferences)
         self._factory_profile = read_factory_profile(self.preferences)
         self._help_center = None
+        self._source_pixel_size = None
         self._settings_notice_dismissed = False
         self._saved_settings_snapshot = (dict(project.settings), calibration_mode(project))
         self._draft_settings = PipelineSettings.from_dict(project.settings).to_dict()
@@ -537,7 +556,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.soloimage.restore(state['image_tools'])
         if self._help_center is not None:
             self._help_center.retranslate(language)
-            self._help_center.refresh_settings(self.collect_settings())
+            self._help_center.refresh_settings(self._help_settings())
 
     def _language_changed(self, *_):
         language = self.language_combo.currentData()
@@ -950,10 +969,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.log.setLayoutDirection(ltr)
         self.exclude_specs.setLayoutDirection(ltr)
 
+    def _help_settings(self):
+        return help_settings(self.collect_settings(), self._calibration_mode, self._source_pixel_size)
+
     def show_help(self, key="getting_started"):
-        values = self.collect_settings()
-        if self._calibration_mode == 'auto':
-            values['pixel_size_um'] = self._settings_fields['pixel_size_um'].value() or None
+        values = self._help_settings()
         if self._help_center is None:
             self._help_center = HelpCenter(parent=self, current_settings=values, language=self.language)
         else:
@@ -1022,7 +1042,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._refresh_settings_validation()
             self._request_quick_preview()
             if self._help_center is not None:
-                self._help_center.refresh_settings(self.collect_settings())
+                self._help_center.refresh_settings(self._help_settings())
 
     def _setting_title(self, key):
         try:
@@ -1157,7 +1177,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._busy:
             return
         profile = read_profile(self.preferences)
-        dialog = SettingsDialog(self, self.collect_settings(), self._calibration_mode, profile, self._factory_profile)
+        dialog = SettingsDialog(self, self.collect_settings(), self._calibration_mode, profile, self._factory_profile,
+                                automatic_pixel_size=self._source_pixel_size)
         accepted = dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted
         draft, remember = dialog.result_values, dialog.personal.isChecked()
         save_factory = dialog.save_factory.isChecked()
@@ -1592,6 +1613,9 @@ class MainWindow(QtWidgets.QMainWindow):
         controls_layout.addWidget(self.tile_details)
         actions = QtWidgets.QHBoxLayout()
         self.exclude_specs = QtWidgets.QLineEdit()
+        self._exclusion_scope = None
+        self.exclude_specs.textChanged.connect(self._tile_ids_changed)
+        self.tile_list.itemSelectionChanged.connect(self._tile_selection_changed)
         self.exclude_specs.setPlaceholderText(tr("ID: 4, 12-18 · или выделите тайлы"))
         attach_help(self.exclude_specs, "tile_ids")
         actions.addWidget(self.exclude_specs, 1)
@@ -2554,9 +2578,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.plane_note.setText(tr('This image has one 2D plane. Slice/frame is not used (0).') if single else
             tr('Slice/frame selects one Z, time or image plane; it does not combine the stack.'))
         field = self._settings_fields['pixel_size_um']
+        calibration = (source or {}).get('calibration', {})
+        self._source_pixel_size = calibration.get('pixel_size_um') if calibration.get('status') == 'valid' else None
         if self._calibration_mode == 'auto':
-            calibration = (source or {}).get('calibration', {})
-            value = calibration.get('pixel_size_um') if calibration.get('status') == 'valid' else None
+            value = self._source_pixel_size
             field.blockSignals(True)
             precision = len(format(value or 0, '.12f').rstrip('0').partition('.')[2])
             field.setDecimals(max(6, precision))
@@ -2570,6 +2595,8 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             field.setReadOnly(bool(field.property('unrepresentableSetting')))
             self.calibration_note.setText(tr('Manual calibration applies to the processing batch. Set 0 to keep pixel units.'))
+        if self._help_center is not None:
+            self._help_center.refresh_settings(self._help_settings())
 
     def selected_source_ids(self):
         """Return the checked processing batch independently of the preview selector."""
@@ -2696,6 +2723,43 @@ class MainWindow(QtWidgets.QMainWindow):
         if path:
             self.start_job("connect", dataset_path=path)
 
+    def _confirm_changed_selection(self, summary):
+        old = summary.get('previous_active_count')
+        new = summary['active_count']
+        details = (tr('The previous import did not record the selection. Now active — {new}.', new=new)
+                   if old is None else tr(
+                       'The active tile IDs differ from the previous import. Previously active tiles — {old}. Now active — {new}.',
+                       old=old, new=new))
+        for key, label in (('added', 'Added IDs ({count}) — {ids}'), ('removed', 'Removed IDs ({count}) — {ids}')):
+            ids = summary.get(key + '_ids', [])
+            if ids:
+                count = summary[key + '_count']
+                listed = ', '.join(map(str, ids)) + ('…' if count > len(ids) else '')
+                details += '\n' + tr(label, count=count, ids=listed)
+        question = QtWidgets.QMessageBox(self)
+        question.setWindowTitle(tr('Create a new dataset version?'))
+        question.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        question.setText(details + '\n' + summary['dataset_path'])
+        question.setInformativeText(tr(
+            'Import as a new version? The existing local copy and your edits will be kept.'))
+        buttons = QtWidgets.QMessageBox.StandardButton
+        question.setStandardButtons(buttons.Yes | buttons.No)
+        question.setDefaultButton(buttons.No)
+        question.button(buttons.Yes).setText(tr('Yes'))
+        question.button(buttons.No).setText(tr('No'))
+        # Defer automatic tile scans while the modal dialog processes events.
+        self._transitioning = True
+        try:
+            answer = question.exec()
+        finally:
+            self._transitioning = False
+            question.deleteLater()
+        if answer == buttons.Yes:
+            self.start_job('connect', dataset_path=summary['dataset_path'], check_selection=True,
+                           selection_token=summary['selection_token'])
+        elif self.sidebar.currentRow() == 2:
+            QtCore.QTimer.singleShot(0, self._check_black_tiles_automatically)
+
     def _dataset_changed(self, selected_index=None, *, preserve_overview=False):
         if self._refreshing:
             return
@@ -2706,6 +2770,10 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.dataset_combo.setCurrentIndex(self.dataset_combo.findData(previous_id))
             return
         self.project.active_dataset_id = dataset["id"] if dataset else None
+        scope = (self.project.path, self.project.active_dataset_id)
+        if scope != self._exclusion_scope:
+            self.exclude_specs.clear()
+            self._exclusion_scope = scope
         self.dataset_actions.sync()
         details = self.dataset_combo.currentData(QtCore.Qt.ItemDataRole.ToolTipRole)
         self.dataset_combo.setToolTip(details or self.dataset_combo.whatsThis())
@@ -3066,6 +3134,15 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.tile_list.scrollToItem(item)
                 break
 
+    def _tile_ids_changed(self, text):
+        if text.strip():
+            self.tile_list.clearSelection()
+            self.tile_list.setCurrentItem(None)
+
+    def _tile_selection_changed(self):
+        if self.tile_list.selectedItems():
+            self.exclude_specs.clear()
+
     def change_exclusion(self, excluded):
         dataset = self._require_dataset()
         if dataset is None:
@@ -3109,7 +3186,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _check_black_tiles_automatically(self):
         dataset = self.selected_dataset()
-        if (not self.isVisible() or self.process is not None or self._archiving or self.sidebar.currentRow() != 2 or not dataset
+        if (not self.isVisible() or self.process is not None or self._archiving or self._transitioning
+                or self.sidebar.currentRow() != 2 or not dataset
                 or self._dataset_error or dataset['id'] in self._black_scan_attempts):
             return
         base = Path(dataset.get('path','')).resolve()
@@ -3225,7 +3303,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if not csv_path or not Path(csv_path).is_file():
             self.results_table.clear()
             if dataset and dataset.get("results_dir"):
-                self.results_summary.setText(tr("Результаты требуют пересчёта: разметка или состав тайлов изменились"))
+                self.results_summary.setText(tr(_STALE_RESULTS))
             else:
                 self.results_summary.setText(tr("Признаки ещё не рассчитаны") if dataset else tr("Выберите набор для просмотра результатов"))
             self._sync_segmentation_and_analysis(preferred_tile)
@@ -3233,7 +3311,7 @@ class MainWindow(QtWidgets.QMainWindow):
         status = self.service.measurement_status(dataset)
         if status == 'stale':
             self.results_table.clear()
-            self.results_summary.setText(tr("Результаты требуют пересчёта: разметка или состав тайлов изменились"))
+            self.results_summary.setText(tr(_STALE_RESULTS))
             self._sync_segmentation_and_analysis(preferred_tile)
             return
         try:
@@ -3243,7 +3321,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.results_summary.setText(notice)
                 self._sync_segmentation_and_analysis(preferred_tile, history_notice=notice)
                 return
-            self.results_table.load_csv(csv_path)
+            self.results_table.load_measurement(dataset)
             self.object_gallery.set_rows(self.results_table.rows, dataset)
             self.refresh_manual_labels(current=True)
             if select_first and self.object_gallery.visible_rows:
@@ -3257,8 +3335,8 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception as exc:
             self.results_table.clear()
             self.object_gallery.set_rows([], None)
-            self._sync_segmentation_and_analysis(preferred_tile)
             self.results_summary.setText(tr("Не удалось открыть CSV: ") + str(exc))
+            self._sync_segmentation_and_analysis(preferred_tile)
             if not quiet:
                 self._error(exc)
 
@@ -3536,7 +3614,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.classifier.set_enabled_current(False)
             return
         try:
-            report = self.service.get_object_labels(dataset, current=current)
+            report = self.service.get_object_labels(dataset, current=current, project=self.project)
             self._manual_report = report
             self.results_table.set_manual_labels(report)
             self.object_gallery.set_manual_labels(report)
@@ -3593,7 +3671,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 row["Tile_Name"], row["Object_ID"], class_key, compact=True)
             report = self._manual_report
             if report.get('measurement_reference') != delta['measurement_reference'] or 'labels' not in report:
-                report = self.service.get_object_labels(dataset)
+                report = self.service.get_object_labels(dataset, project=self.project)
             labels = report['labels']
             key, label = delta['object_key'], delta['label']
             if label:
@@ -3804,6 +3882,8 @@ class MainWindow(QtWidgets.QMainWindow):
         dialog.open()
 
     def build_request(self, action, **kwargs):
+        if action == 'connect':
+            kwargs['check_selection'] = True
         return {"project_path": str(self.project.path), "action": action, "language": self.language,
                 **kwargs, "expected_revision": self.project.require_current()}
 
@@ -4204,6 +4284,8 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             previous_dataset = self.selected_dataset()
             saved = self._read_worker_project(result)
+            if saved.recover_interrupted():
+                self._log(tr('The previous process did not finish. Restart the incomplete stage.'))
             # Even identical bytes do not transfer authority to retained references.
             self.project.block_writes()
             self.project = saved
@@ -4234,7 +4316,10 @@ class MainWindow(QtWidgets.QMainWindow):
                     self._load_processing_settings(values, mode)
                     self._manual_calibration = manual
                     self._job_settings_draft = None
-            if succeeded and self._job_action == "preview":
+            if succeeded and self._job_action == 'connect' and summary.get('confirm_changed_selection'):
+                if not self._close_requested:
+                    self._confirm_changed_selection(summary)
+            elif succeeded and self._job_action == "preview":
                 self._show_preparation_previews(result)
                 requested, self._native_preview_request = self._native_preview_request, None
                 if requested and requested[0] == self._preview_source_id:

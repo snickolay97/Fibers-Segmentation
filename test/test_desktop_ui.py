@@ -75,6 +75,8 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(self.window.sidebar.count(), self.window.pages.count())
         self.assertIs(self.window.pages.widget(4), self.window.analytics)
         self.assertIs(self.window.pages.widget(5), self.window.model_evaluation)
+        self.assertIsInstance(self.window.results_table, CsvTable)
+        self.assertIsInstance(self.window.object_view, ImageViewer)
         self.assertEqual(self.window.source_table.rowCount(), 0)
         self.assertEqual(self.window.dataset_combo.count(), 0)
         self.assertIn("Выберите набор", self.window.results_summary.text())

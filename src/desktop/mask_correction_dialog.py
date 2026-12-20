@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 
-from . import mask_correction_text
+from . import mask_correction_text as mask_correction_text  # Register the mask editing controls.
 from .editor_tools import install_tool_shortcuts, tool_label
 from .help import attach_help, help_label, install_image_help
 from .i18n import tr, get_language

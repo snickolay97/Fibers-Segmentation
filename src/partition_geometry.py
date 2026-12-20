@@ -1,5 +1,6 @@
 """Exact partition geometry shared by slicing and overview reconstruction."""
 import json
+import os
 import re
 import struct
 import tempfile
@@ -7,17 +8,36 @@ from pathlib import Path
 import cv2
 import numpy as np
 from src.desktop.i18n import register_translations, tr
+from src.desktop.storage_names import filesystem_path
 
 
 _MISSING_FOLDER = 'Dataset folder is missing. Restore the complete dataset to {path}.'
 _MISSING_COORDS = 'Tile coordinates are missing. Expected {path}. Restore the complete dataset folder.'
 _MULTIPLE_COORDS = 'Found {count} tile coordinate files in {path} ({names}). Restore the folder from a copy with one matching manifest.'
+_OVERLAP = 'Overlapping valid masks at tile {tile}. Restore the original tile coordinates and masks.'
+_GAP = 'Valid masks leave uncovered source pixels.'
+_BAD_MASK = 'Unreadable or nonbinary valid mask: {path}'
+_BAD_COUNT = 'The number of owned pixels differs from valid_pixels for {path}.'
+_BAD_IMAGE = 'Unreadable native or model image, or nonzero pixels outside ownership: {path}'
+_BAD_RENDER = 'Model does not match native transform: {path}'
 
 register_translations({
+    _OVERLAP: 'Маски принадлежности пересекаются на тайле {tile}. Восстановите исходные координаты и маски тайлов.',
+    _GAP: 'Часть пикселей исходника не принадлежит ни одному тайлу.',
+    _BAD_MASK: 'Маска принадлежности недоступна или не является двоичной. Файл {path}',
+    _BAD_COUNT: 'Число пикселей маски {path} не совпадает с valid_pixels.',
+    _BAD_IMAGE: 'Не удалось прочитать native или модельное изображение, либо за пределами маски есть ненулевые пиксели. Файл {path}',
+    _BAD_RENDER: 'Модельное изображение не соответствует преобразованию native-тайла. Файл {path}',
     _MISSING_FOLDER: 'Папка набора отсутствует. Восстановите полный набор по адресу {path}.',
     _MISSING_COORDS: 'Отсутствует файл координат тайлов. Ожидаемый путь: {path}. Восстановите папку набора целиком.',
     _MULTIPLE_COORDS: 'В {path} найдено несколько файлов координат тайлов ({count}): {names}. Восстановите папку из копии с одним манифестом этого набора.',
 }, hebrew={
+    _OVERLAP: 'יש חפיפה בין מסכות השיוך באריח {tile}. שחזרו את הקואורדינטות והמסכות המקוריות.',
+    _GAP: 'חלק מהפיקסלים במקור אינם משויכים לאף אריח.',
+    _BAD_MASK: 'מסכת השיוך אינה קריאה או אינה בינרית. קובץ {path}',
+    _BAD_COUNT: 'מספר הפיקסלים במסכה {path} אינו תואם לערך valid_pixels.',
+    _BAD_IMAGE: 'לא ניתן לקרוא את תמונת המקור או המודל, או שיש ערכים שאינם אפס מחוץ למסכה. קובץ {path}',
+    _BAD_RENDER: 'תמונת המודל אינה תואמת להתמרה של האריח המקורי. קובץ {path}',
     _MISSING_FOLDER: 'תיקיית המערך חסרה. שחזרו את המערך המלא אל {path}.',
     _MISSING_COORDS: 'קובץ קואורדינטות האריחים חסר. הנתיב הצפוי הוא {path}. שחזרו את תיקיית המערך בשלמותה.',
     _MULTIPLE_COORDS: 'נמצאו {count} קובצי קואורדינטות אריחים בתיקייה {path} ({names}). שחזרו את התיקייה מעותק עם קובץ קואורדינטות יחיד המתאים למערך.',
@@ -26,10 +46,10 @@ register_translations({
 
 def read_tile_image(path, flags):
     """Keep Windows filenames out of OpenCV's narrow-character file API."""
-    if str(path).isascii():
+    if os.name != 'nt' and str(path).isascii():
         return cv2.imread(str(path), flags)
     try:
-        data = np.fromfile(path, np.uint8)
+        data = np.frombuffer(filesystem_path(path).read_bytes(), np.uint8)
     except OSError:
         return None
     return cv2.imdecode(data, flags) if data.size else None
@@ -37,10 +57,10 @@ def read_tile_image(path, flags):
 
 def checked_imwrite(path, image):
     """Raise on an unsuccessful OpenCV write so the caller can abort publication."""
-    if not str(path).isascii():
+    if os.name == 'nt' or not str(path).isascii():
         ok, data = cv2.imencode(Path(path).suffix, image)
         if ok:
-            data.tofile(path)
+            filesystem_path(path).write_bytes(memoryview(data))
             return
     elif cv2.imwrite(str(path), image):
         return
@@ -121,6 +141,10 @@ def render_overview(raw, owners, records, target_dim):
     scale = min(1.0, float(target_dim) / max(h, w))
     size = (max(1, int(round(w * scale))), max(1, int(round(h * scale))))
     canvas = cv2.resize(raw, size, interpolation=cv2.INTER_AREA)
+    if canvas.dtype == np.uint16:
+        # The annotation palette and display decoder use RGB8. Keep the saved
+        # native tiles untouched and convert the resized display copy only.
+        canvas = (canvas >> 8).astype(np.uint8)
     if canvas.ndim == 2:
         canvas = cv2.cvtColor(canvas, cv2.COLOR_GRAY2BGR)
     # OpenCV does not resize int32 labels. Exact nearest-neighbour index lookup
@@ -179,10 +203,10 @@ def dataset_path(base_dir, relative_path):
 
 def png_shape(path):
     """Read the PNG dimensions without decoding a potentially enormous crop."""
-    path = Path(path)
-    if not path.is_file():
+    file = filesystem_path(path)
+    if not file.is_file():
         raise ValueError('Missing PNG: {}'.format(path))
-    with path.open('rb') as handle:
+    with file.open('rb') as handle:
         header = handle.read(24)
     if len(header) != 24 or header[:8] != b'\x89PNG\r\n\x1a\n' or header[12:16] != b'IHDR':
         raise ValueError('Invalid PNG header: {}'.format(path))
@@ -211,6 +235,17 @@ def find_dataset_manifest(base_dir):
             names += ', …'
         raise ValueError(tr(_MULTIPLE_COORDS, count=len(candidates), path=overview, names=names))
     return dataset_path(base, candidates[0].relative_to(base).as_posix())
+
+
+def validate_first_revision(base_dir, *, manifest=None):
+    """Check the full partition before trusting an unsealed v3 input.
+
+    Modern preparations have a separate revision file. The caller must still
+    verify its digest before copying or measuring a sealed dataset.
+    """
+    from src.desktop.dataset_identity import REVISION_FILE
+    unsealed = not dataset_path(base_dir, REVISION_FILE).is_file()
+    return validate_dataset(base_dir, manifest, require_v3=True, check_pixels=unsealed)
 
 
 def validate_dataset(base_dir, manifest=None, require_v3=True, check_pixels=False):
@@ -312,14 +347,14 @@ def validate_dataset(base_dir, manifest=None, require_v3=True, check_pixels=Fals
                     x1, y1, x2, y2 = [rec[k] for k in ('x1','y1','x2','y2')]
                     mask = read_tile_image(dataset_path(base, rec['valid_mask']), cv2.IMREAD_UNCHANGED)
                     if mask is None or mask.ndim != 2 or np.any((mask != 0) & (mask != 255)):
-                        raise ValueError('Unreadable or nonbinary valid mask: {}'.format(rec['valid_mask']))
+                        raise ValueError(tr(_BAD_MASK, path=rec['valid_mask']))
                     valid = mask > 0
                     if int(valid.sum()) != rec['valid_pixels']:
-                        raise ValueError('valid_pixels mismatch: {}'.format(rec['valid_mask']))
+                        raise ValueError(tr(_BAD_COUNT, path=rec['valid_mask']))
                     view = owners[y1:y2, x1:x2]
                     if np.any(view[valid]):
                         del view
-                        raise ValueError('Overlapping valid masks')
+                        raise ValueError(tr(_OVERLAP, tile=rec['id']))
                     view[valid] = 1
                     del view
                     if version == 3:
@@ -329,14 +364,14 @@ def validate_dataset(base_dir, manifest=None, require_v3=True, check_pixels=Fals
                             model_path = dataset_path(base, 'excluded_tiles/'+rec['filename'])
                         model = read_tile_image(model_path, cv2.IMREAD_UNCHANGED)
                         if native is None or model is None or np.any(native[~valid]):
-                            raise ValueError('Corrupt native/model or nonzero outside ownership: {}'.format(rec['filename']))
+                            raise ValueError(tr(_BAD_IMAGE, path=rec['filename']))
                         if not np.array_equal(fixed_canvas(native, rec['transform']), model):
-                            raise ValueError('Model does not match native transform: {}'.format(rec['filename']))
+                            raise ValueError(tr(_BAD_RENDER, path=rec['filename']))
                         del native, model
                     del mask, valid
                 for y in range(0,h,256):
                     if np.any(owners[y:y+256] != 1):
-                        raise ValueError('Valid masks leave uncovered source pixels')
+                        raise ValueError(tr(_GAP))
             finally:
                 owners.flush()
                 owners._mmap.close()
@@ -362,5 +397,5 @@ def restore_ownership(base_dir, manifest, owners, active_ids=None):
         view = owners[y1:y2, x1:x2]
         valid = mask > 0
         if np.any(view[valid]):
-            raise ValueError('Overlapping valid masks')
+            raise ValueError(tr(_OVERLAP, tile=rec['id']))
         view[valid] = rec['id']

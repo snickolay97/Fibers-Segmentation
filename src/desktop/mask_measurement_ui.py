@@ -4,7 +4,7 @@ from datetime import datetime
 import math
 
 from src.mask_metrics import METRIC_FIELDS, METHODS
-from . import mask_measurement_inputs  # Register canonical per-row reasons in all UI languages.
+from . import mask_measurement_inputs as mask_measurement_inputs  # Register canonical per-row reasons in all UI languages.
 from .help import help_label, image_help_button, install_image_help
 from .i18n import get_language, register_translations, tr
 from .mask_measurements import filter_reasons
@@ -246,11 +246,11 @@ class _MeasurementTable(QtCore.QAbstractTableModel):
         self.keys = ('Tile_Name', 'Object_ID', 'status', 'reason', *fields)
         self.endResetModel()
 
-    def rowCount(self, parent=QtCore.QModelIndex()):
-        return 0 if parent.isValid() else len(self.rows)
+    def rowCount(self, parent=None):
+        return 0 if parent is not None and parent.isValid() else len(self.rows)
 
-    def columnCount(self, parent=QtCore.QModelIndex()):
-        return 0 if parent.isValid() else len(self.keys)
+    def columnCount(self, parent=None):
+        return 0 if parent is not None and parent.isValid() else len(self.keys)
 
     def headerData(self, section, orientation, role=QtCore.Qt.ItemDataRole.DisplayRole):
         if orientation == QtCore.Qt.Orientation.Horizontal and 0 <= section < len(self.keys):

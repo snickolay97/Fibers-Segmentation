@@ -1,5 +1,4 @@
 """Invalid user edits must remain recoverable without damaging a project."""
-import json
 import os
 from pathlib import Path
 import tempfile

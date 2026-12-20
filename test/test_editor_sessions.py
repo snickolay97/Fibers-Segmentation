@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import sys
-import tempfile
 import threading
 import time
 import traceback
@@ -17,6 +16,7 @@ import cv2
 import numpy as np
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+from tools.test_workspace import TemporaryWorkspace
 from src.app_settings import PipelineSettings
 from src.block2_slicer import SmartSlicer
 from src.desktop import service, tile_edit
@@ -40,7 +40,7 @@ class EditorSessionTests(unittest.TestCase):
     def setUp(self):
         self.old_language = get_language()
         self.addCleanup(set_language, self.old_language)
-        self.temp = tempfile.TemporaryDirectory()
+        self.temp = TemporaryWorkspace()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.a, self.b = self.make('a'), self.make('b')

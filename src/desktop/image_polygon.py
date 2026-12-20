@@ -3,10 +3,12 @@
 import math
 import hashlib
 import json
+import tempfile
 from pathlib import Path
 from collections import deque
 
 from .i18n import register_translations, tr
+from .export_safety import publish_new, require_new_export
 from .image_controls import choose_line_color, choose_line_width, describe, tool_icon, editor_cursor_preference, measurement_cursor_menu
 from .qt import QtCore, QtGui, QtWidgets, Signal
 
@@ -314,6 +316,11 @@ class ImagePolygon(QtCore.QObject):
 
     def save_to_file(self, filename):
         """Export an editable measurement overlay; coordinates use full image pixels."""
+        owner = self.viewer
+        while owner is not None and not hasattr(owner, 'project'):
+            owner = owner.parentWidget()
+        project = getattr(owner, 'project', None)
+        destination = require_new_export(filename, project=project, extension='json')
         if len(self.points) < 2 or not self.ready():
             raise ValueError('A contour needs at least two points')
         rect = self.viewer._pixmap_item.boundingRect()
@@ -335,10 +342,11 @@ class ImagePolygon(QtCore.QObject):
             payload['measurements'].update(length_um=length * pixel_um,
                                            area_um2=area * pixel_um ** 2 if area is not None else None,
                                            equivalent_diameter_um=diameter * pixel_um if diameter is not None else None)
-        destination = Path(filename)
-        if self.viewer.filename and destination.resolve() == Path(self.viewer.filename).resolve():
-            raise ValueError('Cannot overwrite the image')
-        destination.write_text(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False), encoding='utf-8')
+        with tempfile.TemporaryDirectory(prefix='.contour_', dir=destination.parent) as temporary:
+            staged = Path(temporary) / 'contour.json'
+            staged.write_text(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False), encoding='utf-8')
+            require_new_export(destination, project=project, extension='json')
+            publish_new(staged, destination, project=project)
 
     def load_from_file(self, filename):
         """Validate a saved overlay completely before replacing the current contour."""
@@ -372,13 +380,14 @@ class ImagePolygon(QtCore.QObject):
 
     def save_dialog(self, parent):
         path, _ = QtWidgets.QFileDialog.getSaveFileName(parent, tr('Save contour…', language=self.viewer.language),
-                    'contour.json', tr('Measurement contour (*.json)', language=self.viewer.language))
+                    'contour.json', tr('Measurement contour (*.json)', language=self.viewer.language),
+                    options=QtWidgets.QFileDialog.Option.DontConfirmOverwrite)
         if path:
             try:
                 self.save_to_file(path if Path(path).suffix else path + '.json')
-            except (OSError, ValueError, TypeError):
+            except (OSError, ValueError, TypeError) as error:
                 QtWidgets.QMessageBox.warning(parent, tr('Save contour…', language=self.viewer.language),
-                                             tr('Could not save contour.', language=self.viewer.language))
+                                             tr('Could not save contour.', language=self.viewer.language) + '\n' + str(error))
 
     def load_dialog(self, parent):
         path, _ = QtWidgets.QFileDialog.getOpenFileName(parent, tr('Load contour…', language=self.viewer.language),
@@ -686,7 +695,6 @@ class ImagePolygon(QtCore.QObject):
 
 class _PolygonButton(QtWidgets.QToolButton):
     def __init__(self, polygon, parent):
-        self._icons_ready = False
         super().__init__(parent)
         self.polygon = polygon
         self.setObjectName('imageContour')
@@ -714,6 +722,8 @@ class _PolygonButton(QtWidgets.QToolButton):
             action.setIconVisibleInMenu(True)
             self.actions_by_key[key] = action
         self.setMenu(menu)
+        # Refresh menu glyphs at display time. Palette changes can be delivered
+        # while Qt is polishing or destroying a different widget hierarchy.
         menu.aboutToShow.connect(self._sync_icons)
         fill_action = menu.addAction(tr('Fill enclosed area', language=polygon.viewer.language))
         fill_action.setCheckable(True)
@@ -722,7 +732,6 @@ class _PolygonButton(QtWidgets.QToolButton):
         measurement_cursor_menu(self, polygon)
         self.toggled.connect(polygon.set_active)
         polygon.changed.connect(self._sync)
-        self._icons_ready = True
         self._sync_icons()
         self._sync()
 
@@ -733,14 +742,6 @@ class _PolygonButton(QtWidgets.QToolButton):
                           ('Displayed outline width…', 'levels'), ('Restore outline colors', 'undo'),
                           ('Save contour…', 'save'), ('Load contour…', 'open'), ('Fill enclosed area', 'contour')):
             self.actions_by_key[key].setIcon(tool_icon(self, icon))
-
-    def changeEvent(self, event):
-        super().changeEvent(event)
-        # Qt can deliver style events while its constructor or deferred
-        # destruction is running, before the Python action catalog exists.
-        if (getattr(self, '_icons_ready', False)
-                and event.type() in (QtCore.QEvent.Type.PaletteChange, QtCore.QEvent.Type.StyleChange)):
-            self._sync_icons()
 
     def event(self, event):
         if (event.type() in (QtCore.QEvent.Type.ShortcutOverride, QtCore.QEvent.Type.KeyPress)

@@ -1,6 +1,5 @@
 """Renaming folders preserves measured objects and rolls back failed moves."""
 import importlib
-import json
 import os
 from pathlib import Path
 import unittest

@@ -2,7 +2,6 @@
 from contextlib import contextmanager
 import math
 from numbers import Integral
-from xml.etree import ElementTree as ET
 
 import numpy as np
 import tifffile
@@ -10,6 +9,7 @@ import tifffile
 from src.channel_composite import MAX_COMPRESSED_BYTES
 from src.image_io import _close_mapping, inspect_tiff, open_tiff_array, tiff_plane
 from src.mask_metrics import METRIC_FIELDS, mask_metrics
+from src.ome_metadata import read_ome
 from src.roi_geometry import line_profile, raster
 from src.tiff_calibration import _UM
 from src.tile_edits import file_sha256
@@ -70,10 +70,9 @@ def _position(attrs, axis):
     return unit, value
 
 
-def _plane_positions(xml, info, plane, channels):
-    if not xml:
+def _plane_positions(root, info, plane, channels):
+    if root is None:
         return {}
-    root = ET.fromstring(xml)
     if not root.tag.startswith(('{http://www.openmicroscopy.org/Schemas/OME/',
                                 '{https://www.openmicroscopy.org/Schemas/OME/')):
         raise ValueError('Unsupported OME namespace')
@@ -103,6 +102,7 @@ def _check_grid(path, info, plane, channels):
         # All samples of a raster pixel share one grid without OME positions.
         return {0}, {}
     with tifffile.TiffFile(path, _multifile=False) as tif:
+        root = read_ome(tif)
         series, = tif.series
         if series.axes != info['axes'] or list(series.shape) != info['shape']:
             raise ValueError('Different series')
@@ -126,14 +126,14 @@ def _check_grid(path, info, plane, channels):
                 raise ValueError('Incompatible page grid')
         # RGB samples share their acquisition plane in OME.
         logical = {0} if 'S' in info['axes'] else channels
-        positions = _plane_positions(tif.ome_metadata, info, plane, logical)
+        positions = _plane_positions(root, info, plane, logical)
     return logical, positions
 
 
 def _alignment(path, info, plane, channels, confirmed):
     try:
         logical, positions = _check_grid(path, info, plane, channels)
-    except (ValueError, TypeError, IndexError, KeyError, ET.ParseError) as error:
+    except (ValueError, TypeError, IndexError, KeyError) as error:
         raise ValueError(tr(_GRID)) from error
     if len(channels) == 1:
         return 'single_channel'

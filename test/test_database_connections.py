@@ -22,9 +22,9 @@ class DatabaseConnectionTests(unittest.TestCase):
                     store.path.write_bytes(damaged)
                     opened = []
 
-                    def capture_connection(*args, **kwargs):
+                    def capture_connection(*args, connections=opened, **kwargs):
                         connection = real_connect(*args, **kwargs)
-                        opened.append(connection)
+                        connections.append(connection)
                         return connection
 
                     try:
