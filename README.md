@@ -573,3 +573,5 @@ Install the optional training environment once from the application directory. C
 ```
 
 **Validation comparison** evaluates the candidate and its fixed pretrained base on the same held-out sources and simulated clicks. Inspect Dice, IoU, boundary F1 (two native pixels by default), and performance on thin ends, holes and contacts. Open the final test only for a declared final comparison. Activation and rollback are explicit actions. Project outputs are versioned under `models/segmentation/`. Software verification used synthetic data on the GPU and in the editor.
+
+[SoLoData Studio](https://github.com/snickolay97/SoLoData-Studio) is a standalone offline editor for neural networks and dataflow graphs. Access to its private repository requires an invitation.
