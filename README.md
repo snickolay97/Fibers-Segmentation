@@ -1,8 +1,10 @@
-# SoLoData 0.2.1
+# SoLoData 0.2.2
 
 [Start](#start) · [Workflow](#workflow) · [Backups](#project-database-and-backups) · [Models](#models) · [Verification](#verification) · [Русский](README_RU.md)
 
 ## Windows updates
+
+For an existing 0.2.1 installation, back up projects, close SoLoData and run **SoLoData-Update-0.2.2-x64.exe** under the same Windows account. This offline update reuses the installed runtime.
 
 Close SoLoData, back up your projects and run the **full 0.2.1 installer** under the same Windows account to upgrade from 0.2.0 or earlier. The new Python and SAM libraries need a separate runtime. Select CUDA in the full installer for GPU support. Projects, preferences and downloaded weights stay in place.
 
