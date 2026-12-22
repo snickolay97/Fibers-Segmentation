@@ -21,6 +21,21 @@ class FiberSectionsTests(unittest.TestCase):
         return analyze_axis(kwargs.pop('mask', self.mask), kwargs.pop('points', self.points),
                             image=kwargs.pop('image', self.image), **kwargs)
 
+    def test_area_width_and_fiber_ar_use_matching_units_even_without_sections(self):
+        summary, _, strip = self.run_axis(radius=1, pixel_size_xy_um=(.4, .7), geometry_only=True)
+        self.assertIsNone(strip)
+        self.assertIsNone(summary['median_px'])
+        self.assertEqual(summary['mask_area_px2'], 175)
+        self.assertAlmostEqual(summary['mask_area_um2'], 49)
+        self.assertAlmostEqual(summary['mean_width_px'], 175 / 32)
+        self.assertAlmostEqual(summary['mean_width_um'], 49 / 12.8)
+        self.assertAlmostEqual(summary['fiber_ar_px'], 32**2 / 175)
+        self.assertAlmostEqual(summary['fiber_ar_um'], 12.8**2 / 49)
+        unscaled, _, _ = self.run_axis()
+        self.assertIsNone(unscaled['mean_width_um'])
+        self.assertIsNone(unscaled['fiber_ar_um'])
+        self.assertEqual(unscaled['fiber_ar_px'], summary['fiber_ar_px'])
+
     def test_odd_width_native_intervals_and_distinct_distance_estimate(self):
         summary, sections, strip = self.run_axis(step=2, radius=12, pixel_size_xy_um=(.4, .7))
         self.assertEqual((summary['accepted'], summary['total']), (17, 17))

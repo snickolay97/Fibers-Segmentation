@@ -22,17 +22,19 @@ from .storage_names import (filesystem_path, next_measurement_path, readable_nam
 from .source_options import imported_options, measurement_matches_preparation, source_options
 from .dataset_identity import active_tile_ids, dataset_matches, dataset_revision, file_sha256, published_revision_matches
 from .identity_text import TILES_CHANGED, UNVERIFIED_LABELS
-from .export_safety import publish_new
+from .export_safety import in_synthetic_store, publish_new
 from .file_revision import file_revision
 from .project_ownership import can_reuse_dataset, require_current, require_owned_dataset, require_owned_path
 
 INVALID_STILL = 'Cannot read {name}. Choose a valid single-frame PNG, JPEG, BMP or WebP image.'
+SYNTHETIC_SOURCE = 'Synthetic data cannot be imported as an experimental source. Select an original image.'
 CSV_CHANGED = 'The CSV does not match this measurement. Restore the complete version or measure again.'
 
 HISTORICAL_TABLE = ('Read-only table. The local Otsu version is unverified. '
                     'Measure again before using these results and review the classes.')
 
 register_translations({
+    SYNTHETIC_SOURCE: 'Синтетические данные нельзя импортировать как экспериментальный источник. Выберите исходное изображение.',
     CSV_CHANGED: 'CSV не соответствует измерению. Восстановите версию целиком или повторите измерение.',
     INVALID_STILL: 'Не удалось прочитать {name}. Выберите исправное однокадровое изображение PNG, JPEG, BMP или WebP.',
     HISTORICAL_TABLE: ('Таблица только для чтения. Версия локального Otsu не подтверждена. '
@@ -44,6 +46,7 @@ register_translations({
         'Сохранённый предпросмотр больше не соответствует этому TIFF. Рассчитайте предпросмотр для выбранного TIFF заново.',
     'Select a supported display resolution.': 'Выберите доступное разрешение просмотра.',
 }, hebrew={
+    SYNTHETIC_SOURCE: 'אין לייבא נתונים סינתטיים כמקור ניסויי. בחרו תמונה מקורית.',
     CSV_CHANGED: 'קובץ ה־CSV אינו תואם למדידה. שחזרו את הגרסה המלאה או מדדו שוב.',
     INVALID_STILL: 'לא ניתן לקרוא את {name}. בחרו תמונה תקינה בעלת מסגרת אחת מסוג PNG, JPEG, BMP או WebP.',
     HISTORICAL_TABLE: ('הטבלה לקריאה בלבד. גרסת Otsu המקומי לא אומתה. '
@@ -106,6 +109,8 @@ def add_sources(project, paths, progress=None, cancelled=None):
         for index, path in enumerate(paths):
             _check_cancel(cancelled)
             source = Path(path).resolve()
+            if in_synthetic_store(source):
+                raise ValueError(tr(SYNTHETIC_SOURCE))
             signature = _source_revision(source)
             if any(_same_import(s, source, signature) for s in project.sources):
                 continue
@@ -118,7 +123,8 @@ def add_sources(project, paths, progress=None, cancelled=None):
             target = unused_file(parent, name, reserved)
             _event(progress, 'sources', tr('Copying source into project: {name}', name=source.name),
                    current=index, total=len(paths))
-            with tempfile.TemporaryDirectory(prefix='.import_', dir=parent) as temporary:
+            # Staging can exceed MAX_PATH even when the final source path fits.
+            with tempfile.TemporaryDirectory(prefix='.import_', dir=filesystem_path(parent)) as temporary:
                 staged = Path(temporary) / 'source'
                 staged.mkdir()
                 _copy_file(source, staged / source.name, cancelled=cancelled)
@@ -133,6 +139,8 @@ def add_sources(project, paths, progress=None, cancelled=None):
                     _check_cancel(cancelled)
                 else:
                     info = inspect_tiff(staged / source.name)
+                    if info.get('solodata_synthetic'):
+                        raise ValueError(tr(SYNTHETIC_SOURCE))
                 if file_sha256(staged / source.name) != signature['sha256'] or _source_revision(source) != signature:
                     raise ValueError(tr('The source changed during import. Import it again.'))
                 require_current(project)

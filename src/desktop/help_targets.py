@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import Callable
 
+from . import training_controls as training_controls  # Register manual editor captions before opening it.
 from .i18n import register_translations, tr
 from .parameter_reference import parameter_entry
 from .qt import QtCore, QtWidgets
@@ -28,6 +29,9 @@ _FIELDS = (
     'min_corridor_width', 'save_raw_tiles', 'enable_animations', 'save_coverage_masks',
 )
 _TEXT = {
+    'Open Fiber… and choose Show steps inside the window.': (
+        'Откройте «Волокно…» и нажмите «Показать шаги» в этом окне.',
+        'פתחו סיב… ובחרו בהצגת השלבים בתוך החלון.'),
     'Open “{title}”.': ('Откройте «{title}».', 'פתחו את ״{title}״.'),
     'Locate “{title}”.': ('Найдите «{title}».', 'אתרו את ״{title}״.'),
     'Review “{title}”.': ('Проверьте «{title}».', 'בדקו את ״{title}״.'),
@@ -74,6 +78,9 @@ TARGETS = {
     'combine_channels': Target(1, lambda w: w.combine_channels_button, 'Combine channels…'),
     'prepare': _button(1, 'Подготовить выбранные снимки'),
     'tile_list': Target(2, lambda w: w.tile_list, 'Tile list'),
+    'tile_filter': Target(2, lambda w: w.tile_filter, 'Исключённые'),
+    'tile_restore': _button(2, 'Вернуть'),
+    'wall_review': _button(2, 'Review by working area'),
     'tile_preview': Target(2, lambda w: w.tile_preview_button, 'Preview tile'),
     'edit_tile': Target(2, lambda w: w.edit_selected_tile_button, 'Edit tile…'),
     'tile_model': Target(2, lambda w: w.tile_tabs.tabBar(), 'Model grid', 1),
@@ -88,6 +95,12 @@ TARGETS = {
     'mask_auto': Target(3, lambda w: w.objects_page.masks.buttons['auto'], 'Automatic mask mode'),
     'mask_sam': Target(3, lambda w: w.objects_page.masks.buttons['deep'], 'SAM'),
     'measure_objects': Target(3, lambda w: w.detect_objects_button, 'Find and measure objects'),
+    'mask_draw': Target(3, lambda w: getattr(w.objects_page.masks.editor, 'draw_button', None), 'Draw contour'),
+    'mask_class': Target(3, lambda w: getattr(w.objects_page.masks.editor, 'classes', None), 'Class'),
+    'mask_confirm': Target(3, lambda w: getattr(w.objects_page.masks.editor, 'confirm_button', None),
+                           'Confirm mask and class'),
+    'mask_ruler': Target(3, lambda w: getattr(getattr(w.objects_page.masks.editor, 'viewer', None),
+                                            'ruler_button', None), 'Ruler'),
     'fiber': Target(3, lambda w: w.objects_page.features.fiber_button, 'Fiber…'),
     'charts': Target(4, lambda w: w.analytics.tabs.tabBar(), 'Charts', 0),
     'feature_table': Target(4, lambda w: w.analytics.tabs.tabBar(), 'Feature table', 1),
@@ -113,6 +126,9 @@ def catalog(language):
     """Return localized labels only. Never read values from the current form."""
     output = {}
     for key, item in TARGETS.items():
+        if key == 'fiber':
+            output[key] = tr('Open Fiber… and choose Show steps inside the window.', language=language)
+            continue
         if item.title in _FIELDS:
             title = parameter_entry(item.title, language)['title']
             action = 'Review “{title}”.'

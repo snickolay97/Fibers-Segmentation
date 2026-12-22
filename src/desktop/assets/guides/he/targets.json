@@ -1,0 +1,303 @@
+{
+  "wall_review": [
+    "tiles",
+    849,
+    857,
+    402,
+    31
+  ],
+  "boundary_map": [
+    "tiles",
+    33,
+    853,
+    402,
+    42
+  ],
+  "tile_filter": [
+    "excluded",
+    41,
+    251,
+    311,
+    33
+  ],
+  "tile_list": [
+    "excluded",
+    15,
+    290,
+    337,
+    394
+  ],
+  "tile_restore": [
+    "excluded",
+    33,
+    769,
+    62,
+    31
+  ],
+  "charts_window": [
+    "results",
+    1057,
+    221,
+    198,
+    31
+  ],
+  "export_table": [
+    "results",
+    763,
+    854,
+    243,
+    42
+  ],
+  "export_visible": [
+    "results",
+    513,
+    854,
+    244,
+    42
+  ],
+  "export_excel": [
+    "results",
+    264,
+    854,
+    243,
+    42
+  ],
+  "fiber": [
+    "features",
+    25,
+    691,
+    312,
+    31
+  ],
+  "dimensions": [
+    "features",
+    25,
+    497,
+    312,
+    114
+  ],
+  "canvas": [
+    "axis",
+    11,
+    91,
+    669,
+    638
+  ],
+  "step": [
+    "axis",
+    845,
+    49,
+    87,
+    36
+  ],
+  "radius": [
+    "axis",
+    1027,
+    49,
+    87,
+    36
+  ],
+  "whole": [
+    "axis",
+    1120,
+    56,
+    83,
+    22
+  ],
+  "calculate": [
+    "axis",
+    1209,
+    51,
+    60,
+    31
+  ],
+  "reset_axis": [
+    "axis",
+    11,
+    51,
+    74,
+    31
+  ],
+  "graph_button": [
+    "axis",
+    937,
+    758,
+    87,
+    31
+  ],
+  "length": [
+    "measured",
+    91,
+    49,
+    665,
+    40
+  ],
+  "tabs": [
+    "measured",
+    684,
+    95,
+    270,
+    35
+  ],
+  "save_button": [
+    "measured",
+    1030,
+    758,
+    110,
+    31
+  ],
+  "profile": [
+    "measured",
+    684,
+    138,
+    585,
+    591
+  ],
+  "confirm_path": [
+    "confirm",
+    295,
+    65,
+    34,
+    31
+  ],
+  "restore_version": [
+    "version",
+    1121,
+    11,
+    107,
+    31
+  ],
+  "export_fiber": [
+    "version",
+    1146,
+    758,
+    59,
+    31
+  ],
+  "compare_tab": [
+    "version",
+    879,
+    95,
+    70,
+    35
+  ],
+  "reference": [
+    "version",
+    793,
+    186,
+    467,
+    36
+  ],
+  "units": [
+    "version",
+    793,
+    147,
+    467,
+    33
+  ],
+  "return_card": [
+    "confirmed",
+    25,
+    497,
+    312,
+    114
+  ],
+  "mask_draw": [
+    "mask",
+    25,
+    250,
+    159,
+    31
+  ],
+  "mask_class": [
+    "mask",
+    25,
+    568,
+    324,
+    33
+  ],
+  "mask_confirm": [
+    "mask",
+    25,
+    607,
+    324,
+    31
+  ],
+  "mask_ruler": [
+    "mask",
+    722,
+    839,
+    86,
+    36
+  ],
+  "mask_manual": [
+    "mask",
+    310,
+    124,
+    46,
+    32
+  ],
+  "mask_auto": [
+    "mask",
+    233,
+    124,
+    73,
+    32
+  ],
+  "polyline": [
+    "ruler",
+    5,
+    34,
+    144,
+    29
+  ],
+  "publish": [
+    "publish",
+    251,
+    74,
+    34,
+    31
+  ],
+  "outline": [
+    "outline",
+    11,
+    65,
+    722,
+    639
+  ],
+  "border": [
+    "outline",
+    295,
+    12,
+    125,
+    22
+  ],
+  "scan": [
+    "outline",
+    11,
+    764,
+    91,
+    25
+  ],
+  "boundaries": [
+    "outline",
+    1102,
+    11,
+    101,
+    25
+  ],
+  "candidates": [
+    "candidates",
+    11,
+    65,
+    722,
+    639
+  ],
+  "apply_tiles": [
+    "candidates",
+    1010,
+    764,
+    133,
+    25
+  ]
+}

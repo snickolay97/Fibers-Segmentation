@@ -147,6 +147,39 @@ def _rank(question, language, current, embed=None, previous_parameters=()):
     if focus:
         yield focus[:2]
         seen.add(focus[1])
+    # Keep both workflows available even when semantic ranking favors axis analysis.
+    no_ruler = re.search(r'without (?:a |the )?ruler|без линейк|(?:בלי|ללא) סרגל', question, re.I)
+    length = any(t.startswith(('length', 'lenght', 'длин', 'אורך')) for t in terms)
+    detail = any(t.startswith(('axis', 'skeleton', 'ось', 'скелет', 'שלד', 'ציר')) for t in terms)
+    width = 'ar' in terms or any(t.startswith(('width', 'ширин', 'רוחב', 'הרוחב')) for t in terms)
+    report = re.search(r'export|экспорт|выгруз|ייצוא|לייצא|\.csv', question, re.I)
+    fiber_report = report and ('fiber_analysis' in preferred or detail or
+                               re.search(r'(?:summary|sections)\.csv', question, re.I))
+    manual = re.search(r'manual|reviewed|ручн|вручную|проверенн|подтвержден|ידני|שנבדק', question, re.I)
+    if (fiber_report or 'manual_added' in question.casefold()
+            or ('fiber_analysis' in preferred and (length or no_ruler or width or manual))
+            or current == ('topic', 'fiber_analysis') or detail):
+        from .help_center import _GUIDED
+        if length and not (no_ruler or width or detail):
+            entry = next((row for row in candidates if row[0][:2] == ('topic', 'image_ruler')), None)
+            if entry and entry[1] not in seen:
+                yield entry[:2]
+                seen.add(entry[1])
+        # Keep room for a specific article on width, skeleton or axis editing.
+        guides = _GUIDED['fiber_analysis']
+        if fiber_report:
+            selected = [g for g in guides if 'summary.csv' in g[1]]
+        elif width or 'manual_added' in question.casefold():
+            selected = guides[2:3] + (guides[1:2] if manual else ())
+        else:
+            selected = guides[:1 if detail or not length else 2]
+        for _, paragraph in selected:
+            text = tr(paragraph, language=language)
+            entry = next((row for row in candidates if row[0][:2] == ('topic', 'fiber_analysis')
+                          and row[1].endswith(text)), None)
+            if entry and entry[1] not in seen:
+                yield entry[:2]
+                seen.add(entry[1])
     # Resolve follow-ups such as "what value resets it?" against current manual
     # entries for the preceding walkthrough. Never embed chat history.
     for key in previous_parameters[-2:]:
@@ -155,6 +188,8 @@ def _rank(question, language, current, embed=None, previous_parameters=()):
             yield entry[:2]
             seen.add(entry[1])
     for source, paragraph in matches:
+        if no_ruler and source[1] == 'image_ruler':
+            continue
         if paragraph not in seen:
             seen.add(paragraph)
             yield source, paragraph

@@ -6,13 +6,20 @@ from .i18n import tr
 from .project_ownership import has_project_marker, require_current, require_owned_path
 
 
-_MANAGED = frozenset({
+_SYNTHETIC_STORES = frozenset({'mask_library', 'synthetic'})
+_MANAGED = _SYNTHETIC_STORES | frozenset({
     'sources', 'runs', 'previews', 'datasets', 'tiles', 'raw', 'annotations',
     'measurements', 'jobs', 'models', 'backups', 'segmentation_feedback',
     'pixel_segmentation', 'verification_masks', 'tile_edits', 'excluded_tiles',
     'model_evaluations', 'object_predictions', 'roi_sets', 'fiber_measurements',
     'mask_measurements', 'microscopy_measurements', '.sam-models',
 })
+
+
+def in_synthetic_store(path):
+    """Recognize generated artifacts even when opening a different project."""
+    return any(parent.name.casefold() in _SYNTHETIC_STORES and has_project_marker(parent.parent)
+               for parent in (path, *path.parents))
 
 
 def _project_root(path):

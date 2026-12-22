@@ -12,6 +12,7 @@ from .image_controls import tool_icon
 from .qt import QtCore, QtWidgets
 from .sam_backend import SAM_PROFILES
 from .segmentation_messages import operator_error
+from .storage_names import filesystem_path
 from .training_controls import _ActionButton, action_help
 
 
@@ -65,11 +66,27 @@ _TEXT = [
     ('The selected command returned no result.', 'Команда не вернула результат.', 'הפקודה לא החזירה תוצאה.'),
     ('No saved training snapshot', 'Нет сохранённых снимков данных', 'אין תמונת מצב שמורה'),
     ('No candidate runs', 'Пока нет запусков', 'אין ריצות מועמד'),
+    ('Synthetic data for a new snapshot (training only)',
+     'Синтетика для нового снимка (только обучение)', 'נתונים סינתטיים לתמונת מצב חדשה (לאימון בלבד)'),
+    ('No synthetic data', 'Без синтетики', 'ללא נתונים סינתטיים'),
+    ('All eligible tiles', 'Все подходящие тайлы', 'כל האריחים המתאימים'),
+    ('Up to {percent}% of train', 'До {percent}% обучающих примеров', 'עד {percent}% מדוגמאות האימון'),
+    ('Maximum synthetic share', 'Предельная доля синтетики', 'שיעור מרבי של נתונים סינתטיים'),
+    ('Outside train or unverified source', 'Источник вне обучения или не подтверждён', 'מקור מחוץ לאימון או לא מאומת'),
+    ('No separate signal', 'Нет отдельного сигнала', 'אין אות נפרד'),
+    ('Too large for SAM', 'Превышен размер для SAM', 'גדול מדי עבור SAM'),
+    ('No clear prompts', 'Нет однозначных подсказок', 'אין הנחיות חד־משמעיות'),
+    ('Synthetic share limit', 'Предел доли синтетики', 'מגבלת שיעור הנתונים הסינתטיים'),
+    ('{batch} · synthetic training samples {samples} · tiles {tiles} · skipped tiles {skipped} · skipped layers {layers}',
+     '{batch} · синтетических обучающих примеров {samples} · тайлов {tiles} · пропущено тайлов {skipped} · пропущено слоёв {layers}',
+     '{batch} · דוגמאות אימון סינתטיות {samples} · אריחים {tiles} · אריחים שדולגו {skipped} · שכבות שדולגו {layers}'),
 ]
 register_translations({en: ru for en,ru,he in _TEXT}, hebrew={en: he for en,ru,he in _TEXT})
 _MODES = dict(insufficient='Insufficient supervision', within_source_demo='Within-source demonstration',
               source_holdout='Independent source groups', source_validation_only='Independent validation only')
 _STATES = {s.lower(): s for s in ('Prepared', 'Starting', 'Running', 'Completed', 'Cancelled', 'Failed', 'Interrupted')}
+_SKIPS = dict(source_not_train='Outside train or unverified source', no_exclusive_signal='No separate signal',
+              sam_size='Too large for SAM', no_unambiguous_prompts='No clear prompts', share_limit='Synthetic share limit')
 
 
 def _versions(directory, prefix):
@@ -86,6 +103,17 @@ def _choices(combo, paths, selected=None):
             combo.addItem(folder.name, str(folder))
         index = combo.findData(keep) if keep else -1
         combo.setCurrentIndex(index if index >= 0 else (0 if paths else -1))
+
+
+class _GenerationPicker(QtWidgets.QComboBox):
+    """A new generation may finish while this modeless training panel stays open."""
+    def __init__(self, panel):
+        super().__init__(panel)
+        self.panel = panel
+
+    def showPopup(self):
+        self.panel._refresh_synthetic()
+        super().showPopup()
 
 
 class SegmentationPanel(QtWidgets.QDialog):
@@ -133,6 +161,17 @@ class SegmentationPanel(QtWidgets.QDialog):
         data.addWidget(self.snapshots)
         self.demo = QtWidgets.QCheckBox(tr('Allow within-source demonstration'))
         data.addWidget(self.demo)
+        self.synthetic = _GenerationPicker(self)
+        self.synthetic_share = QtWidgets.QComboBox()
+        self.synthetic_share.addItem(tr('All eligible tiles'), None)
+        for percent in (20,50):
+            self.synthetic_share.addItem(tr('Up to {percent}% of train', percent=percent), percent)
+        self.synthetic_share.setAccessibleName(tr('Maximum synthetic share'))
+        self.synthetic_share.setToolTip(tr('Maximum synthetic share'))
+        batch_label = self._label(data)
+        batch_label.setText(tr('Synthetic data for a new snapshot (training only)'))
+        batch_label.setBuddy(self.synthetic)
+        self._row(data, self.synthetic, self.synthetic_share)
         self.readiness = self._button('Check readiness', 'pick', lambda:self._data('readiness'))
         self.groups = self._button('Experiment groups…', 'merge', self._groups)
         action_help(self.groups, TOPIC, 'Assign sources from one experiment to the same group before splitting.')
@@ -205,6 +244,8 @@ class SegmentationPanel(QtWidgets.QDialog):
         self.snapshots.currentIndexChanged.connect(self._snapshot_changed)
         self.runs.currentIndexChanged.connect(self._run_changed)
         self.demo.toggled.connect(self._poll)
+        self.synthetic.currentIndexChanged.connect(self._synthetic_changed)
+        self.synthetic_share.currentIndexChanged.connect(self.counts.clear)
         self.reviewed.toggled.connect(self._poll)
         self.replay.toggled.connect(self._poll)
         self._shortcut = install_image_help(self, TOPIC, get_language())
@@ -238,6 +279,7 @@ class SegmentationPanel(QtWidgets.QDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
+        self._refresh_synthetic()
         self.timer.start()
         if self.first_scan:
             self.first_scan = False
@@ -249,6 +291,7 @@ class SegmentationPanel(QtWidgets.QDialog):
         super().hideEvent(event)
 
     def refresh(self, *, snapshot=None, run=None):
+        self._refresh_synthetic()
         old_run = self.runs.currentData()
         _choices(self.snapshots, _versions(self.catalog/'Snapshots', 'Snapshot'), snapshot)
         _choices(self.runs, _versions(self.catalog/'Runs', 'Run'), run)
@@ -269,9 +312,27 @@ class SegmentationPanel(QtWidgets.QDialog):
             self.message.setText(operator_error(error))
         self._poll()
 
+    def _refresh_synthetic(self):
+        previous = self.synthetic.currentData()
+        with QtCore.QSignalBlocker(self.synthetic):
+            self.synthetic.clear()
+            self.synthetic.addItem(tr('No synthetic data'), None)
+            for path in _versions(filesystem_path(self.workspace)/'synthetic', 'Generation'):
+                if (path/'manifest.json').is_file():
+                    self.synthetic.addItem(path.name, path.name)
+            if previous:
+                self.synthetic.setCurrentIndex(max(0,self.synthetic.findData(previous)))
+        if previous != self.synthetic.currentData():
+            self.counts.clear()
+        self._poll()
+
+    def _synthetic_changed(self, *_):
+        self.counts.clear()
+        self._poll()
+
     def _count_text(self, result):
         counts = result.get('counts', {})
-        return '\n'.join([
+        lines = [
             tr('Samples: {samples} · sources: {sources} · groups: {groups}', samples=counts.get('eligible_samples',0),
                sources=counts.get('sources',0), groups=counts.get('groups',0)),
             tr('Recorded experiments: {count} · sources with unknown experiment: {unknown}',
@@ -286,7 +347,16 @@ class SegmentationPanel(QtWidgets.QDialog):
                unknown=counts.get('unknown_pixels',0)),
             tr('Sample pixels: positive {positive} · negative {negative}', positive=counts.get('positive_sample_pixels',0),
                negative=counts.get('negative_sample_pixels',0)),
-        ])
+        ]
+        if 'synthetic' in result:
+            lines.append(tr('{batch} · synthetic training samples {samples} · tiles {tiles} · skipped tiles {skipped} · skipped layers {layers}',
+                            batch=result['synthetic']['generation'], samples=counts['synthetic_samples'],
+                            tiles=counts['synthetic_tiles'], skipped=counts['synthetic_skipped_tiles'],
+                            layers=counts['synthetic_skipped_layers']))
+            skipped = result['synthetic'].get('skipped', {})
+            if skipped:
+                lines.append(' · '.join(f'{tr(_SKIPS[key])} {skipped[key]}' for key in _SKIPS if skipped.get(key)))
+        return '\n'.join(lines)
 
     def _snapshot_changed(self, *_):
         self.snapshot_mode = None
@@ -365,8 +435,9 @@ class SegmentationPanel(QtWidgets.QDialog):
         ready = self.snapshot_mode in ('source_holdout','source_validation_only') or (
             self.snapshot_mode == 'within_source_demo' and self.demo.isChecked())
         for widget in (self.runs, self.snapshots, self.groups, self.readiness, self.snapshot, self.demo, self.epochs,
-                       self.profile, self.device, self.reference):
+                       self.profile, self.device, self.reference, self.synthetic):
             widget.setEnabled(idle)
+        self.synthetic_share.setEnabled(idle and bool(self.synthetic.currentData()))
         self.replay.setEnabled(idle and complete)
         if self.replay.isChecked() and self.parent_profile:
             self.profile.setCurrentIndex(self.profile.findData(self.parent_profile))
@@ -392,7 +463,12 @@ class SegmentationPanel(QtWidgets.QDialog):
         if getattr(self.editor, '_dirty', False) and self.editor.save_annotations() is None:
             self.message.setText(self.editor.status.text())
             return
-        self._command(command, ['--within-source-demo'] if self.demo.isChecked() else [])
+        args = ['--within-source-demo'] if self.demo.isChecked() else []
+        if self.synthetic.currentData():
+            args.extend(['--synthetic-generation', self.synthetic.currentData()])
+            if self.synthetic_share.currentData():
+                args.extend(['--synthetic-percent', str(self.synthetic_share.currentData())])
+        self._command(command, args)
 
     def _sam_pending(self):
         preview = getattr(self.editor, '_preview_timer', None)

@@ -9,6 +9,9 @@ from .qt import QtCore, QtWidgets
 
 
 _TEXT = {
+    'Publish all reviewed objects in this region ({n}) and open Features for the selected mask? Choose No to view existing measurements only.': (
+        'Передать в измерения все проверенные объекты этой области ({n}) и открыть признаки выбранной маски? Выберите «Нет», чтобы посмотреть только существующие измерения.',
+        'לפרסם למדידות את כל העצמים שנבדקו באזור זה ({n}) ולפתוח את המאפיינים של המסכה שנבחרה? בחרו ״לא״ כדי להציג מדידות קיימות בלבד.'),
     'Check at least one image on the Data page.': (
         'Отметьте хотя бы один снимок в разделе «Данные».', 'סמנו לפחות תמונה אחת בדף הנתונים.'),
     'Data': ('Данные', 'נתונים'),
@@ -115,6 +118,21 @@ class FeaturePanel(QtWidgets.QWidget):
             self.form.addRow(tr(label), value)
             self.values[key] = value
         layout.addLayout(self.form)
+        self.length = QtWidgets.QLabel()
+        self.length.setWordWrap(True)
+        self.length.setObjectName('sectionTitle')
+        self.length.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(attach_help(self.length, 'fiber_analysis'))
+        self.width_label = QtWidgets.QLabel()
+        self.width_label.setWordWrap(True)
+        self.width_label.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(attach_help(self.width_label, 'fiber_analysis'))
+        self.width_label.setToolTip(tr('Fiber AR = length / mean width. Check that the axis spans one complete fiber.'))
+        self.delay = QtCore.QTimer(self)
+        self.delay.setSingleShot(True)
+        self.delay.timeout.connect(self.start_dimensions)
+        self._generation = 0
+        self._task = self._request = None
         self.measure_button = QtWidgets.QPushButton(tr('Measure selected…'))
         layout.addWidget(attach_help(self.measure_button, 'mask_measurements'))
         self.regions_button = QtWidgets.QPushButton(tr('Regions…'))
@@ -124,7 +142,50 @@ class FeaturePanel(QtWidgets.QWidget):
         layout.addStretch()
         self.set_row(None)
 
+    def request_dimensions(self, project, dataset_id, key):
+        self._generation += 1
+        self.width_label.clear()
+        self.width_label.hide()
+        self._request = (project, dataset_id, key)
+        self.length.setText(tr('Fiber length (2D)') + ' …')
+        self.length.show()
+        self.delay.start(300)
+
+    def start_dimensions(self):
+        from copy import deepcopy
+        from .fiber_reports import object_dimensions
+        from .training_editor import _RegionTask
+        if self._task is not None or not self._request:
+            return
+        project, dataset_id, key = self._request
+        snapshot = deepcopy(project)
+        self._task = _RegionTask(self._generation, lambda: object_dimensions(snapshot, dataset_id, key))
+        self._task.signals.done.connect(self._dimensions_ready)
+        QtCore.QThreadPool.globalInstance().start(self._task)
+
+    def _dimensions_ready(self, token, result, error):
+        self._task = None
+        if token != self._generation:
+            if self._request and not self.delay.isActive():
+                self.start_dimensions()
+            return
+        if not result:
+            self.length.setText(tr('Length unavailable · Open Fiber… for details' if error
+                                   else 'Check the axis in Fiber…'))
+            return
+        state, summary, preview = result
+        self.length.setText(fiber_text.length_text(state, summary['length_px'], summary['length_um']))
+        self.width_label.setText(fiber_text.width_text(summary, preview and state == 'Confirmed axis'))
+        self.width_label.show()
+
     def set_row(self, row):
+        self.delay.stop()
+        self._generation += 1
+        self._request = None
+        self.length.clear()
+        self.length.hide()
+        self.width_label.clear()
+        self.width_label.hide()
         self.measure_button.setEnabled(bool(row))
         self.regions_button.setEnabled(bool(row))
         self.fiber_button.setEnabled(bool(row))
@@ -193,6 +254,7 @@ class ObjectWorkspace(QtWidgets.QWidget):
         self.features = FeaturePanel()
         self.features.regions_button.clicked.connect(self._regions)
         self.features.fiber_button.clicked.connect(self._fiber)
+        self.features.fiber_button.clicked.connect(self._show_target)
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(self.features)
@@ -338,6 +400,8 @@ class ObjectWorkspace(QtWidgets.QWidget):
     def _show_target(self):
         row = self.current_row()
         self.features.set_row(row)
+        if row and self.mode == FEATURES:
+            self.features.request_dimensions(self.host.project, self.host.selected_dataset()['id'], row_key(row))
         self.features.fiber_button.setEnabled(bool(row) and len(self.queue) <= 1)
         self.choose.setCurrentIndex(self.choose.findData(int(row['Object_ID'])) if row else -1)
         if self.mode == CLASSES:
@@ -383,6 +447,24 @@ class ObjectWorkspace(QtWidgets.QWidget):
 
     def _switch(self, mode):
         host, review, previous = self.host, self.review, self.mode
+        editor = self.masks.editor
+        if previous == MASKS and mode == FEATURES and editor and editor.session and not host._busy:
+            from .training_publication import measurement_ready
+            session = editor.session
+            obj = session.objects.get(session.selected_id)
+            if obj and measurement_ready(obj):
+                buttons = QtWidgets.QMessageBox.StandardButton
+                choice = QtWidgets.QMessageBox.question(
+                    self, tr('Features'),
+                    tr('Publish all reviewed objects in this region ({n}) and open Features for the selected mask? Choose No to view existing measurements only.',
+                       n=editor._publication_state()[0]),
+                    buttons.Yes | buttons.No | buttons.Cancel, buttons.Cancel)
+                if choice != buttons.No:
+                    with QtCore.QSignalBlocker(self.modes):
+                        self.modes.setCurrentIndex(previous)
+                    if choice == buttons.Yes:
+                        editor.publish_annotations(open_features=True)
+                    return
         if previous == MASKS and mode != MASKS and not self.masks.leave():
             with QtCore.QSignalBlocker(self.modes):
                 self.modes.setCurrentIndex(previous)

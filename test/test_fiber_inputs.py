@@ -84,6 +84,35 @@ class FiberInputTests(unittest.TestCase):
     def rois(self, keys):
         return selected_mask_rois(self.project, self.dataset, keys)[-1]
 
+    def test_width_of_reviewed_hand_drawn_fiber(self):
+        from src.desktop import fiber_measurements as fibers, fiber_reports as reports
+        session = self.session()
+        ident = session.create_object(points=[[4, 8], [29, 8], [29, 13], [4, 13]])
+        key, = self.publish(session, [ident])
+        data = fibers.prepare_fiber(self.project, 'ds', key)
+        self.assertEqual(data.info['reference']['mask_origin'], 'manual_annotation')
+        np.testing.assert_array_equal(data.mask, data.manual)
+        result = fibers.evaluate(data, data.candidate, data.method, step=2, radius=8)
+        self.assertGreater(result['summary']['accepted'], 0)
+        self.assertAlmostEqual(result['summary']['median_px'], 5, places=2)
+        np.testing.assert_array_equal(data.mask, data.manual)
+        # Simulate a report written when every manually drawn pixel excluded its section.
+        from unittest.mock import patch, PropertyMock
+        with patch.object(type(data), 'section_exclusions', new_callable=PropertyMock, return_value=data.manual):
+            previous = fibers.evaluate(data, data.candidate, data.method, step=2, radius=8)
+        self.assertEqual(previous['summary']['accepted'], 0)
+        previous['summary'].pop('mean_width_px')
+        old = reports.save(self.project, data, previous)
+        state, summary, preview = reports.object_dimensions(self.project, 'ds', key)
+        self.assertTrue(preview)
+        self.assertAlmostEqual(summary['median_px'], 5, places=2)
+        self.assertEqual(reports.load(self.project, data, old)['report']['summary']['accepted'], 0)
+        reports.save(self.project, data, result)
+        state, summary, preview = reports.object_dimensions(self.project, 'ds', key)
+        self.assertEqual(state, 'Confirmed axis')
+        self.assertFalse(preview)
+        self.assertEqual(summary['median_px'], result['summary']['median_px'])
+
     def test_source_edge_and_corrected_pixels_survive_negative_padding(self):
         service.extract(self.project, 'ds', labels_mode='auto')
         row, = service.read_results(self.dataset)[1]

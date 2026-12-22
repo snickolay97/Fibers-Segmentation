@@ -2,6 +2,8 @@
 from .i18n import register_translations
 
 TEXT = """
+Synthetic tile|Синтетический тайл|אריח סינתטי
+Known pixels {known} · Target pixels {target}|Известно пикселей {known} · В маске {target}|פיקסלים ידועים {known} · במסכה {target}
 Split with a line|Разделить линией|פיצול באמצעות קו
 Split by markers|Разделить по маркерам|פיצול לפי סמנים
 Cancel separation|Отменить разделение|ביטול הפיצול

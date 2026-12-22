@@ -110,6 +110,11 @@ def _exports(text, route, skip):
             skip.update(('dataset', 'objects_classes', 'objects_page'))
 
 
+def excludes_steps(question):
+    return bool(re.search(r'без (?:пошагов\w* )?(?:шагов|инструкци)|no steps|without steps|'
+                          r'(?:בלי|ללא) (?:שלבים|הוראות)', question, re.I))
+
+
 def validate_steps(question, steps, targets):
     """Return a subsequence of the trusted target IDs produced by decode_answer."""
     if (not steps or not targets or len(steps) > AI_HELP_DEFAULTS['max_steps']
@@ -117,8 +122,7 @@ def validate_steps(question, steps, targets):
         return ()
     route = tuple(dict.fromkeys(steps))
     text = ' '.join(question.casefold().replace('ё', 'е').split())
-    if re.search(r'без (?:пошагов\w* )?(?:шагов|инструкци)|no steps|without steps|'
-                 r'(?:בלי|ללא) (?:שלבים|הוראות)', text):
+    if excludes_steps(text):
         return ()
     skip = set()
     if 'language' in route and not re.search(

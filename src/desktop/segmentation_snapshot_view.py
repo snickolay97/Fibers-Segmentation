@@ -125,6 +125,10 @@ class TrainingSnapshotViewer(QtWidgets.QDialog):
             try:
                 manifest = load_snapshot_manifest(path)
                 contexts = {row['id']: row['context'] for row in manifest['regions']}
+                synthetic = manifest.get('synthetic', {})
+                for tile in synthetic.get('tiles',[]):
+                    contexts[tile['id']] = dict(source_name=tr('Synthetic tile')+' · '+synthetic['generation'],
+                                                 tile_name=tile['name'])
                 samples = manifest['samples']
                 rows = []
                 for sample in samples:
@@ -183,7 +187,8 @@ class TrainingSnapshotViewer(QtWidgets.QDialog):
         else:
             self.baseline_view.clear(tr('No original SAM mask was saved for this example.'))
         delta = sample.get('review_delta')
-        self.status.setText(tr('Reviewed pixels: {known} · Target pixels: {target}',
+        self.status.setText(tr('Known pixels {known} · Target pixels {target}' if sample.get('synthetic')
+                               else 'Reviewed pixels: {known} · Target pixels: {target}',
                                known=sample['known_pixels'], target=sample['target_pixels'])
                             + (' · ' + tr('Added: {added} · Removed: {removed}',
                                           added=delta['added_pixels'], removed=delta['removed_pixels']) if delta else ''))

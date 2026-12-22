@@ -57,7 +57,7 @@ def training_python():
 def _code_identity():
     paths = ['src/desktop/' + name + '.py' for name in (
         'segmentation_trainer', 'segmentation_snapshot', 'segmentation_evaluation', 'segmentation_runs',
-        'segmentation_groups',
+        'segmentation_groups', 'synthetic_training',
         'sam_worker', 'sam_backend')]
     return {name: file_hash(APP / name) for name in paths}
 

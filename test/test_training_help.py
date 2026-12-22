@@ -138,14 +138,14 @@ class TrainingHelpTests(unittest.TestCase):
                 self.assertIn('100', text)
 
     def test_pair_controls_match_help_in_all_languages(self):
-        from src.desktop.tile_pair_text import PAIR_SETTINGS, _TEXT
+        from src.desktop.tile_pair_text import TILE_SETTINGS, _TEXT
         import_module('src.desktop.training_controls')
         for index, language in enumerate(('en', 'ru', 'he')):
             for key in _TEXT:
                 value = tr(key, language=language)
                 self.assertEqual(value, (key, *_TEXT[key])[index])
             text = ' '.join(row[index] for row in TOPIC_TEXT['training_annotations'])
-            for label, _ in PAIR_SETTINGS.values():
+            for label, _ in TILE_SETTINGS.values():
                 self.assertIn(tr(label, language=language).lower(), text.lower())
             for key in ('Save selected mask on both tiles', 'Edit the other tile',
                         'Show all masks', 'Hide all masks'):
@@ -161,10 +161,22 @@ class TrainingHelpTests(unittest.TestCase):
                 self.help.retranslate(lang)
                 self.help.open_topic('local_sam')
                 text = self.help.browser.toPlainText()
+                padding = {'en': 'Black padding', 'ru': 'Чёрные поля', 'he': 'השוליים השחורים'}
+                self.assertIn(padding[lang], text)
                 for term in (grid, native, prompts, 'AMG', 'AIS', '1024 × 768', '512 × 384', training):
                     self.assertIn(term, text)
                 self.help.open_topic('training_annotations')
-                self.assertIn(grid, self.help.browser.toPlainText())
+                text = self.help.browser.toPlainText()
+                self.assertIn(grid, text)
+                self.assertIn(training, text)
+                for topic in ('settings', 'mask_start', 'training_annotations', 'local_sam'):
+                    self.help.open_topic(topic)
+                    if topic in ('settings', 'training_annotations'):
+                        self.assertIn(tr('Export dataset at native size', language=lang),
+                                      self.help.browser.toPlainText())
+                        self.assertIn('241 × 956', self.help.browser.toPlainText())
+                    self.assertIn(tr('Annotate at native tile size', language=lang),
+                                  self.help.browser.toPlainText())
                 self.help.open_topic('segmentation_feedback_training')
                 self.assertIn(training, self.help.browser.toPlainText())
 

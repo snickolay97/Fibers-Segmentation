@@ -263,14 +263,29 @@ def _summarize(sections, length, chord, unit):
     return {name + '_' + unit: value for name, value in values.items()}
 
 
+def area_metrics(mask, summary, scale):
+    """Use total foreground area and the same projected path in each coordinate system."""
+    area = int(np.count_nonzero(mask))
+    result = {}
+    for unit, value in (('px', area), ('um', area * scale[0] * scale[1] if scale else None)):
+        length = summary['length_' + unit]
+        width = value / length if value and length else None
+        result['mask_area_' + unit + '2'] = value
+        result['mean_width_' + unit] = width
+        result['fiber_ar_' + unit] = length / width if width else None
+    return result
+
+
 def analyze_axis(mask, points, *, image, pixel_size_xy_um=None, manual_added=None, clipped=None,
-                 step=FIBER_DEFAULTS['step'], radius=FIBER_DEFAULTS['radius'], cancelled=None):
+                 step=FIBER_DEFAULTS['step'], radius=FIBER_DEFAULTS['radius'], cancelled=None,
+                 geometry_only=False):
     """Return JSON-ready statistics and sections, plus a floating-point intensity strip.
 
     Axis validation requires a simple open polyline entirely inside the mask.
     Section positions are equally spaced in pixel arc length including both
     endpoints. Each rejected section keeps its location and reason. The caller
     supplies the original intensities and checks whether the axis is eligible.
+    Geometry-only previews skip the secondary EDT curves and intensity strip.
     """
     _check(cancelled)
     scale = _validate(mask, image, manual_added, clipped, step, radius, pixel_size_xy_um)
@@ -292,7 +307,7 @@ def analyze_axis(mask, points, *, image, pixel_size_xy_um=None, manual_added=Non
                 row['width_um'] = (right-left) * math.hypot(nx*scale[0], ny*scale[1])
             accepted.append(k)
         sections.append(row)
-    if accepted:
+    if accepted and not geometry_only:
         _check(cancelled)
         edt = _edt(mask, centres[accepted], None)
         for k, value in zip(accepted, edt):
@@ -307,6 +322,7 @@ def analyze_axis(mask, points, *, image, pixel_size_xy_um=None, manual_added=Non
     summary.update(_summarize(sections, float(arc[-1]), math.dist(*pts[[0, -1]]), 'px'))
     summary.update(_summarize(sections, float(calibrated[-1]) if scale else None,
                               math.hypot(*((pts[-1] - pts[0]) * scale)) if scale else None, 'um'))
-    strip = _sample_strip(image, centres, normals, radius, cancelled)
+    summary.update(area_metrics(mask, summary, scale))
+    strip = None if geometry_only else _sample_strip(image, centres, normals, radius, cancelled)
     _check(cancelled)
     return summary, sections, strip

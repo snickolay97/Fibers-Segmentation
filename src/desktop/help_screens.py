@@ -2,6 +2,7 @@
 
 import re
 
+from . import help_examples
 from .i18n import register_translations, tr
 from .qt import QtCore, QtGui, QtWidgets
 
@@ -13,6 +14,10 @@ _TEXT = {
     'back': ('Previous step', 'Предыдущий шаг', 'השלב הקודם'),
     'next': ('Next step', 'Следующий шаг', 'השלב הבא'),
     'close': ('Close guide', 'Закрыть инструкцию', 'סגירת המדריך'),
+    'example': (
+        'Illustration with sample data. Follow these steps in your own project. No changes have been made.',
+        'Пример на тестовых данных. Выполняйте шаги в своём проекте. Программа ничего не изменила.',
+        'דוגמה על נתוני הדגמה. בצעו את השלבים בפרויקט שלכם. לא נעשו שינויים.'),
     'local': (
         'These pictures stay on this computer. The guide can change the view. It does not press buttons.',
         'Снимки остаются на этом компьютере. Инструкция может переключать страницы. Кнопки нажимаете вы.',
@@ -166,13 +171,16 @@ class _Picture(QtWidgets.QWidget):
 
 
 class _Guide(QtWidgets.QDialog):
-    def __init__(self, window, ids, language):
+    def __init__(self, window, ids, language, question):
         from . import help_tour
 
         super().__init__(window)
         self.language = language
         self.catalog = help_tour.catalog(language)
-        self.ids = [key for key in ids if isinstance(key, str) and key in self.catalog]
+        anchors = [key for key in ids if isinstance(key, str) and key in self.catalog]
+        self.ids = help_examples.sequence(anchors, question)
+        self.examples = help_examples.captions(language)
+        self.catalog.update(self.examples)
         self.index = 0
         self.setWindowTitle(self.text('title'))
         self.setLayoutDirection(QtCore.Qt.LayoutDirection.RightToLeft if language == 'he'
@@ -232,20 +240,49 @@ class _Guide(QtWidgets.QDialog):
         key = self.ids[index]
         self.progress.setText(self.text('step', number=index + 1, count=len(self.ids)))
         window = self.parentWidget()
+        self.destination = key
+        self.target = None
+        self.instruction.setText(self.catalog[key])
+        if key in self.examples:
+            self.show_example(key)
+            return
         self.target = help_tour.reveal(window, key)
         first = help_tour.prerequisite(window, key) if hasattr(window, 'sidebar') else None
+        if first or self.target is None or not self.target.isEnabled():
+            if self.show_example(key):
+                return
         if first:
             self.target = help_tour.resolve(window, first)
         self.destination = first or key
         self.instruction.setText(self.catalog[self.destination])
         if self.target is not None:
             self.status.setText(self.text('first', instruction=self.catalog[key]) if first else self.text('local'))
+            self.layout_retries = 5
             self.timer.start(80)
+
+    def show_example(self, key):
+        example = help_examples.example(self.language, key)
+        if not example:
+            return False
+        self.target = None
+        self.picture.image, self.picture.target = example
+        self.picture.number = self.index + 1
+        self.status.setText(self.text('example'))
+        self.picture.update()
+        self.zoom.setEnabled(True)
+        return True
 
     def draw(self):
         from . import help_tour
 
         window = self.parentWidget()
+        # The asynchronous dimensions card moves the Fiber button after selection.
+        if self.destination == 'fiber' and self.layout_retries:
+            panel = window.objects_page.features
+            if panel.delay.isActive() or panel._task is not None:
+                self.layout_retries -= 1
+                self.timer.start(80)
+                return
         try:
             help_tour.scroll_to(self.target)
             rect = help_tour.target_rect(self.target, self.destination)
@@ -256,7 +293,8 @@ class _Guide(QtWidgets.QDialog):
             if not self.target.isEnabled():
                 self.status.setText(self.text('disabled'))
         except (RuntimeError, ValueError):
-            self.status.setText(self.text('unavailable'))
+            if not self.show_example(self.ids[self.index]):
+                self.status.setText(self.text('unavailable'))
             return
         transform = QtGui.QTransform.fromScale(image.width() / window.width(), image.height() / window.height())
         self.picture.target = transform.mapRect(QtCore.QRectF(visible))
@@ -275,12 +313,12 @@ class _Guide(QtWidgets.QDialog):
             callback()
 
 
-def show_guide(window, ids, language, on_finish):
+def show_guide(window, ids, language, on_finish, *, question=""):
     """Open a local walkthrough. Only the user's explicit step changes reveal controls."""
     if not isinstance(window, QtWidgets.QMainWindow) or not window.isVisible():
         on_finish()
         return None
-    guide = _Guide(window, ids, language)
+    guide = _Guide(window, ids, language, question)
     guide.on_finish = on_finish
     guide.open()
     guide.step(0)

@@ -22,7 +22,7 @@ ANNOTATION_CLASS_COLORS = {
 }
 
 
-def annotation_overlay(session, proposal, bounds=None, *, preview_tool=None, hidden=(),
+def annotation_overlay(session, proposal, bounds=None, *, preview_tool=None, hidden=(), shade_invalid=True,
                        proposal_opacity=ANNOTATION_DEFAULTS['sam_mask_opacity']):
     """Compose annotation layers in display order, optionally after a brush passes."""
     if bounds is None:
@@ -31,7 +31,8 @@ def annotation_overlay(session, proposal, bounds=None, *, preview_tool=None, hid
     x0, y0, x1, y1 = bounds
     crop = np.s_[y0:y1, x0:x1]
     rgba = np.zeros((y1-y0, x1-x0, 4), np.uint8)
-    rgba[~session.valid[crop]] = (65, 65, 65, 210)
+    if shade_invalid:
+        rgba[~session.valid[crop]] = (65, 65, 65, 210)
     selected_color = (255, 196, 48, 150)
     for ident, obj in session.objects.items():
         if ident in hidden:
@@ -159,6 +160,7 @@ class TrainingGestures(QtCore.QObject):
             return
         w, h = x1-x0, y1-y0
         rgba = annotation_overlay(e.session, e._proposal, bounds, preview_tool=tool, hidden=e.pair.edit_masks.hidden,
+                                  shade_invalid=e._grid is None,
                                   proposal_opacity=e._sam_mask_opacity())
         layer = QtGui.QImage(rgba.tobytes(), w, h, w*4, QtGui.QImage.Format.Format_RGBA8888).copy()
         scale = e.annotation_scale

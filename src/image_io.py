@@ -89,6 +89,7 @@ def inspect_tiff(path):
     """Read layout and calibration metadata without decoding the source pixels."""
     source = Path(path).resolve()
     still_format = STILL_FORMATS.get(source.suffix.lower())
+    synthetic = False
     if still_format:
         shape, dtype = _still_layout(source)
         axes = 'YX' if len(shape) == 2 else 'YXS'
@@ -100,6 +101,9 @@ def inspect_tiff(path):
                 raise ValueError('TIFF contains multiple image series; export the intended series separately')
             series = tif.series[0]
             shape, axes, dtype = tuple(series.shape), series.axes, np.dtype(series.dtype)
+            if tif.is_shaped:
+                synthetic = any(isinstance(entry, dict) and entry.get('solodata_synthetic') is True
+                                for entry in tif.shaped_metadata or ())
             from src.tiff_calibration import read_calibration
             calibration = read_calibration(tif, ome_root=ome_root)
     channels, planes = _layout(shape, axes)
@@ -114,6 +118,8 @@ def inspect_tiff(path):
                 calibration=calibration)
     if still_format:
         info['still_format'] = still_format
+    if synthetic:
+        info['solodata_synthetic'] = True
     return info
 
 

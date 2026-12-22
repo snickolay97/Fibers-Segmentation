@@ -362,6 +362,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._manifest = None
         self._result_tile_dialog = None
         self._mask_label_return = None
+        self._feature_annotation = None
         self._settings_fields = {}
         self._loaded_setting_values = {}
         self._workspaces = {}
@@ -1209,6 +1210,10 @@ class MainWindow(QtWidgets.QMainWindow):
             write_factory_profile(self.preferences, draft['processing'], mode)
             self._factory_profile = read_factory_profile(self.preferences)
         self._load_processing_settings(draft['processing'], mode)
+        native = draft['mask']['annotate_native_tiles']
+        editor = self.objects_page.masks.editor
+        if editor is not None and native != profile['mask']['annotate_native_tiles']:
+            editor.set_native_tiles(native)
         profile.update(tile=draft['tile'], mask=draft['mask'])
         if remember:
             profile.update(processing=draft['processing'], calibration_mode=mode)
@@ -1774,6 +1779,15 @@ class MainWindow(QtWidgets.QMainWindow):
         workspace.finish_layout(default_widths={'settings': 300, 'image': 900})
         layout.addWidget(workspace, 1)
         return page
+
+    def open_synthetic_tiles(self):
+        if self.process is not None:
+            return
+        from .synthetic_dialog import SyntheticDialog
+        try:
+            SyntheticDialog(self.project, self).exec()
+        except (OSError, ValueError, RuntimeError) as error:
+            QtWidgets.QMessageBox.warning(self, tr('Synthetic tiles…'), str(error))
 
     def open_training_editor(self, *, source_id=None, initial_tab=None, training=False):
         if self.process is not None:
@@ -4230,6 +4244,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _refresh_mask_job(self, previous_dataset, summary, succeeded):
         """Apply a published measurement without reloading the unchanged tile views."""
         labeling_target, self._mask_label_return = self._mask_label_return, None
+        annotation, self._feature_annotation = self._feature_annotation, None
         dataset = self.selected_dataset()
         self._job_settings_draft = None
         if not succeeded and previous_dataset == dataset:
@@ -4254,6 +4269,13 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._log(tr('Deleted masks: {count}. Undo restores the previous version.', count=summary.get('deleted_count', 0)))
             elif selected:
                 self._log(tr('Objects: {n}', n=len(selected)) + ' · ' + tr('Objects') + ' → ' + tr('Classes'))
+            feature_id = summary.get('annotation_ids', {}).get(annotation)
+            if feature_id is not None and self._job_action == 'publish_training_annotations':
+                self.objects_page.masks.select_mode('auto')
+                self.segmentation_review.select_ids([feature_id])
+                self._open_objects(FEATURES)
+                self.objects_page.show_key(summary['tile_name'], feature_id)
+                return
             self.segmentation_review.select_ids(selected)
             if return_to_labeling:
                 self._open_objects(GALLERY)

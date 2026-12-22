@@ -16,7 +16,7 @@ _EMPTY_AIS = 'AIS found no masks. Try interactive prompts to mark a specific obj
 _NATIVE = 'Native · {w} × {h}'
 _MODEL = 'Model grid · {w} × {h}'
 _CAPTION = 'Model grid · masks saved in native pixels'
-_DETAIL = 'Select the image sent to SAM. Gray padding is excluded. Use Native to check fine details and compare tiles.'
+_DETAIL = 'Choose the grid for drawing and SAM in this editor. Black padding is excluded. Use Native to check fine details.'
 register_translations({
     'Point removed.': 'Точка удалена.',
     _HINTS['interactive']: 'Отметьте один объект. Поставьте «+» внутри, «−» на фоне или обведите объект рамкой.',
@@ -30,7 +30,7 @@ register_translations({
     _NATIVE: 'Исходная · {w} × {h}',
     _MODEL: 'Сетка модели · {w} × {h}',
     _CAPTION: 'Сетка модели · маски сохраняются в исходных пикселях',
-    _DETAIL: 'Выберите изображение для SAM. Серые поля исключены. Для проверки тонких деталей и сравнения тайлов вернитесь к исходной сетке.',
+    _DETAIL: 'Выберите сетку для рисования и SAM в этом редакторе. Чёрные поля исключены. Проверяйте тонкие детали на исходной сетке.',
 }, hebrew={
     'Point removed.': 'הנקודה הוסרה.',
     _HINTS['interactive']: 'סמנו עצם אחד בעזרת + בתוכו ו־− ברקע, או ציירו מלבן סביבו.',
@@ -44,7 +44,7 @@ register_translations({
     _NATIVE: 'מקורית · {w} × {h}',
     _MODEL: 'רשת המודל · {w} × {h}',
     _CAPTION: 'רשת המודל · המסכות נשמרות בפיקסלים המקוריים',
-    _DETAIL: 'בחרו את התמונה שתישלח ל־SAM. השוליים האפורים לא נכללים. לבדיקת פרטים עדינים ולהשוואת אריחים חזרו לרשת המקורית.',
+    _DETAIL: 'בחרו רשת לציור ול־SAM בעורך הנוכחי. השוליים השחורים אינם נכללים. בדקו פרטים עדינים ברשת המקורית.',
 })
 
 
@@ -70,13 +70,13 @@ def empty_result(mode):
 
 
 class GridSelector(QtWidgets.QComboBox):
-    def __init__(self):
+    def __init__(self, *, prefer_model):
         super().__init__()
         self.setAccessibleName(tr(_GRID))
-        self.setProperty('helpKey', 'local_sam')
+        self.setProperty('helpKey', 'training_annotations')
         self.setSizeAdjustPolicy(self.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.setMinimumContentsLength(6)
-        self.prefer_model = False
+        self.prefer_model = prefer_model
         self.bind(None)
 
     def bind(self, session):
@@ -89,7 +89,7 @@ class GridSelector(QtWidgets.QComboBox):
             h, w = session.image.shape
             self.addItem(tr(_NATIVE, w=w, h=h), 'native')
             try:
-                side = model_side(session)
+                side = model_side(session, for_display=True)
             except ValueError as error:
                 self.setToolTip(str(error))
                 return

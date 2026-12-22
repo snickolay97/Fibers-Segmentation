@@ -17,7 +17,7 @@ from src.tile_edits import (ACTIVE_EDITS_FILE, EDIT_ARTIFACTS, active_tile_edits
                             effective_tile_record, file_sha256)
 from .i18n import register_translations, tr
 from .project import atomic_json, timestamp
-from .storage_names import readable_name, version_path
+from .storage_names import filesystem_path, readable_name, version_path
 
 
 ERASE_RADIUS = (0, 150, EDITOR_DEFAULTS['erase_radius'])
@@ -62,7 +62,7 @@ class TileEditContext:
 
 
 def _read_png(path):
-    data = path.read_bytes()
+    data = filesystem_path(path).read_bytes()
     pixels = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
     return pixels, hashlib.sha256(data).hexdigest()
 
@@ -399,13 +399,16 @@ def publish_active_tile(context, pixels, valid, metadata):
     parent = dataset_path(base, 'tile_edits/' + readable_name(Path(context.record['filename']).stem))
     if context.session:
         context.session.check(context, parent)
-    parent.mkdir(parents=True, exist_ok=True)
+    # Extend file I/O while keeping registry entries and session paths portable.
+    storage_parent = filesystem_path(parent)
+    storage_parent.mkdir(parents=True, exist_ok=True)
     previous = {}
     if context.expected_revision:
-        previous = json.loads((dataset_path(base, context.expected_revision)/'edit.json').read_text(encoding='utf-8'))
+        version = dataset_path(base, context.expected_revision)
+        previous = json.loads(filesystem_path(version/'edit.json').read_text(encoding='utf-8'))
     synthetic = metadata.get('contains_synthetic_signal', False) or previous.get('contains_synthetic_signal', False) or any(
         op.get('synthetic_signal', False) for op in metadata.get('operations', []))
-    with TemporaryDirectory(prefix='.edit-', dir=parent) as temporary:
+    with TemporaryDirectory(prefix='.edit-', dir=storage_parent) as temporary:
         staged = Path(temporary)
         _write_png(staged / 'native.png', pixels)
         _write_png(staged / 'valid_mask.png', valid.astype(np.uint8) * 255)

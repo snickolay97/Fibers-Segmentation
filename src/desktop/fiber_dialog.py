@@ -7,7 +7,7 @@ from . import fiber_measurements as measurements, fiber_reports as reports
 from .fiber_canvas import FiberCanvas
 from .fiber_profile import FiberProfile, reason_text
 from .fiber_tables import ComparisonView, GraphView, OrientationView, number
-from .fiber_text import METHODS, REASONS
+from .fiber_text import METHODS, REASONS, length_text
 from .help import image_help_button, install_image_help
 from .i18n import get_language, tr
 from .input_safety import install_parameter_wheel_guard
@@ -102,8 +102,10 @@ class FiberDialog(Q.QDialog):
         self.resize(min(1350, int(.95*screen.width())), min(850, int(.93*screen.height())))
         layout = Q.QVBoxLayout(self)
         self.context = _text()
+        self.language = get_language()
+        self.steps = _button('Show steps', self._steps)
         self.restore_button = _button('Open version…', self._restore)
-        _row(layout, self.context, self.restore_button,
+        _row(layout, self.context, self.steps, self.restore_button,
              image_help_button(self, 'fiber_analysis', get_language())).setStretch(0, 1)
 
         self.reset = _button('Suggested axis', self._reset)
@@ -113,8 +115,11 @@ class FiberDialog(Q.QDialog):
         self.whole.setToolTip(tr('Include brightness gradients from the full source plane.'))
         self.calculate = _button('Calculate', self._preview)
         self.calculate.setProperty('primary', True)
-        _row(layout, self.reset, None, Q.QLabel(tr('Step, px')), self.step, Q.QLabel(tr('Radius, px')),
-             self.radius, self.whole, self.calculate)
+        self.length = _text()
+        self.length.setObjectName('sectionTitle')
+        self.length.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
+        _row(layout, self.reset, self.length, Q.QLabel(tr('Step, px')), self.step, Q.QLabel(tr('Radius, px')),
+             self.radius, self.whole, self.calculate).setStretch(1, 1)
 
         self.splitter = Q.QSplitter()
         self.splitter.setChildrenCollapsible(False)
@@ -135,6 +140,7 @@ class FiberDialog(Q.QDialog):
         layout.addWidget(self.splitter, 1)
         self.warning = _text()
         self.summary = _text()
+        self.summary.setToolTip(tr('Fiber AR = length / mean width. Check that the axis spans one complete fiber.'))
         self.rejected = _text()
         for label in (self.warning, self.summary, self.rejected):
             layout.addWidget(label)
@@ -155,11 +161,36 @@ class FiberDialog(Q.QDialog):
         self.whole.toggled.connect(self._invalidate)
         self.compare.changed.connect(self._reference_changed)
         self.profile.microns.toggled.connect(self._summary)
+        for widget, caption in self._instructions().values():
+            widget.setToolTip(caption)
+        from .fiber_help import tab_tips
+        for i, tip in enumerate(tab_tips(self.language)):
+            self.tabs.setTabToolTip(i, tip)
+        font = self.length.font()
+        font.setBold(True)
+        self.length.setFont(font)
         self._display(None)
         if not data.candidate:
             self.tabs.setCurrentWidget(self.graph)
         install_image_help(self, 'fiber_analysis', get_language())
         install_parameter_wheel_guard(self)
+
+    def _instructions(self):
+        from .fiber_help import STEPS
+        index = ('en', 'ru', 'he').index(self.language)
+        return {key: (self.tabs.tabBar() if key == 'tabs' else getattr(self, key), texts[index])
+                for key, texts in STEPS}
+
+    def _steps(self):
+        from .help_tour import _Tour
+        for guide in self.findChildren(_Tour):
+            if guide.isVisible():
+                guide.raise_()
+                return
+        local = self._instructions()
+        guide = _Tour(self, list(local), self.language, None, local=local)
+        guide.show()
+        guide.step(0)
 
     def _header(self):
         info = self.data.info
@@ -171,6 +202,8 @@ class FiberDialog(Q.QDialog):
         self.context.setText(f"{tr(METHODS[self.method])}   ·   {info['dtype']}   ·   C {info['channel']}   "
                              f"{info['plane_axis'] or 'P'} {info['plane']}   ·   {scale}")
         warnings = []
+        if self.result and self.result.get('legacy_width'):
+            warnings.append(tr('Older report. Calculate again to update widths and AR.'))
         if self.data.reason:
             warnings.append(tr(REASONS.get(self.data.reason, 'No unique axis')))
             if not self.canvas.points():
@@ -203,6 +236,7 @@ class FiberDialog(Q.QDialog):
             status = f"{Path(version['path']).parent.name}   ·   {title}"
         self.status.setText(status)
         self.status.setToolTip(status)
+        self._summary()
         self._sync()
 
     def _reference_changed(self):
@@ -225,13 +259,19 @@ class FiberDialog(Q.QDialog):
 
     def _summary(self):
         if not self.result:
-            self.summary.setText(tr('Check the axis, then calculate.') if self.canvas.points() else '')
+            self.length.setText(tr('Check the axis, then calculate.') if self.canvas.points() else tr('No unique axis'))
+            self.summary.clear()
             return
         summary = self.result['summary']
+        confirmed = self.version and self.version['axis_confirmed']
+        self.length.setText(length_text('Confirmed axis' if confirmed else 'Axis preview',
+                                        summary['length_px'], summary.get('length_um')))
         unit, suffix = ('um', 'µm') if self.profile.microns.isChecked() else ('px', 'px')
         parts = [f"{tr(label)}  {number(summary[key+'_'+unit])}" for label, key in
-                 [('Path length', 'length'), ('Chord', 'chord'), ('Tortuosity', 'tortuosity'),
-                  ('Median width', 'median'), ('IQR', 'iqr')]]
+                 [('Chord', 'chord'), ('Tortuosity', 'tortuosity'),
+                  ('Median width', 'median'), ('IQR', 'iqr'), ('Mean width (area / length)', 'mean_width')]]
+        ar = summary['fiber_ar_um'] if self.data.scales else summary['fiber_ar_px']
+        parts.append(f"{tr('Fiber AR')}  {number(ar)}")
         parts.append(f"{tr('Valid sections')}  {summary['accepted']} / {summary['total']}")
         self.summary.setText('   ·   '.join([suffix] + parts))
 
@@ -247,9 +287,11 @@ class FiberDialog(Q.QDialog):
         else:
             self.profile.clear()
         self.rejected.setVisible(bool(counts))
-        self.rejected.setText('   ·   '.join(f'{reason_text(code)} × {n}' for code, n in counts.items()))
+        reasons = [f'{reason_text(code)} × {n}' for code, n in counts.items()]
+        if result and not result['summary']['accepted']:
+            reasons.insert(0, tr('No valid width sections. Length follows the axis.'))
+        self.rejected.setText('   ·   '.join(reasons))
         self._header()
-        self._summary()
         self._set_version(version)
 
     def _preview(self):
@@ -301,6 +343,11 @@ class FiberDialog(Q.QDialog):
         self.graph.set_graph(doc['graph'])
         self.canvas.set_data(self.data.image, self.data.mask, doc['graph'], self.data.manual)
         if result:
+            if 'mean_width_px' not in result['summary']:
+                from src.fiber_sections import area_metrics
+                result['summary'].update(area_metrics(self.data.mask, result['summary'], self.data.scales))
+                result['legacy_width'] = True
+                self.requires_preview = True
             for box, key in [(self.step, 'step'), (self.radius, 'radius')]:
                 with QtCore.QSignalBlocker(box):
                     box.setValue(result[key])

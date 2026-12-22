@@ -14,6 +14,7 @@ from src.app_settings import PipelineCancelled
 from src.partition_geometry import dataset_path, validate_dataset
 from src.tile_edits import tile_edit_signature
 from .dataset_trash import all_datasets
+from .export_safety import in_synthetic_store
 from .i18n import register_translations, tr
 from .label_database import DATABASE_FILENAME, STORAGE_FILENAME, LabelDatabase
 from .object_labels import _load_document, _measurement
@@ -209,7 +210,8 @@ def _validate_project(project, files, cancelled):
             relative = Path(source['path']).resolve().relative_to(root).as_posix()
             if relative not in files or files[relative][2] != source['sha256']:
                 raise _failed(relative)
-        inspect_tiff(source['path'])
+        if in_synthetic_store(Path(source['path'])) or inspect_tiff(source['path']).get('solodata_synthetic'):
+            raise _failed(source['path'])
     for dataset in all_datasets(project):
         _check_cancel(cancelled)
         if not is_unfinished_preparation(dataset):
@@ -228,6 +230,61 @@ def _validate_project(project, files, cancelled):
                 raise _failed(csv_path or dataset.get('results_dir'))
             _validate_measurement_chain(project, dataset, cancelled)
     verify_segmentation_files(project, cancelled)
+    _verify_generation_storage(project, files, cancelled)
+
+
+def _verify_generation_storage(project, files, cancelled):
+    """Bind the copy's verified archive digests to library records and generation recipes."""
+    root = filesystem_path(project.workspace)
+
+    def check(name, digest):
+        if name not in files or files[name][2] != digest:
+            raise _failed(name)
+
+    if (root / 'mask_library').is_dir():
+        from .mask_library import _library, _verified_record
+        # Only inspect the unpacked copy. Include archived donors needed by earlier versions.
+        with _library(project) as db:
+            if db is not None:
+                if [r[0] for r in db.execute('PRAGMA integrity_check')] != ['ok']:
+                    raise _failed('mask_library/library.sqlite3')
+                for ident, document, digest in db.execute('SELECT id,metadata,sha256 FROM donors'):
+                    _check_cancel(cancelled)
+                    _verified_record(ident, document)
+                    check(f'mask_library/objects/{ident}.npz', digest)
+
+    def document(name):
+        if name not in files or files[name][0] > 64 * 1024**2:
+            raise _failed(name)
+        return json.loads((root / name).read_bytes())
+
+    for folder in (root / 'synthetic').glob('Generation_*'):
+        if not folder.is_dir() or not re.fullmatch(r'Generation_[0-9]+', folder.name):
+            continue
+        from .synthetic_generation import FORMAT, TILE
+        prefix = 'synthetic/' + folder.name + '/'
+        try:
+            manifest = document(prefix + 'manifest.json')
+            if (manifest['format'] != FORMAT or not manifest['samples']
+                    or len(manifest['samples']) != manifest['count']):
+                raise _failed(prefix)
+            for index, sample in enumerate(manifest['samples'], 1):
+                _check_cancel(cancelled)
+                tile = f'Tile_{index:03d}'
+                if sample['path'] != tile or sample['id'] != tile:
+                    raise _failed(prefix)
+                name = prefix + tile + '/recipe.json'
+                check(name, sample['sha256'])
+                recipe = document(name)
+                if recipe['format'] != TILE or not recipe['layers']:
+                    raise _failed(name)
+                for path, digest in recipe['files'].items():
+                    check(prefix + tile + '/' + path, digest)
+                for assets in (recipe['background_files'], *(layer['assets'] for layer in recipe['layers'])):
+                    for path, digest in assets.items():
+                        check(prefix + path, digest)
+        except (KeyError, TypeError, AttributeError) as error:
+            raise _failed(prefix) from error
 
 
 def verify_segmentation_files(project, cancelled=None):
@@ -484,6 +541,8 @@ def _unpack_verified(archive_path, folder, progress, cancelled):
 
 
 def _require_new(path):
+    if in_synthetic_store(path):
+        raise _unsafe(path)
     if os.path.lexists(filesystem_path(path)):
         raise FileExistsError(tr('Choose a new name. This path already exists: {path}', path=path))
 

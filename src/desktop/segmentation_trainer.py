@@ -362,6 +362,9 @@ def _train(torch, folder, base, snapshot, manifest, train, validation, identity,
                        loss='mean BCE + soft Dice on native known pixels, Dice smoothing=1',
                        preprocessing='uint16 >> 8; grayscale RGB; SAM ResizeLongestSide, normalization and padding',
                        prompts='fixed simulated native XY point prompts from the snapshot; multimask_output=False')
+        if 'synthetic' in manifest:
+            summary['synthetic_train_samples'] = manifest['counts']['synthetic_samples']
+            summary['synthetic_manifest_sha256'] = manifest['synthetic']['manifest_sha256']
         weights = {key: tensor.detach().cpu() for key, tensor in model.state_dict().items()}
         weights.update({'mask_decoder.' + key: tensor for key, tensor in state['best_decoder'].items()})
         fd, name = tempfile.mkstemp(dir=folder, prefix='.candidate-', suffix='.tmp')

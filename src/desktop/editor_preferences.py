@@ -4,7 +4,7 @@ import json
 import math
 
 from src.app_settings import PipelineSettings
-from src.default_settings import EDITOR_DEFAULTS, MASK_EDITOR_DEFAULTS, TILE_PAIR_DEFAULTS
+from src.default_settings import ANNOTATION_DEFAULTS, EDITOR_DEFAULTS, MASK_EDITOR_DEFAULTS, TILE_PAIR_DEFAULTS
 
 
 EDITOR_LIMITS = {
@@ -16,18 +16,20 @@ EDITOR_LIMITS = {
 _CATALOGS = {'tile': EDITOR_DEFAULTS, 'mask': MASK_EDITOR_DEFAULTS}
 _KEY = 'personal_scientific_settings'
 _LOCAL_FACTORY = 'local_factory_processing_settings'
+_MASK_OPTIONS = ('annotate_native_tiles', 'export_native_dataset')
 
 
 def editor_factory(kind):
     """Expose editable initial values, excluding fixed safety limits."""
     values = {key: _CATALOGS[kind][key] for key in EDITOR_LIMITS[kind]}
     if kind == 'mask':
+        values.update({key: ANNOTATION_DEFAULTS[key] for key in _MASK_OPTIONS})
         values.update(TILE_PAIR_DEFAULTS)
     return values
 
 
 def editor_value(kind, key, value):
-    if kind == 'mask' and key in TILE_PAIR_DEFAULTS:
+    if kind == 'mask' and (key in _MASK_OPTIONS or key in TILE_PAIR_DEFAULTS):
         if type(value) is not bool:
             raise ValueError(key)
         return value

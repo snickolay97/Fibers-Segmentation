@@ -10,9 +10,12 @@ HINT = (
 )
 
 _OBJECTS = (
-    'In Objects → Masks → Automatic, select one object. Open Features → Fiber… to inspect its exact measurement mask over the original TIFF. Start with an isolated fiber with two clear ends. Length and width describe the 2D projection on the mask channel and plane. A single image cannot give the true 3D length.',
-    'В разделе «Объекты → Маски → Автоматический» выберите один объект. Откройте «Признаки → Волокно…», чтобы проверить точную измерительную маску на исходном TIFF. Начните с отдельного волокна с двумя различимыми концами. Длина и ширина относятся к проекции 2D в канале и плоскости маски. По одному снимку нельзя определить истинную длину в 3D.',
-    'בעצמים ← מסכות ← אוטומטי בחרו עצם אחד. פתחו את מאפיינים ← סיב… כדי לבדוק את מסכת המדידה המדויקת על גבי קובץ ה־TIFF המקורי. התחילו בסיב מבודד בעל שני קצוות ברורים. האורך והרוחב מתארים את ההיטל במישור התמונה (2D) בערוץ ובמישור של המסכה. מתמונה אחת אי אפשר להסיק את האורך האמיתי במרחב (3D).',
+    'For a Manual or SAM mask, choose a class and Confirm mask and class. Reviewed means the draft is ready. Select it and open Features. Choose Yes to publish all reviewed objects in this region and select this mask after measurement, No for existing measurements only, or Cancel to stay in Masks. You can also use Dataset → Publish reviewed objects. Switching to Automatic alone does not measure a draft. '
+    'For an already measured object go directly to Objects → Features and select it. Open Features → Fiber… to inspect its exact measurement mask over the original TIFF. Start with an isolated fiber with two clear ends. Length and width describe the 2D projection on the mask channel and plane. A single image cannot give the true 3D length.',
+    'Для ручной маски или SAM выберите класс и нажмите «Подтвердить маску и класс». Проверенная маска готова к измерению. Выберите её и откройте «Признаки». «Да» передаст все проверенные объекты области в измерения и выберет эту маску, «Нет» покажет прежние измерения, «Отмена» оставит вас в масках. Можно также выбрать «Набор данных → Передать проверенные объекты». Само переключение в автоматический режим черновик не измеряет. '
+    'Уже измеренный объект выберите сразу в разделе «Объекты → Признаки». Откройте «Признаки → Волокно…», чтобы проверить точную измерительную маску на исходном TIFF. Начните с отдельного волокна с двумя различимыми концами. Длина и ширина относятся к проекции 2D в канале и плоскости маски. По одному снимку нельзя определить истинную длину в 3D.',
+    'למסכה ידנית או SAM בחרו מחלקה ואשרו מסכה ומחלקה. מסכה שנבדקה מוכנה למדידה. בחרו אותה ופתחו מאפיינים. כן יעביר למדידה את כל העצמים שנבדקו באזור ויבחר את המסכה, לא יציג מדידות קיימות בלבד וביטול ישאיר אתכם במסכות. אפשר גם להעביר עצמים מאושרים מלשונית מערך הנתונים. מעבר לאוטומטי לבדו אינו מודד טיוטה. '
+    'לעצם שכבר נמדד עברו ישירות אל עצמים ← מאפיינים ובחרו אותו. פתחו את מאפיינים ← סיב… כדי לבדוק את מסכת המדידה המדויקת על גבי קובץ ה־TIFF המקורי. התחילו בסיב מבודד בעל שני קצוות ברורים. האורך והרוחב מתארים את ההיטל במישור התמונה (2D) בערוץ ובמישור של המסכה. מתמונה אחת אי אפשר להסיק את האורך האמיתי במרחב (3D).',
 )
 
 _REGIONS = (
@@ -27,8 +30,54 @@ _LENGTH = (
     'אורך הציר נמדד לאורך המסלול שנבדק. המיתר הוא המרחק הישר בין הקצוות. מדד הפתלתלות הוא היחס בין האורך למיתר כאשר המיתר שונה מאפס. למשל, אורך של 25 פיקסלים ומיתר של 20 פיקסלים נותנים יחס של 1.25. התכונה Aspect_Ratio עדיין מתארת את האליפסה השקולה. מדידות הסיב אינן משנות את שש תכונות החיזוי.',
 )
 
+STEPS = (
+    ('canvas', (
+        'Check the yellow Axis and both tips. The purple Skeleton follows pixel centres and may end inside the mask. The suggested axis smooths and centres the path and adjusts its tips. Drag vertices if needed.',
+        'Проверьте жёлтую ось и оба конца. Фиолетовый скелет проходит по центрам пикселей и может закончиться внутри маски. Программа сглаживает ось, уточняет её середину и концы. При необходимости перетащите вершины.',
+        'בדקו את הציר הצהוב ואת שני הקצוות. השלד הסגול עובר במרכזי הפיקסלים ועשוי להסתיים בתוך המסכה. הציר המוצע מוחלק וממורכז וקצותיו מותאמים. גררו נקודות לפי הצורך.')),
+    ('step', (
+        'Step sets the maximum spacing of width sections along the axis. Keep the defaults to read length.',
+        'Шаг задаёт максимальное расстояние между сечениями вдоль оси. Для длины можно оставить исходные настройки.',
+        'הצעד קובע את המרווח המרבי בין חתכי הרוחב לאורך הציר. למדידת אורך אפשר להשאיר את ברירות המחדל.')),
+    ('radius', (
+        'Radius sets how far each section extends on either side of the axis, in pixels. It controls the strip width.',
+        'Радиус задаёт, на сколько пикселей сечение выходит в каждую сторону от оси. От него зависит ширина развёртки.',
+        'הרדיוס קובע כמה פיקסלים נבדקים בכל צד של הציר בכל חתך, וכך נקבע רוחב הרצועה.')),
+    ('whole', (
+        'Whole plane adds a comparison of image directions across the entire source plane. It does not change length.',
+        '«Вся плоскость» добавляет сравнение направлений по яркости на всей плоскости исходника. Длина от этого не меняется.',
+        'כל המישור מוסיף השוואת כיווני בהירות בכל מישור המקור. אין לכך השפעה על האורך.')),
+    ('calculate', (
+        'Click Calculate to preview. If disabled, finish editing or draw one open path inside the mask with New axis.',
+        'Нажмите «Рассчитать» для предпросмотра. Если кнопка недоступна, закончите правку или нарисуйте один незамкнутый путь внутри маски инструментом «Новая ось».',
+        'לחצו על חישוב לתצוגה מקדימה. אם הכפתור מושבת, סיימו את העריכה או ציירו מסלול פתוח בתוך המסכה עם ציר חדש.')),
+    ('length', (
+        'Read Fiber length (2D) above the image in px and, with calibration, µm. It follows the axis. Chord is the direct distance between tips. Tortuosity is length divided by chord.',
+        'Длина волокна (2D) над изображением идёт вдоль оси. Единицы — px и при калибровке мкм. Хорда соединяет концы по прямой. Извилистость равна длине, делённой на хорду.',
+        'אורך הסיב במישור מוצג מעל התמונה בפיקסלים ועם כיול גם במיקרומטרים. המיתר מחבר את הקצוות בקו ישר. הפתלתלות היא האורך חלקי המיתר.')),
+    ('tabs', (
+        'Width profile shows width along the axis, including on hand-drawn masks. Red sections are excluded from the median. Mean width = area / length. Fiber AR = length / mean width. Graph lists branches, Orientation shows directions and Comparison checks a reference.',
+        'Профиль показывает ширину вдоль оси, в том числе для ручных масок. Красные сечения исключены из медианы. Средняя ширина = площадь / длина. AR волокна = длина / средняя ширина. «Граф» показывает ветви, «Ориентация» — направления, «Сравнение» — отклонение от эталона.',
+        'פרופיל הרוחב מציג רוחב לאורך הציר גם במסכות ידניות. חתכים אדומים אינם נכללים בחציון. הרוחב הממוצע הוא השטח חלקי האורך. AR הוא האורך חלקי הרוחב הממוצע. גרף מציג ענפים, כיווניות מציגה כיוונים והשוואה מציגה הבדל מערך ייחוס.')),
+    ('save_button', (
+        'After checking the path, choose Confirm and save… to keep the length in Features. Save graph stores only the skeleton. Close Fiber to return to the object.',
+        'После проверки пути нажмите «Подтвердить и сохранить…», чтобы видеть длину в «Признаках». «Сохранить граф» записывает только скелет. Закройте окно волокна, чтобы вернуться к объекту.',
+        'לאחר בדיקת המסלול בחרו אישור ושמירה… כדי לראות את האורך במאפיינים. שמירת גרף שומרת רק את השלד. סגרו את חלון הסיב כדי לחזור לעצם.')),
+)
+
+_GUIDE = tuple('\n'.join(f'{n}. {step[i]}' for n, (_, step) in enumerate(STEPS, 1)) for i in range(3))
+GUIDE_TITLE = ('Show steps in Fiber · 2D', 'Показать шаги в окне «Волокно · 2D»', 'הצגת השלבים בחלון סיב · 2D')
+
+_WIDTH = (
+    'Select the measured object in Objects → Features. The card shows an automatic estimate for a unique suggested axis, or the latest matching confirmed axis, without opening Fiber. Read px or calibrated µm. Only the median depends on accepted sections. Features shows the median of accepted cross-sections, mean width A/L and Fiber AR = L²/A for one complete fiber. A is total mask area, L is 2D axis length. For 200 µm² and 40 µm, mean width is 5 µm and AR is 8. The ellipse axis ratio uses second moments and does not imply equal area. manual_added flags mask pixels. Older reports may reject all sections (0/48) of a fully manual mask. Recalculate the same mask. A fully hand-drawn mask defines the boundaries. Local repairs still exclude affected sections. Whole-mask area includes repairs. In older versions use Calculate and Confirm and save… to save updated widths.',
+    'Выберите измеренный объект в «Объекты → Признаки». В карточке сразу видна оценка по однозначной оси или последний подтверждённый результат для этой маски и масштаба (px, при калибровке также мкм). От принятых сечений зависит только медиана. «Признаки» показывают медиану по принятым сечениям, среднюю ширину A/L и AR волокна = L²/A. Для одного целого волокна A — полная площадь маски, L — длина оси в 2D. При 200 мкм² и 40 мкм средняя ширина равна 5 мкм, AR равен 8. Оси эллипса определяют по вторым моментам, равенство площадей не требуется. manual_added относится к пикселям маски. В старом отчёте по целиком ручной маске могли отклоняться все сечения (0/48). Пересчитайте ту же маску. У целиком нарисованной маски границы задаёт контур. Сечения через локальные достройки исключаются, а в площадь маски достройки входят. Для старой версии измерения нажмите «Рассчитать», затем «Подтвердить и сохранить…».',
+    'בחרו עצם שנמדד בעצמים ← מאפיינים. בכרטיס מופיע אומדן אוטומטי לציר חד משמעי או המדידה המאושרת האחרונה לאותה מסכה וקנה מידה, בפיקסלים ובכיול גם במיקרומטרים. רק החציון תלוי בחתכים התקינים. במאפיינים מופיעים חציון החתכים התקינים, רוחב ממוצע A/L ויחס AR = L²/A. עבור סיב שלם אחד A הוא שטח המסכה כולה ו־L הוא אורך הציר במישור. עבור 200 מיקרומטרים רבועים ו־40 מיקרומטרים הרוחב הממוצע הוא 5 מיקרומטרים והיחס הוא 8. צירי האליפסה נקבעים לפי מומנטים מסדר שני ללא דרישה לשטח זהה. manual_added מסמן פיקסלים במסכה. בגרסאות קודמות ייתכן שכל החתכים במסכה ידנית נפסלו (0/48). חשבו מחדש באותה מסכה. במסכה שצוירה ביד קו המתאר קובע את הגבול. חתכים דרך תיקונים מקומיים נפסלים אך התיקונים נכללים בשטח. לגרסה ישנה בחרו חישוב ואחר כך אישור ושמירה….',
+)
+
 _SECTIONS = (
+    (GUIDE_TITLE, _GUIDE),
     (('Start with a single fiber', 'Выбрать одно волокно', 'בחירת סיב יחיד'), _OBJECTS),
+    (('Mean width and Fiber AR', 'Средняя ширина и AR волокна', 'רוחב ממוצע ויחס AR'), _WIDTH),
     (('Use a mask and a line', 'Использовать маску и линию', 'שימוש במסכה ובקו'), _REGIONS),
     (('Check the proposed axis', 'Проверить предложенную ось', 'בדיקת הציר המוצע'), (
         'One open skeleton with two ends can provide an initial axis. If smoothing crosses the background, the path can follow diagonal contacts or the skeleton itself. Check both tips and bends against the image. Review compact shapes, rings, forks, crossings and gaps manually. Adding all branch lengths cannot establish the length of one fiber.',
@@ -87,9 +136,9 @@ _SECTIONS = (
         'בדקו את הציר אם אין קטע של המסכה בנקודה (outside_mask) או אם כמה קטעים חוצים את הרצועה (multiple_intervals). אם הגבול מגיע לקצה הרצועה (strip_edge), נסו להגדיל את מחצית רוחבה. סיבות נוספות לפסילה הן קצה התמונה (image_edge), גבול קטוע או לא ודאי (clipped) ותוספת ידנית (manual_added).',
     )),
     (('Read the width statistics', 'Прочитать сводку ширины', 'קריאת סיכום הרוחב'), (
-        'Check how many sections were accepted and where gaps appear in each curve. Exclusions leave both estimates blank. The median and interquartile range (IQR = Q3 − Q1) use normal widths from accepted sections. With no accepted sections the width summary stays empty. Length and chord can still describe a valid axis.',
-        'Проверьте число принятых сечений и положение разрывов на графике. У исключённых сечений обе оценки пусты. Для медианы и межквартильного размаха (IQR = Q3 − Q1) берутся только измерения ширины по нормали в принятых сечениях. Если их нет, сводные оценки ширины останутся пустыми. Длина и хорда корректной оси по-прежнему доступны.',
-        'בדקו כמה חתכים התקבלו והיכן יש פערים בגרפים. בחתכים שנפסלו שני האומדנים נשארים ריקים. החציון והטווח הבין־רבעוני (IQR = Q3 − Q1) מחושבים לפי הרוחב בכיוון הניצב בחתכים שהתקבלו. אם לא התקבל אף חתך, סיכום הרוחב נשאר ריק. עדיין אפשר לקרוא את האורך והמיתר של ציר תקין.',
+        'The median and interquartile range (IQR = Q3 − Q1) use normal widths from accepted sections. Without valid sections these remain empty. Mean width and Fiber AR are still available for a valid axis.',
+        'Для медианы и межквартильного размаха (IQR = Q3 − Q1) берутся только измерения ширины по нормали в принятых сечениях. Если их нет, медиана и IQR пусты. Для корректной оси средняя ширина и AR доступны.',
+        'החציון והטווח הבין־רבעוני (IQR = Q3 − Q1) מחושבים לפי הרוחב בניצב לציר בחתכים תקינים בלבד. ללא חתכים תקינים הם ריקים. הרוחב הממוצע ויחס AR זמינים לציר תקין.',
     )),
     (('Read the width profile', 'Прочитать профиль ширины', 'קריאת פרופיל הרוחב'), (
         'Width profile plots each estimate against distance along the axis. Toggle curves separately. With calibration, switch both axes from px to µm. Each column in the straightened strip samples original intensity along one normal at 1 px intervals using bilinear interpolation. The middle row follows the axis. Contrast changes affect the display only. NaN marks positions beyond the crop.',
@@ -122,9 +171,9 @@ _SECTIONS = (
         'הכפתור חישוב מציג טיוטה. בדקו את שני הקצוות, החתכים שנפסלו והתוספות הידניות. ליצירת גרסה בחרו אישור ושמירה… אם המסלול אינו חד־משמעי, בחרו שמירת גרף לשמירת ענפים בודדים ללא קביעת אורך של סיב יחיד. פתיחת גרסה… מציגה גרסאות בעלות אותה מסכה ואותו כיול. אחרי שינוי המסכה פתחו את העצם הנוכחי ובדקו שוב את הציר.',
     )),
     (('Export a version', 'Экспортировать версию', 'ייצוא גרסה'), (
-        'Export… copies a saved version from measurements/Fibers/Fiber_### to a new folder. Keep manifest.json and branches.csv together. A confirmed axis also includes summary.csv, axis.csv, sections.csv, orientation.csv and the straightened image strip.tif. CSV fields source_x and source_y use original pixel centres with Y pointing down.',
-        'Кнопка «Экспорт…» копирует сохранённую версию из measurements/Fibers/Fiber_### в новую папку. Храните manifest.json и branches.csv вместе. Для подтверждённой оси добавляются summary.csv, axis.csv, sections.csv, orientation.csv и развёртка strip.tif. Поля CSV source_x и source_y задаются относительно центров пикселей исходного снимка при Y вниз.',
-        'הכפתור ייצוא… מעתיק גרסה שמורה מתוך measurements/Fibers/Fiber_### לתיקייה חדשה. שמרו יחד את manifest.json ואת branches.csv. עבור ציר מאושר נשמרים גם summary.csv, axis.csv, sections.csv, orientation.csv והתמונה הפרושה strip.tif. השדות source_x ו־source_y בקובצי CSV מתייחסים למרכזי הפיקסלים בתמונת המקור כאשר ציר Y פונה מטה.',
+        'In Fiber… use Open version… to reopen the confirmed axis. Comparison takes a reference in matching units. Changing it requires confirming and saving a new version before export. Use Export… inside Fiber for this report. The Results table is separate. Export… copies a saved version from measurements/Fibers/Fiber_### to a new folder. Keep manifest.json and branches.csv together. A confirmed axis also includes summary.csv, axis.csv, sections.csv, orientation.csv and the straightened image strip.tif. CSV fields source_x and source_y use original pixel centres with Y pointing down.',
+        'В «Волокно…» нажмите «Открыть версию…» и выберите подтверждённую ось. На вкладке «Сравнение» укажите эталон в тех же единицах. После правки эталона подтвердите и сохраните новую версию перед экспортом. Экспорт отчёта находится в самом окне волокна. Таблица результатов выгружается отдельно. Кнопка «Экспорт…» копирует сохранённую версию из measurements/Fibers/Fiber_### в новую папку. Храните manifest.json и branches.csv вместе. Для подтверждённой оси добавляются summary.csv, axis.csv, sections.csv, orientation.csv и развёртка strip.tif. Поля CSV source_x и source_y задаются относительно центров пикселей исходного снимка при Y вниз.',
+        'בחלון סיב… בחרו פתיחת גרסה… ופתחו ציר מאושר. בהשוואה הזינו ערך ייחוס באותן יחידות. לאחר שינויו אשרו ושמרו גרסה חדשה לפני הייצוא. ייצוא דוח הסיב נמצא בחלון הסיב עצמו. טבלת התוצאות מיוצאת בנפרד. הכפתור ייצוא… מעתיק גרסה שמורה מתוך measurements/Fibers/Fiber_### לתיקייה חדשה. שמרו יחד את manifest.json ואת branches.csv. עבור ציר מאושר נשמרים גם summary.csv, axis.csv, sections.csv, orientation.csv והתמונה הפרושה strip.tif. השדות source_x ו־source_y בקובצי CSV מתייחסים למרכזי הפיקסלים בתמונת המקור כאשר ציר Y פונה מטה.',
     )),
     (('When a limit is reached', 'Если превышено ограничение', 'חריגה ממגבלה'), (
         'Check the crop ({max_crop_pixels:,} px), skeleton ({max_skeleton_pixels:,} px) and axis ({max_vertices:,} vertices). At most {max_sections:,} sections and {max_strip_pixels:,} strip samples are allowed. Increase the step to reduce the number of sections. A narrower strip uses less memory but must still reach beyond both mask boundaries.',
@@ -132,6 +181,15 @@ _SECTIONS = (
         'בדקו את גודל התמונה החתוכה (עד {max_crop_pixels:,} פיקסלים), את השלד (עד {max_skeleton_pixels:,} פיקסלים) ואת הציר (עד {max_vertices:,} קודקודים). אפשר לחשב עד {max_sections:,} חתכים ועד {max_strip_pixels:,} דגימות ברצועה. הגדילו את הצעד כדי להפחית את מספר החתכים. רצועה צרה חוסכת בזיכרון אך עליה לחרוג משני גבולות המסכה.',
     )),
 )
+
+
+def tab_tips(language):
+    """Reuse the manual's descriptions in the four analysis tabs."""
+    index = ('en', 'ru', 'he').index(language)
+    sections = {title[0]: body[index] for title, body in _SECTIONS}
+    for title in ('Read the width profile', 'Read the skeleton', 'Interpret orientation',
+                  'Compare manual measurements'):
+        yield sections[title].format(**FIBER_DEFAULTS, bin_width=f'{180 / FIBER_DEFAULTS["orientation_bins"]:g}').strip()
 
 
 def install(topics, guided, related, translate):
@@ -148,3 +206,7 @@ def install(topics, guided, related, translate):
     for destination, summary in entries.items():
         related[destination] += (key,)
         topics[destination]['paragraphs'] += (translate(*summary),)
+    topics['object_features']['paragraphs'] += (translate(*_WIDTH), translate(
+        'Fiber length (2D) displays an estimate for a proposed path. Verify the yellow axis in Fiber… → Show steps. Calculate previews the length. Confirm and save… then close the window to see the latest confirmed length for this mask and scale. Without a unique path, inspect the mask and draw the axis if justified.',
+        '«Длина волокна (2D)» показывает оценку по предложенному пути. Проверьте жёлтую ось в «Волокно… → Показать шаги». «Рассчитать» даёт предпросмотр. Нажмите «Подтвердить и сохранить…» и закройте окно, чтобы увидеть последнюю подтверждённую длину для этой маски и масштаба. Если однозначного пути нет, проверьте маску и при возможности проведите ось вручную.',
+        'אורך סיב במישור מציג אומדן לאורך המסלול המוצע. בדקו את הציר הצהוב בסיב… ← הצגת השלבים. חישוב מציג תצוגה מקדימה. בחרו אישור ושמירה… וסגרו את החלון כדי לראות את האורך המאושר האחרון למסכה ולקנה המידה. אם אין מסלול חד משמעי, בדקו את המסכה ושרטטו ציר אם ניתן.'),)

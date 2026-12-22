@@ -20,6 +20,8 @@ def main(argv=None):
             parser.add_argument('--seed',type=int,default=DEFAULTS['seed'])
         if action in ('readiness','snapshot'):
             parser.add_argument('--within-source-demo',action='store_true')
+            parser.add_argument('--synthetic-generation', help='Include eligible train-only tiles from Generation_NNN.')
+            parser.add_argument('--synthetic-percent', type=int, help='Cap synthetic train samples at 1–99 percent.')
         if action in ('worker','resume','status','cancel','compare','activate'):
             parser.add_argument('--run',required=True)
         if action=='worker':
@@ -53,7 +55,8 @@ def main(argv=None):
         from src.desktop.segmentation_snapshot import inspect_readiness, build_snapshot
         from src.desktop.storage_names import version_path
         project = Project.load(file,recover_labels=False)
-        options = dict(seed=args.seed,allow_within_source_demo=args.within_source_demo)
+        options = dict(seed=args.seed, allow_within_source_demo=args.within_source_demo,
+                       synthetic_generation=args.synthetic_generation, synthetic_percent=args.synthetic_percent)
         if args.action=='readiness':
             result = inspect_readiness(project,**options)
         else:

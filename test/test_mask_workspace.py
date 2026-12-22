@@ -78,6 +78,79 @@ class MaskWorkspaceTests(unittest.TestCase):
         self.wait_until(lambda: m.editor is not None and m.editor.session is not None)
         return m.editor
 
+    def test_export_size_changes_without_reopening_or_switching_the_annotation_grid(self):
+        import tifffile
+        e = self.wait_for_editor()
+        session = e.session
+        e.create_contour([(12, 12), (26, 12), (26, 26), (12, 26)])
+        session.set_class(0)
+        e.confirm_object()
+        e.complete.setChecked(True)
+
+        def export(number, shape):
+            root = Path(self.window.project.path).parent
+            with patch.object(QtWidgets.QFileDialog, 'getExistingDirectory', return_value=str(root)):
+                e.dataset_export_button.click()
+            self.wait_until(lambda: e._export_task is None)
+            region = root / f'Training_dataset_{number:03d}' / 'regions' / '000001'
+            self.assertTrue(region.exists(), e.status.text())
+            for layer in ('image', 'instances', 'valid', 'unknown', 'foreground', 'ignore'):
+                self.assertEqual(tifffile.imread(region / (layer+'.tif')).shape, shape)
+
+        export(1, (128, 128))
+
+        def toggle_export():
+            dialog = self.app.activeModalWidget()
+            dialog.tabs.setCurrentWidget(dialog._tabs['mask'])
+            dialog._rows['mask']['export_native_dataset'][-1].click()
+            dialog.ok.click()
+
+        QtCore.QTimer.singleShot(0, toggle_export)
+        self.window.open_settings()
+        self.assertIs(e.session, session)
+        self.assertEqual(e.sam_grid.currentData(), 'model')
+        export(2, session.image.shape)
+
+    def test_native_setting_switches_open_draft_and_persists_until_reset(self):
+        w = self.window
+        e = self.wait_for_editor()
+        session = e.session
+        self.assertEqual(e.viewer._base_image.size(), QtCore.QSize(128, 128))
+        e._set_tool('paint')
+        viewport = e.viewer.view.viewport()
+        for xy in [(20, 110), (20, 20)]:
+            pos = e.viewer.view.mapFromScene(QtCore.QPointF(*xy))
+            QTest.mouseClick(viewport, QtCore.Qt.MouseButton.LeftButton, pos=pos)
+            self.assertEqual(len(session.objects), int(xy[1] == 20))
+        mask = session.objects[session.selected_id]['mask'].copy()
+        self.assertTrue(mask[20, 20])
+
+        def toggle_native():
+            dialog = self.app.activeModalWidget()
+            dialog.tabs.setCurrentWidget(dialog._tabs['mask'])
+            dialog._rows['mask']['annotate_native_tiles'][-1].click()
+            dialog.ok.click()
+
+        QtCore.QTimer.singleShot(0, toggle_native)
+        w.open_settings()
+        self.assertIs(e.session, session)
+        self.assertEqual(e.viewer._base_image.size(), QtCore.QSize(*session.image.shape[::-1]))
+        self.assertTrue(session.can_undo)
+        np.testing.assert_array_equal(session.objects[session.selected_id]['mask'], mask)
+        e.save_annotations()
+        w.objects_page.masks.select_mode('auto')
+        w.objects_page.masks.select_mode('manual')
+        reopened = self.wait_for_editor()
+        self.assertIsNot(reopened, e)
+        self.assertEqual(reopened.sam_grid.currentData(), 'native')
+        np.testing.assert_array_equal(reopened.session.objects[session.selected_id]['mask'], mask)
+        QtCore.QTimer.singleShot(0, toggle_native)
+        w.open_settings()
+        self.assertEqual(reopened.sam_grid.currentData(), 'model')
+        reopened.next_tile_button.click()
+        self.wait_until(lambda: reopened.session is not None and reopened.session.image.shape != mask.shape)
+        self.assertEqual(reopened.viewer._base_image.size(), QtCore.QSize(128, 128))
+
     def erase_in_tile_editor(self, *, notify=True):
         from src.desktop.tile_edit import TileEdit
         w = self.window
@@ -282,6 +355,33 @@ class MaskWorkspaceTests(unittest.TestCase):
         self.assertIs(m.editor, e)
         self.assertTrue(e.has_pending_changes())
         self.assertIn(ident, e.session.objects)
+
+    def test_features_from_reviewed_mask(self):
+        from src.desktop.help_targets import resolve
+        w = self.window
+        e = w.objects_page.masks.editor
+        self.assertIsNotNone(resolve(w, 'mask_ruler'))
+        e.create_contour([(30, 30), (36, 30), (36, 36), (30, 36)])
+        e.session.set_class(1)
+        e.session.confirm()
+        e.create_contour([(12, 12), (26, 12), (26, 26), (12, 26)])
+        area = int(e.session.objects[e.session.selected_id]['mask'].sum())
+        e.session.set_class(1)
+        e.session.confirm()
+        e._changed()
+        self.assertIsNotNone(e.save_annotations())
+        buttons = QtWidgets.QMessageBox.StandardButton
+        with patch.object(QtWidgets.QMessageBox, 'question', return_value=buttons.Cancel):
+            w.object_modes.setCurrentIndex(2)
+        self.assertEqual(w.object_modes.currentIndex(), 0)
+        self.assertFalse(service.results_are_current(w.selected_dataset()))
+        with patch.object(QtWidgets.QMessageBox, 'question', return_value=buttons.Yes):
+            w.object_modes.setCurrentIndex(2)
+            self.wait_until(lambda: w.process is None and w.object_modes.currentIndex() == 2, timeout=45)
+        self.wait_until(w.objects_page.features.fiber_button.isEnabled)
+        self.assertEqual(float(w.objects_page.current_row()['Area']), area)
+        self.assertEqual(len(w.objects_page.available), 2)
+        self.assertTrue(w.objects_page.features.values['Area'].text())
 
     def test_publish_detached_draft_through_measurement_worker(self):
         w = self.window

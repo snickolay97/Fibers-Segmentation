@@ -227,7 +227,9 @@ class MaskWorkspace(QtWidgets.QWidget):
         if editor is None or editor is not self.sender() or not editor.request:
             return
         action, options = editor.request
+        annotation = editor.feature_annotation
         if editor.project is self.host.project and self.host.start_job(action, **options):
+            self.host._feature_annotation = annotation
             self.select_mode('auto')
         elif self.editor is editor:
             editor.request = None

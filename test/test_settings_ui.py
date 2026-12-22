@@ -288,13 +288,15 @@ class SettingsUiTests(unittest.TestCase):
             if reset:
                 dialog._reset(False)
             else:
-                for key in TILE_PAIR_DEFAULTS:
+                for key in (*TILE_PAIR_DEFAULTS, 'annotate_native_tiles', 'export_native_dataset'):
                     dialog._rows['mask'][key][-1].click()
             dialog.ok.click()
 
         QtCore.QTimer.singleShot(0, set_options)
         window.open_settings()
         first = TrainingEditor(self.project, parent=window)
+        self.assertFalse(first.sam_grid.prefer_model)
+        self.assertTrue(read_profile(self.preferences)['mask']['export_native_dataset'])
         self.assertTrue(first.pair.compare.isChecked())
         self.assertTrue(first.pair.auto_save.isChecked())
         self.assertTrue(first.pair.isHidden())
@@ -302,6 +304,8 @@ class SettingsUiTests(unittest.TestCase):
         QtCore.QTimer.singleShot(0, lambda: set_options(True))
         window.open_settings()
         second = TrainingEditor(self.project, parent=window)
+        self.assertTrue(second.sam_grid.prefer_model)
+        self.assertFalse(read_profile(self.preferences)['mask']['export_native_dataset'])
         self.assertFalse(second.pair.compare.isChecked())
         self.assertFalse(second.pair.auto_save.isChecked())
         second.close()

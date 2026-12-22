@@ -280,7 +280,9 @@ from .fiber_help import HINT as _FIBER_HELP
 _HELP['fiber_analysis'] = _FIBER_HELP[:2]
 HELP_HEBREW['fiber_analysis'] = _FIBER_HELP[2]
 
-from . import classic_help, recipe_help, soloimage_help, stack_help
+from . import classic_help, recipe_help, soloimage_help, stack_help, synthetic_help
+_HELP['synthetic_data'] = synthetic_help.HINT[:2]
+HELP_HEBREW['synthetic_data'] = synthetic_help.HINT[2]
 for _key, _guide in (('soloimage', soloimage_help), ('classic_layers', classic_help),
                      ('recipes', recipe_help), ('stack_viewer', stack_help)):
     _HELP[_key] = _guide.HINT[:2]

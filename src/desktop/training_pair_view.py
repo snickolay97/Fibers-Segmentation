@@ -1,13 +1,11 @@
 """Paired native tile views and display-only visibility of object masks."""
 from functools import partial
 
-from src.default_settings import TILE_PAIR_DEFAULTS
 from src.object_classes import OBJECT_CLASS_CATALOG
-from .editor_preferences import read_profile
 from .i18n import tr
 from .image_levels import grayscale_image
 from .qt import QtCore, QtGui, QtWidgets
-from .tile_pair_text import PAIR_SETTINGS
+from .tile_pair_text import TILE_SETTINGS
 from .training_controls import action_help
 from .training_gestures import annotation_overlay
 from .training_pair import prepare_tile_transfer, read_tile_peer
@@ -98,18 +96,16 @@ class MaskMenu(QtWidgets.QToolButton):
 class TilePairView(QtWidgets.QWidget):
     """Own the read-only peer. Only the editor's primary session receives gestures."""
 
-    def __init__(self, editor):
+    def __init__(self, editor, defaults):
         super().__init__(editor)
         self.editor = editor
         self.peer = self.overlay = None
         self._generation = 0
         self._syncing = False
         self._tasks = {}
-        prefs = getattr(editor.parent(), 'preferences', None)
-        defaults = read_profile(prefs)['mask'] if prefs is not None else TILE_PAIR_DEFAULTS
 
         def option(key):
-            title, hint = PAIR_SETTINGS[key]
+            title, hint = TILE_SETTINGS[key]
             check = QtWidgets.QCheckBox(tr(title))
             action_help(check, 'training_annotations', hint)
             check.setChecked(defaults[key])
@@ -196,20 +192,13 @@ class TilePairView(QtWidgets.QWidget):
         self.peer_masks.bind(None)
         self.peer_masks.hide()
         self.swap.hide()
-        native = e._grid is None
-        self.compare.setEnabled(native)
-        e.show_reference.setEnabled(native)
-        if not native:
-            for viewer in (e.viewer, view):
-                viewer.set_comparison_pan(False)
-            view.hide()
-            view.clear()
-            return
         compare = e._tile_frame is not None and self.compare.isChecked()
         for viewer in (e.viewer, view):
             viewer.set_comparison_pan(compare)
         if e._tile_frame is not None:
-            caption = tr('Editing · {variant}', variant=e.tile_pixels.currentText()) if compare else tr('Annotated tile')
+            caption = e.sam_grid.model_caption() if e._grid else tr('Annotated tile')
+            if compare:
+                caption = tr('Editing · {variant}', variant=e.tile_pixels.currentText())
             e.viewer.set_caption(caption)
         view.setVisible(compare or (e._tile_frame is not None and e.show_reference.isChecked()))
         if compare:
@@ -220,7 +209,7 @@ class TilePairView(QtWidgets.QWidget):
             task.signals.done.connect(self._loaded)
             image_pool().start(task)
         elif e.show_reference.isChecked() and e._tile_frame is not None:
-            view.set_image_frame(e._tile_frame, tr('Tile without overlays'), ruler_scale=(1, 1, None))
+            view.set_image_frame(e.viewer._base_image, tr('Tile without overlays'), ruler_scale=e.viewer.ruler.scale)
         else:
             view.clear()
 
@@ -239,9 +228,11 @@ class TilePairView(QtWidgets.QWidget):
         if self.peer is None or self.peer.image_fingerprint != peer.image_fingerprint:
             variant = tr('Original (no filters)' if peer.context.get('pixel_source') == 'original'
                          else 'Processed / active tile')
-            frame = grayscale_image(e._annotation_display(peer.image, peer.valid))
+            from .sam_grid import SamGrid
+            frame = (e.model_frame(SamGrid(peer, for_display=True)) if e._grid else
+                     grayscale_image(e._annotation_display(peer.image, peer.valid)))
             self.overlay = None
-            view.set_image_frame(frame, tr('View only · {variant}', variant=variant), ruler_scale=(1, 1, None))
+            view.set_image_frame(frame, tr('View only · {variant}', variant=variant), ruler_scale=e.viewer.ruler.scale)
         self.peer = peer
         self._sync_view(e.viewer, view)
         self.peer_masks.bind(peer)
@@ -255,10 +246,12 @@ class TilePairView(QtWidgets.QWidget):
         scene = self.editor.reference_viewer.scene
         if self.overlay is not None:
             scene.removeItem(self.overlay)
-        rgba = annotation_overlay(self.peer, None, hidden=self.peer_masks.hidden)
+        rgba = annotation_overlay(self.peer, None, hidden=self.peer_masks.hidden,
+                                  shade_invalid=self.editor._grid is None)
         h, w = rgba.shape[:2]
         frame = QtGui.QImage(rgba.data, w, h, w*4, QtGui.QImage.Format.Format_RGBA8888)
         self.overlay = scene.addPixmap(QtGui.QPixmap.fromImage(frame))
+        self.overlay.setScale(self.editor.annotation_scale)
         self.overlay.setZValue(1)
 
     def save_selected(self):
@@ -286,7 +279,7 @@ class TilePairView(QtWidgets.QWidget):
                 e._dirty = True
             e._error(tr('Editing draft saved. Check the other tile and retry. {reason}', reason=str(error)))
             return
-        if self.compare.isChecked() and e._grid is None:
+        if self.compare.isChecked():
             self._generation += 1
             self._display(peer)
         e.status.setText(tr('Selected mask saved on both tiles.'))

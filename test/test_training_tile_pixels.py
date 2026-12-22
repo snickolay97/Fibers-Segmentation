@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
+import cv2
 import numpy as np
 import tifffile
 
@@ -16,13 +17,15 @@ from src.app_settings import PipelineSettings
 from src.block2_slicer import SmartSlicer
 from src.desktop import service
 from src.desktop.i18n import get_language, set_language
+from src.desktop.image_levels import image_samples
 from src.desktop.project import Project
-from src.desktop.qt import QtCore, QtWidgets
+from src.desktop.qt import QtCore, QtGui, QtWidgets
 from src.desktop.tile_edit import TileEdit, TileEditContext
 from src.desktop.tile_pixels import tile_origin
 from src.desktop.training_annotations import AnnotationSession, reopen_active
 from src.desktop.training_editor import TrainingEditor, read_annotation_region
 from src.desktop.training_publication import publish_annotations
+from src.partition_geometry import read_tile_image
 from src.tile_edits import tile_artifact_path
 
 
@@ -100,15 +103,42 @@ class TrainingTilePixelsTests(unittest.TestCase):
         self.assertEqual(editor.session.context.get('pixel_source', 'active'), variant)
         item = editor.viewer._pixmap_item
         self.assertIsNotNone(item, 'The selected tile must appear on the canvas')
-        h, w = editor.session.image.shape
+        h, w = editor.session.context['transform']['output_shape']
         self.assertEqual((item.pixmap().width(), item.pixmap().height()), (w, h))
 
-    def test_initial_and_subsequent_tile_selection_display_the_native_pixels(self):
+    def rendered_tile(self, editor):
+        frame = QtGui.QImage(editor.viewer._base_image.size(), QtGui.QImage.Format.Format_RGB32)
+        area = QtCore.QRectF(frame.rect())
+        painter = QtGui.QPainter(frame)
+        try:
+            editor.viewer.scene.render(painter, area, area)
+        finally:
+            painter.end()
+        gray = frame.convertToFormat(QtGui.QImage.Format.Format_Grayscale8)
+        return image_samples(gray).copy()
+
+    def test_model_grid_keeps_excluded_pixels_black_inside_native_bounds(self):
+        self.prepare()
+        editor = self.editor()
+        image, valid, context = self.read(False)
+        valid[:8] = False
+        image[~valid] = 0
+        editor.open_region(image, valid, context)
+        rendered = self.rendered_tile(editor)
+        self.assertTrue(np.all(rendered[:8] == 0))
+        self.assertTrue(np.any(rendered == 41))
+        editor.sam_grid.setCurrentIndex(editor.sam_grid.findData('native'))
+        self.assertGreater(self.rendered_tile(editor)[3, 3], 0)
+
+    def test_initial_and_subsequent_tiles_share_a_padded_canvas(self):
         self.prepare()
         editor = self.editor()
         editor.show()
         self.wait_for_tile(editor, self.record['filename'])
         item = editor.viewer._pixmap_item.pixmap().toImage()
+        self.assertEqual(item.pixelColor(63, 63).red(), 0)
+        prepared = read_tile_image(Path(self.dataset['path']) / self.record['filename'], cv2.IMREAD_UNCHANGED)
+        np.testing.assert_array_equal(self.rendered_tile(editor), prepared)
         y, x = np.argwhere(editor.session.valid)[0]
         self.assertEqual(item.pixelColor(int(x), int(y)).red(), 41)
         other = next(r for r in service.tile_records(self.dataset) if r['filename'] != self.record['filename'])
@@ -123,8 +153,23 @@ class TrainingTilePixelsTests(unittest.TestCase):
         self.assertIn('Disk full', editor.status.text())
         editor.targets.setCurrentIndex(index)
         self.wait_for_tile(editor, other['filename'])
+        prepared = read_tile_image(Path(self.dataset['path']) / other['filename'], cv2.IMREAD_UNCHANGED)
+        np.testing.assert_array_equal(self.rendered_tile(editor), prepared)
         np.testing.assert_array_equal(editor.session.image[editor.session.valid], 41)
         self.assertIn(obj, AnnotationSession.load(draft.saved_path).objects)
+
+    def test_cropped_region_uses_native_pixels_without_changing_full_tile_preference(self):
+        self.prepare()
+        editor = self.editor()
+        editor.open_region(*self.read(False, [2, 3, 18, 21]))
+        self.assertEqual(editor.viewer._base_image.size(), QtCore.QSize(16, 18))
+        self.assertEqual(editor.sam_grid.currentData(), 'native')
+        self.assertFalse(editor.sam_grid.isEnabled())
+        self.assertEqual(editor._sam_request().image.shape, (18, 16))
+        editor.open_region(*self.read(False))
+        self.assertTrue(editor.sam_grid.isEnabled())
+        self.assertEqual(editor.sam_grid.currentData(), 'model')
+        self.assertEqual(editor.viewer._base_image.size(), QtCore.QSize(64, 64))
 
     def test_missing_original_clears_previous_frame_and_reports_the_problem(self):
         from PyQt6.QtTest import QTest
@@ -190,6 +235,58 @@ class TrainingTilePixelsTests(unittest.TestCase):
         np.testing.assert_array_equal(image, expected)
         self.assertFalse(context['contains_synthetic_signal'])
         self.assertIsNotNone(context['active_edit'])
+
+    def test_export_uses_active_and_prepared_raw_model_images_without_resizing(self):
+        from src.desktop.training_dataset_export import export_training_dataset
+        self.prepare(raw=True)
+        edit_context = TileEditContext(str(self.root), 'dataset', self.dataset['path'], self.record, 'native')
+        edit = TileEdit(tile_artifact_path(self.dataset['path'], self.record, 'native_filename'), edit_context)
+        edit.apply_gamma(.5)
+        edit.save()
+        for original in (False, True):
+            session = AnnotationSession(*self.read(original))
+            session.set_complete(True)
+            session.save(self.project)
+        dest = self.root/'export'
+        with patch('src.desktop.training_dataset_export.fixed_canvas', side_effect=AssertionError('resized again')):
+            export_training_dataset(self.project, dest)
+        rows = json.loads((dest/'manifest.json').read_text(encoding='utf8'))['regions']
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            if row['context'].get('pixel_source') == 'original':
+                path = Path(self.dataset['raw_path']) / self.record['filename']
+            else:
+                path = tile_artifact_path(self.dataset['path'], service.tile_records(self.dataset)[-1], 'filename')
+            expected = read_tile_image(path, cv2.IMREAD_UNCHANGED)
+            np.testing.assert_array_equal(tifffile.imread(dest/row['image']), expected)
+            self.assertEqual(row['image_source'], 'prepared_png')
+
+    def test_export_keeps_irregular_edited_tile_and_respects_cuts_on_original(self):
+        from src.desktop.training_dataset_export import export_training_dataset
+        self.prepare(raw=True)
+        edit_context = TileEditContext(str(self.root), 'dataset', self.dataset['path'], self.record, 'native')
+        edit = TileEdit(tile_artifact_path(self.dataset['path'], self.record, 'native_filename'), edit_context)
+        edit.cut_side((10, 0), (15, 47), 1)
+        edit.save()
+        for original in (False, True):
+            session = AnnotationSession(*self.read(original))
+            session.set_complete(True)
+            session.save(self.project)
+        dest = self.root/'export'
+        export_training_dataset(self.project, dest)
+        rows = json.loads((dest/'manifest.json').read_text(encoding='utf8'))['regions']
+        coco = json.loads((dest/'coco'/'instances.json').read_text(encoding='utf8'))
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            image = tifffile.imread(dest/row['image'])
+            valid = tifffile.imread(dest/row['valid'])
+            self.assertFalse(image[valid == 0].any())
+            if row['context'].get('pixel_source') == 'original':
+                self.assertEqual(row['image_source'], 'native_region')
+            else:
+                png = next(item for item in coco['images'] if item['solodata_region'] == row['id'])
+                exported = read_tile_image(dest/'coco'/png['file_name'], cv2.IMREAD_GRAYSCALE)
+                np.testing.assert_array_equal(exported, image)
 
     def test_associated_raw_export_works_without_source_tiff(self):
         self.prepare(raw=True)
@@ -292,7 +389,11 @@ class TrainingTilePixelsTests(unittest.TestCase):
         editor.timer.stop()
         self.assertEqual(worker.start.call_count, 1)
         request = worker.start.call_args.args[1]
-        np.testing.assert_array_equal(request.image, editor.session.image)
+        h, w = editor.session.image.shape
+        self.assertEqual(request.image.shape, (64, 64))
+        np.testing.assert_array_equal(request.image[:h, :w], editor.session.image)
+        self.assertFalse(request.image[h:, :].any() or request.image[:, w:].any())
+        self.assertFalse(request.valid[h:, :].any() or request.valid[:, w:].any())
         self.assertEqual(request.image.dtype, np.uint16)
         self.assertEqual(request.context['pixel_source'], 'original')
         editor.tile_pixels.setCurrentIndex(editor.tile_pixels.findData('active'))
@@ -324,6 +425,8 @@ class TrainingTilePixelsTests(unittest.TestCase):
         session = editor.session
         editor.pair.compare.click()
         peer = self.wait_peer(editor)
+        self.assertEqual(editor.reference_viewer._base_image.size(), editor.viewer._base_image.size())
+        self.assertEqual(editor.pair.overlay.scale(), editor.annotation_scale)
         self.assertEqual(peer.id, raw.id)
         np.testing.assert_array_equal(peer.image, raw.image)
         self.assertNotEqual(editor.viewer._base_image, editor.reference_viewer._base_image)
@@ -407,7 +510,9 @@ class TrainingTilePixelsTests(unittest.TestCase):
         self.assertEqual(len(manifest['repeated_masks']), 1)
         self.assertFalse(manifest['repeated_masks'][0]['class_disagreement'])
         for region in manifest['regions']:
-            np.testing.assert_array_equal(tifffile.imread(self.root/'export'/region['instances']) > 0, mask)
+            expected = np.zeros((64, 64), bool)
+            expected[:mask.shape[0], :mask.shape[1]] = mask
+            np.testing.assert_array_equal(tifffile.imread(self.root/'export'/region['instances']) > 0, expected)
 
     def test_manual_transfer_retains_existing_objects_and_handles_repeated_and_reverse_edits(self):
         from src.desktop.training_pair import read_tile_peer

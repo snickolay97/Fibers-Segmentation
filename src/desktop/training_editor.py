@@ -8,7 +8,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from src.default_settings import ANNOTATION_DEFAULTS as DEFAULTS, MICROSCOPY_DEFAULTS
+from src.default_settings import ANNOTATION_DEFAULTS as DEFAULTS, MICROSCOPY_DEFAULTS, SYNTHETIC_DEFAULTS
 from src.image_io import inspect_tiff, read_tiff_region, _processing_uint8
 from src.object_classes import OBJECT_CLASS_CATALOG
 from src.partition_geometry import png_shape
@@ -22,6 +22,7 @@ from .training_publication import measurement_ready
 from .training_controls import action_button, action_help, tab_page
 from .mask_guide import MaskGuide, disclosure
 from .sam_options import GridSelector, describe_mode, empty_result, mode_label
+from .editor_preferences import editor_factory, read_profile
 from .image_controls import tool_icon
 from .training_navigation import RegionNavigation, restored_region
 from .training_pair_view import TilePairView
@@ -34,6 +35,7 @@ from .project_display import dataset_display_name, source_display_name
 from .qt import QtCore, QtGui, QtWidgets, Signal
 from .parameter_inputs import ParameterSpinBox
 from .service import tile_records, dataset_manifest
+from .storage_names import filesystem_path
 from .tile_pixels import read_original_tile_region, tile_origin, tile_source_settings
 from .widgets import ImageViewer, image_pool
 
@@ -115,14 +117,16 @@ def read_annotation_region(project, target, channel, plane, bounds, *, microscop
             raise ValueError(tr('Restore the excluded tile before annotating it.'))
         path = tile_artifact_path(dataset['path'], record, 'native_filename')
         mask_path = tile_artifact_path(dataset['path'], record, 'valid_mask')
-        before = file_revision(path)
-        mask_before = file_revision(mask_path)
+        # Keep portable paths in the annotation fingerprint. Native edits can nest past MAX_PATH.
+        native_file, mask_file = filesystem_path(path), filesystem_path(mask_path)
+        before = file_revision(native_file)
+        mask_before = file_revision(mask_file)
         h, w = png_shape(path)
         if h*w > 32_000_000:
             raise ValueError(tr('This native PNG exceeds 32 MP. Annotate a TIFF region instead.'))
         if x1 > w or y1 > h:
             raise ValueError(tr('The region is outside the image.'))
-        validity = cv2.imdecode(np.frombuffer(mask_path.read_bytes(), np.uint8), cv2.IMREAD_GRAYSCALE)
+        validity = cv2.imdecode(np.frombuffer(mask_file.read_bytes(), np.uint8), cv2.IMREAD_GRAYSCALE)
         if validity is None or validity.shape != (h, w):
             raise ValueError(tr('Native pixels and validity mask must have matching dimensions.'))
         valid = validity[y0:y1, x0:x1] > 0
@@ -134,7 +138,7 @@ def read_annotation_region(project, target, channel, plane, bounds, *, microscop
             context.update(pixel_source='original', original_storage=storage,
                            geometry_signature=fingerprint(dataset_manifest(dataset)))
         elif pixel_source == 'active':
-            image = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_UNCHANGED)
+            image = cv2.imdecode(np.frombuffer(native_file.read_bytes(), np.uint8), cv2.IMREAD_UNCHANGED)
             if image is None or image.ndim != 2 or image.shape != (h, w):
                 raise ValueError(tr('Native pixels and validity mask must have matching dimensions.'))
             image = image[y0:y1, x0:x1].copy()
@@ -166,12 +170,12 @@ def read_annotation_region(project, target, channel, plane, bounds, *, microscop
         if record.get('edit_reference') and pixel_source == 'active':
             # Standalone exports must retain the distinction between drawn
             # intensities and observed source signal after active tile edits.
-            edit_metadata=json.loads((path.parent/'edit.json').read_text(encoding='utf-8'))
+            edit_metadata=json.loads((native_file.parent/'edit.json').read_text(encoding='utf-8'))
             context['contains_synthetic_signal'] = bool(edit_metadata.get('contains_synthetic_signal',False))
         context['bounds'] = [*context['source_offset'], int(origin[0])+x1, int(origin[1])+y1]
-        if file_revision(mask_path) != mask_before:
+        if file_revision(mask_file) != mask_before:
             raise ValueError(tr('The image changed. Reopen the region.'))
-    if image.dtype not in (np.uint8, np.uint16) or file_revision(path) != before:
+    if image.dtype not in (np.uint8, np.uint16) or file_revision(filesystem_path(path)) != before:
         raise ValueError(tr('The image changed. Reopen the region.'))
     context['image_revision'] = list(before)
     return image, valid, context
@@ -266,6 +270,7 @@ class TrainingEditor(QtWidgets.QDialog):
         self._help_topic = 'microscopy_2d' if microscopy else 'mask_start'
         self.request = None
         self._publication_task = None
+        self.feature_annotation = None
         self.session = None
         self._tile_frame = None
         self._grid = None
@@ -394,6 +399,14 @@ class TrainingEditor(QtWidgets.QDialog):
         attach_help(self.tile_pixels, 'training_annotations')
         self.tile_pixels.setToolTip(tr('The selected tile opens automatically. Original pixels use the saved boundaries and active validity mask.'))
         row.addWidget(self.tile_pixels, 1)
+        prefs = getattr(parent, 'preferences', None)
+        self._editor_preferences = prefs
+        defaults = read_profile(prefs)['mask'] if prefs is not None else editor_factory('mask')
+        self.sam_grid = GridSelector(prefer_model=not defaults['annotate_native_tiles'])
+        self.sam_grid.currentIndexChanged.connect(self._grid_changed)
+        self.grid_label = QtWidgets.QLabel(self.sam_grid.accessibleName())
+        row.addWidget(self.grid_label)
+        row.addWidget(self.sam_grid, 1)
         pixel_label.setHidden(microscopy)
         self.tile_pixels.setHidden(microscopy)
         self.channel = self._spin(0, 100, 0)
@@ -458,7 +471,7 @@ class TrainingEditor(QtWidgets.QDialog):
         views.setStretchFactor(0, 1)
         views.setStretchFactor(1, 1)
         self.reference_viewer.hide()
-        self.pair = TilePairView(self)
+        self.pair = TilePairView(self, defaults)
         if embedded:
             options.addWidget(self.pair)
         else:
@@ -557,6 +570,16 @@ class TrainingEditor(QtWidgets.QDialog):
             controls.addWidget(panel)
             panel.hide()
             self.extra_toggle.toggled.connect(panel.setVisible)
+            self.library_save = self._button('Save fiber to library', self._save_fiber)
+            self.library_many = self._button('Save multiple fibers…', self._save_multiple_fibers)
+            self.library_auto = QtWidgets.QCheckBox(tr('Save fibers on confirmation'))
+            self.library_auto.setChecked(SYNTHETIC_DEFAULTS['auto_add'])
+            attach_help(self.library_auto, 'synthetic_data')
+            extra.addWidget(self.library_save)
+            extra.addWidget(self.library_many)
+            extra.addWidget(self.library_auto)
+            self.synthetic_tiles = self._button('Synthetic tiles…', self._open_synthetic)
+            extra.addWidget(self.synthetic_tiles)
             if embedded:
                 extra.addWidget(self.pair.auto_save)
                 extra.addWidget(self.pair.save_button)
@@ -592,6 +615,7 @@ class TrainingEditor(QtWidgets.QDialog):
             training_heading = QtWidgets.QLabel(tr('Training dataset'))
             training_heading.setObjectName('sectionTitle')
             exports.addWidget(training_heading)
+            exports.addWidget(self._button('Synthetic tiles…', self._open_synthetic))
             exports.addWidget(self._button('Train segmentation model…', self._open_training))
             snapshot_button = self._button('View training snapshot…', self._open_snapshot_viewer)
             snapshot_button.setObjectName('viewTrainingSnapshot')
@@ -643,9 +667,6 @@ class TrainingEditor(QtWidgets.QDialog):
         self.model_options = QtWidgets.QWidget()
         if embedded:
             self.model_options.hide()
-            self.sam_grid = GridSelector()
-            self.sam_grid.currentIndexChanged.connect(self._grid_changed)
-            model_controls.addRow(self.sam_grid.accessibleName(), self.sam_grid)
             for field in (self.sam_mode, self.sam_profile, self.proposal_list):
                 field.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
                 field.setMinimumContentsLength(6)
@@ -857,9 +878,6 @@ class TrainingEditor(QtWidgets.QDialog):
         if self.tools.currentData() != 'select':
             self._set_tool('select')
         self.annotation_mode = mode
-        if self._tile_frame is not None and (self._grid is not None or self.sam_grid.prefer_model):
-            self._show_tile_frame()
-            self._update_reference_view()
         if deep and not getattr(self, '_deployment_checked', False):
             self._deployment_checked = True
             try:
@@ -1012,6 +1030,8 @@ class TrainingEditor(QtWidgets.QDialog):
         self.tile_pixels.setEnabled(is_tile)
         self.pixel_label.setVisible(is_tile)
         self.tile_pixels.setVisible(is_tile)
+        self.grid_label.setVisible(is_tile)
+        self.sam_grid.setVisible(is_tile)
         self.show_reference.setVisible(is_tile)
         self.pair.set_tile(is_tile)
         if self.embedded and self.current_tile_name != self._last_tile:
@@ -1028,30 +1048,38 @@ class TrainingEditor(QtWidgets.QDialog):
         return 1.0 if self._grid is None else self._grid.scale
 
     def _grid_changed(self):
-        if self.session is None or self.annotation_mode != 'deep' or not self._can_switch_editing():
+        self.set_native_tiles(self.sam_grid.currentData() == 'native')
+
+    def set_native_tiles(self, native):
+        """Apply a grid preference without reloading or replacing the native draft."""
+        self.sam_grid.prefer_model = not native
+        if self._tile_frame is None or self.sam_grid.findData('model') < 0 or native == (self._grid is None):
+            return
+        if not self._can_switch_editing():
+            self.sam_grid.prefer_model = self._grid is not None
             self.sam_grid.reflect(self._grid)
             return
-        self.sam_grid.prefer_model = self.sam_grid.currentData() == 'model'
         self._show_tile_frame()
         self._update_reference_view()
         self._draw()
+
+    def model_frame(self, grid):
+        """Preserve the black background of the prepared model tile."""
+        return grayscale_image(self._annotation_display(grid.image, grid.valid))
 
     def _show_tile_frame(self):
         """Replace only the view and SAM input. Keep the same draft and edit history."""
         self.gestures.cancel()
         self._grid = None
-        frame, caption = self._tile_frame, tr('Annotated tile')
-        if self.annotation_mode == 'deep' and self.sam_grid.prefer_model and self.sam_grid.count() == 2:
+        if self.sam_grid.prefer_model and self.sam_grid.findData('model') >= 0:
             from .sam_grid import SamGrid
-            grid = SamGrid(self.session)
-            pixels = self._annotation_display(grid.image, grid.valid).copy()
-            pixels[~grid.valid] = 42
-            frame, caption = grayscale_image(pixels), self.sam_grid.model_caption()
-            self._grid = grid
+            self._grid = SamGrid(self.session, for_display=True)
+        frame = self.model_frame(self._grid) if self._grid else self._tile_frame
         self.sam_grid.reflect(self._grid)
         self._items.clear()
         self._prompt_items.clear()
         step = 1 / self.annotation_scale
+        caption = self.sam_grid.model_caption() if self._grid else tr('Annotated tile')
         self.viewer.set_image_frame(frame, caption, ruler_scale=(step, step, None))
 
     def _error(self, error):
@@ -1413,8 +1441,7 @@ class TrainingEditor(QtWidgets.QDialog):
         self._region_token = None
         self.session = None
         self._grid = None
-        if self.embedded:
-            self.sam_grid.bind(None)
+        self.sam_grid.bind(None)
         self._recovery_error = ''
         self._show_recovery()
         self.effort = None
@@ -1444,7 +1471,8 @@ class TrainingEditor(QtWidgets.QDialog):
             self.plane.setRange(0, planes-1)
             self.channel.setEnabled(channels > 1)
             self.plane.setEnabled(planes > 1)
-        if self.microscopy and max(w, h) <= DEFAULTS['max_region_side'] and w * h <= DEFAULTS['max_sam_pixels']:
+        if max(w, h) <= DEFAULTS['max_region_side'] and (
+                target['kind'] == 'tile' or self.microscopy and w * h <= DEFAULTS['max_sam_pixels']):
             region_size = (w, h)
         else:
             region_size = (min(w, DEFAULTS['region_size']), min(h, DEFAULTS['region_size']))
@@ -1653,20 +1681,20 @@ class TrainingEditor(QtWidgets.QDialog):
         self._prompt_items.clear()
         # Rebuilding proposal controls can emit a draw. Replace the image first:
         # ImageViewer clears its scene and destroys all previous native items.
-        frame = grayscale_image(self._annotation_display(image, valid))
         is_tile = (context.get('target') or {}).get('kind') == 'tile'
         details = (str(context.get('source_name',''))+' · '+
             (tr('Original (no filters)')+' · ' if context.get('pixel_source') == 'original' else '')+
             tr('Native region · {w} × {h} px · {dtype}', w=image.shape[1], h=image.shape[0], dtype=str(image.dtype))+
             f" · C={context.get('channel',0)}, P={context.get('plane',0)} · XY={tuple(context.get('source_offset', context.get('bounds',[0,0])[:2]))}")
+        # Live brush patches sample the native frame even on a reduced grid.
+        frame = grayscale_image(self._annotation_display(image, valid))
         self._tile_frame = frame if is_tile else None
         self._grid = None
-        if self.embedded:
-            self.sam_grid.bind(self.session)
-        if is_tile and self.embedded:
+        self.sam_grid.bind(self.session if is_tile else None)
+        if is_tile:
             self._show_tile_frame()
         else:
-            self.viewer.set_image_frame(frame, tr('Annotated tile') if is_tile else details, ruler_scale=(1, 1, None))
+            self.viewer.set_image_frame(frame, details, ruler_scale=(1, 1, None))
         self.tile_details.setVisible(is_tile)
         if is_tile:
             self.tile_details.setText(details)
@@ -1974,12 +2002,64 @@ class TrainingEditor(QtWidgets.QDialog):
                 with QtCore.QSignalBlocker(self.complete): self.complete.setChecked(self.session.complete)
                 self._error(error)
 
+    def _open_synthetic(self):
+        if not self.can_leave() or self.recovery_pending:
+            return
+        from .synthetic_dialog import SyntheticDialog
+        try:
+            SyntheticDialog(self.project, self, session=self.session).exec()
+        except (OSError, ValueError, RuntimeError) as error:
+            self._error(error)
+
+    def _store_fibers(self, ids):
+        from .mask_library import add_objects
+        if not ids or not self.can_leave() or self.recovery_pending:
+            return
+        try:
+            if self._dirty and self.save_annotations() is None:
+                return
+            saved = add_objects(self.project, self.session, ids)
+            self.status.setText(tr('Fibers available in the library from this selection: {count}', count=len(saved)))
+        except Exception as error:
+            self._error(error)
+
+    def _save_fiber(self):
+        if self.session and self.session.selected_id:
+            self._store_fibers([self.session.selected_id])
+
+    def _save_multiple_fibers(self):
+        if not self.session or not self.can_leave():
+            return
+        dlg = QtWidgets.QDialog(self)
+        dlg.setWindowTitle(tr('Mask library'))
+        layout = QtWidgets.QVBoxLayout(dlg)
+        layout.addWidget(QtWidgets.QLabel(tr('Choose confirmed isolated fibers.')))
+        options = QtWidgets.QListWidget()
+        layout.addWidget(options)
+        for ident, obj in self.session.objects.items():
+            if measurement_ready(obj) and obj['class_id'] == 1:
+                row = QtWidgets.QListWidgetItem(self.session.object_display_name(ident), options)
+                row.setData(QtCore.Qt.ItemDataRole.UserRole, ident)
+                row.setCheckState(QtCore.Qt.CheckState.Checked)
+        flags = QtWidgets.QDialogButtonBox.StandardButton
+        buttons = QtWidgets.QDialogButtonBox(flags.Ok | flags.Cancel)
+        buttons.accepted.connect(dlg.accept)
+        buttons.rejected.connect(dlg.reject)
+        layout.addWidget(buttons)
+        if dlg.exec():
+            self._store_fibers([row.data(QtCore.Qt.ItemDataRole.UserRole) for row in
+                                (options.item(i) for i in range(options.count()))
+                                if row.checkState() == QtCore.Qt.CheckState.Checked])
+
     def confirm_object(self):
         try:
             self._review_shape(self.session.confirm)
             self._changed()
             if self._tile_frame is not None and self.pair.auto_save.isChecked():
                 self.pair.save_selected()
+            if (not self.microscopy and self.library_auto.isChecked()
+                    and self.session.objects[self.session.selected_id]['class_id'] == 1):
+                self._save_fiber()
         except Exception as error: self._error(error)
 
     def save_annotations(self):
@@ -1999,7 +2079,6 @@ class TrainingEditor(QtWidgets.QDialog):
 
     def reopen_annotations(self, path):
         from .training_annotations import AnnotationSession, reopen_active
-        from .storage_names import filesystem_path
         document = filesystem_path(path)
         if document.is_dir(): document = document/'annotation.json'
         context = json.loads(document.read_text(encoding='utf-8'))['context']
@@ -2061,9 +2140,12 @@ class TrainingEditor(QtWidgets.QDialog):
         if not parent or (self._dirty and self.save_annotations() is None):
             return
         path = version_path(Path(parent), 'Training_dataset')
+        prefs = self._editor_preferences
+        defaults = read_profile(prefs)['mask'] if prefs is not None else editor_factory('mask')
+        native = defaults['export_native_dataset']
         self._export_stop = Event()
         self._export_task = _RegionTask(0, lambda: export_training_dataset(
-            self.project, path, progress=self._export_task.signals.progress.emit,
+            self.project, path, native=native, progress=self._export_task.signals.progress.emit,
             cancelled=self._export_stop.is_set))
         self._export_task.signals.progress.connect(self._dataset_progress)
         self._export_task.signals.done.connect(self._dataset_exported)
@@ -2087,7 +2169,14 @@ class TrainingEditor(QtWidgets.QDialog):
             self._error(error)
         else:
             message = tr('Dataset saved to {path}. Regions: {regions}, objects: {objects}, COCO images: {coco_images}.', **result)
-            if not result['coco_images']:
+            side = result.get('export_side')
+            size = tr('Dataset size: {side} × {side} px.', side=side) if side else tr('Native region sizes.')
+            message = size + ' ' + message
+            if result.get('lost_objects') or result.get('empty_regions'):
+                warning = tr('Check manifest.json. Objects missing on the export grid: {lost}. Regions without known pixels: {empty}.',
+                             lost=result['lost_objects'], empty=result['empty_regions'])
+                message = warning + ' ' + message
+            elif not result['coco_images']:
                 message += ' ' + tr('For Mask R-CNN, review the whole valid region and export again. See manifest.json for exclusions.')
             self.status.setText(message)
 
@@ -2150,7 +2239,7 @@ class TrainingEditor(QtWidgets.QDialog):
         ready = sum(measurement_ready(obj) for obj in objects.values())
         return ready, '' if ready else tr('Select a class and click “Confirm mask and class”.')
 
-    def publish_annotations(self):
+    def publish_annotations(self, *, open_features=False):
         if self.recovery_pending:
             self._show_recovery()
             return
@@ -2185,6 +2274,7 @@ class TrainingEditor(QtWidgets.QDialog):
                 plan = validate_publication(self.project, session=AnnotationSession.load(path), **request)
                 return dict(request, session_path=str(path)), plan
 
+            self.feature_annotation = self.session.selected_id if open_features else None
             self._publication_task = _RegionTask(0, check)
             self._publication_task.signals.done.connect(self._publication_checked)
             self.status.setText(tr('Checking masks and existing measurements…'))
@@ -2272,6 +2362,10 @@ class TrainingEditor(QtWidgets.QDialog):
         can_confirm = bool(obj and not obj.get('ambiguous_crossing'))
         self.shape_button.setEnabled(can_confirm)
         self.confirm_button.setEnabled(can_confirm and obj['class_id'] is not None)
+        if not self.microscopy:
+            self.library_save.setEnabled(bool(obj and measurement_ready(obj) and obj['class_id'] == 1))
+            self.library_many.setEnabled(bool(self.session and any(
+                measurement_ready(o) and o['class_id'] == 1 for o in self.session.objects.values())))
         for button in (self.classes, self.rename_button, self.delete_button):
             button.setEnabled(obj is not None)
         self.save_button.setEnabled(self.session is not None)
@@ -2327,6 +2421,7 @@ class TrainingEditor(QtWidgets.QDialog):
         h,w=self.session.image.shape
         from .training_gestures import annotation_overlay
         rgba = annotation_overlay(self.session, self._proposal, hidden=self.pair.edit_masks.hidden,
+                                  shade_invalid=self._grid is None,
                                   proposal_opacity=self._sam_mask_opacity())
         image=QtGui.QImage(rgba.tobytes(),w,h,w*4,QtGui.QImage.Format.Format_RGBA8888).copy()
         overlay=self.viewer.scene.addPixmap(QtGui.QPixmap.fromImage(image)); overlay.setZValue(1)
@@ -2731,10 +2826,10 @@ class TrainingEditor(QtWidgets.QDialog):
             if selected != target or self.tile_pixels.currentData() != context.get('pixel_source', 'active'):
                 return False
         path = context.get('image_path')
-        if path and list(file_revision(path)) != context.get('image_revision'):
+        if path and list(file_revision(filesystem_path(path))) != context.get('image_revision'):
             return False
         validity = context.get('validity_path')
-        if validity and list(file_revision(validity)) != context.get('validity_revision'):
+        if validity and list(file_revision(filesystem_path(validity))) != context.get('validity_revision'):
             return False
         target = context.get('target', {})
         if target.get('kind') == 'tile':

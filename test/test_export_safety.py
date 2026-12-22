@@ -119,7 +119,7 @@ class ExportSafetyTests(unittest.TestCase):
         with patch.object(project, 'require_current', side_effect=ValueError('stale')):
             with self.assertRaisesRegex(ValueError, 'stale'):
                 check(fresh, project=project)
-        for name in ('models', 'model_evaluations', 'object_predictions', 'roi_sets',
+        for name in ('models', 'model_evaluations', 'object_predictions', 'roi_sets', 'synthetic', 'mask_library',
                      'fiber_measurements', 'annotations', 'measurements', 'other'):
             folder = self.root / name / 'out'
             for context in ({'project': project}, {'source': source}, {}):
@@ -129,7 +129,8 @@ class ExportSafetyTests(unittest.TestCase):
             self.assertFalse(folder.exists())
 
     def test_new_csv_cannot_enter_managed_result_subtrees(self):
-        for name in ('model_evaluations', 'object_predictions', 'roi_sets', 'fiber_measurements'):
+        for name in ('model_evaluations', 'object_predictions', 'roi_sets', 'fiber_measurements',
+                     'synthetic/Generation_001/Tile_001', 'mask_library/objects'):
             with self.subTest(name=name):
                 target = self.root / name / 'new.csv'
                 with self.assertRaises(ValueError):

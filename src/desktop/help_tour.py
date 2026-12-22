@@ -56,9 +56,16 @@ def prerequisite(window, key):
     page = TARGETS[key].page
     if page is not None and window.pages.currentIndex() != page:
         return PAGES[page]
-    if key in ('mask_sam', 'mask_manual', 'mask_auto', 'measure_objects'):
+    if key in ('mask_sam', 'mask_manual', 'mask_auto', 'measure_objects', 'mask_ruler',
+               'mask_draw', 'mask_class', 'mask_confirm'):
         if window.object_modes.currentIndex() != 0:
             return 'objects_masks'
+        if key in ('mask_draw', 'mask_class', 'mask_confirm') and window.objects_page.masks.mode != 'manual':
+            return 'mask_manual'
+        if key == 'mask_ruler' and window.objects_page.masks.mode == 'auto':
+            return 'mask_manual'
+        if key in ('mask_ruler', 'mask_draw', 'mask_class', 'mask_confirm') and window.objects_page.masks.editor is None:
+            return 'tiles_page' if window.selected_dataset() else 'preparation_page'
         if key == 'measure_objects' and window.objects_page.masks.mode != 'auto':
             return 'mask_auto'
     if key == 'fiber' and window.object_modes.currentIndex() != 2:
@@ -69,11 +76,12 @@ def prerequisite(window, key):
 
 
 class _Tour(QtWidgets.QDialog):
-    def __init__(self, window, keys, language, on_finish):
+    def __init__(self, window, keys, language, on_finish, *, local=None):
         super().__init__(window, QtCore.Qt.WindowType.Tool)
         self.language = language
         self.on_finish = on_finish
-        self.names = catalog(language)
+        self.local = local
+        self.names = {k: v[1] for k, v in local.items()} if local else catalog(language)
         self.keys = keys
         self.index = 0
         self.highlight = _Highlight(window)
@@ -128,7 +136,8 @@ class _Tour(QtWidgets.QDialog):
         self.progress.setText(self.text('step', number=index + 1, count=len(self.keys)))
         self.last_position = None
         self.destination = None
-        reveal(self.parentWidget(), self.keys[index])
+        if not self.local:
+            reveal(self.parentWidget(), self.keys[index])
         self.track()
 
     def track(self):
@@ -137,9 +146,9 @@ class _Tour(QtWidgets.QDialog):
             self.reject()
             return
         key = self.keys[self.index]
-        first = prerequisite(window, key)
+        first = None if self.local else prerequisite(window, key)
         destination = first or key
-        widget = resolve(window, destination)
+        widget = self.local[key][0] if self.local else resolve(window, destination)
         if self.destination != destination:
             self.destination = destination
             self.layout_passes = 3
@@ -149,7 +158,8 @@ class _Tour(QtWidgets.QDialog):
                 scroll_to(widget)
                 self.layout_passes -= 1
             root = widget.window()
-            rect = _visible_rect(root, widget, target_rect(widget, destination))
+            area = widget.rect() if self.local else target_rect(widget, destination)
+            rect = _visible_rect(root, widget, area)
         self.instruction.setText(self.names[destination])
         if rect.isEmpty():
             self.highlight.hide()

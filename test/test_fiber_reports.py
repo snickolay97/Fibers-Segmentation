@@ -117,7 +117,10 @@ class FiberReportTests(FiberFixture):
                 self.assertEqual(float(section[prefix+'source_x']), 64+2*i)
             self.assertEqual(float(section['source_y']), 57)
             self.assertEqual({float(section[k+'_source_y']) for k in ('start', 'end')}, {53.5, 60.5})
-        self.assertEqual(float(rows(first/'summary.csv')[0]['median_um']), 3.5)
+        stats = rows(first/'summary.csv')[0]
+        self.assertEqual(float(stats['median_um']), 3.5)
+        self.assertAlmostEqual(float(stats['mean_width_um']), 51*7*.25/25)
+        self.assertAlmostEqual(float(stats['fiber_ar_um']), 25**2/(51*7*.25))
         self.assertEqual(len(rows(first/'orientation.csv')), len(self.result['orientation']))
         np.testing.assert_array_equal(tifffile.imread(first/'strip.tif'), self.result['strip'].astype(np.float32))
 

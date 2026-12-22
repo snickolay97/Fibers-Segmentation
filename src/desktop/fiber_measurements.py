@@ -37,6 +37,15 @@ class FiberInput:
         return self.info['pixel_size_xy_um']
 
     @property
+    def section_exclusions(self):
+        # Publication marks every pixel of a drawn object as manual. Keep that
+        # provenance for overlays, but distinguish it from local repair pixels.
+        if (self.info['reference'].get('mask_origin') in ('manual_annotation', 'manual_contour')
+                and self.manual is not None and np.array_equal(self.manual, self.mask)):
+            return None
+        return self.manual
+
+    @property
     def origin(self):
         return self.info['crop_origin_xy']
 
@@ -205,7 +214,7 @@ def evaluate(data, points, method, step, radius, *, whole=None, cancelled=None):
         raise ValueError('stale')
     service._check_cancel(cancelled)
     summary, sections, strip = analyze_axis(data.mask, points, image=data.image,
-            pixel_size_xy_um=data.scales, manual_added=data.manual, clipped=data.clipped,
+            pixel_size_xy_um=data.scales, manual_added=data.section_exclusions, clipped=data.clipped,
             step=step, radius=radius, cancelled=cancelled)
     if data.comparison:
         for unit, scales in (('px', (1., 1.)), ('um', data.scales)):

@@ -2,7 +2,11 @@
 from .i18n import register_translations
 
 
-PAIR_SETTINGS = {
+TILE_SETTINGS = {
+    'export_native_dataset': ('Export dataset at native size',
+                              'Keep original region sizes instead of a common square for training images and masks.'),
+    'annotate_native_tiles': ('Annotate at native tile size',
+                              'Open full tiles without model padding or reduction. Masks always keep native coordinates.'),
     'compare_tile_pixels': ('Compare before and after filtering',
                             'Show the other pixel variant and its saved masks alongside the editable tile.'),
     'confirm_on_both_tiles': ('Save on both tiles when confirming',
@@ -10,6 +14,14 @@ PAIR_SETTINGS = {
 }
 
 _TEXT = {
+    'Export dataset at native size': ('Экспортировать датасет в исходном размере', 'ייצוא מערך הנתונים בגודל המקורי'),
+    'Keep original region sizes instead of a common square for training images and masks.': (
+        'Сохранить размеры каждой области без приведения изображений и масок к общему квадрату.',
+        'שמירת גודל כל אזור ללא התאמת התמונות והמסכות לריבוע אחיד לאימון.'),
+    'Annotate at native tile size': ('Размечать тайлы в исходном размере', 'סימון אריחים בגודל המקורי'),
+    'Open full tiles without model padding or reduction. Masks always keep native coordinates.': (
+        'Открывать целые тайлы без полей и уменьшения до сетки модели. Маски всегда сохраняются в исходных координатах.',
+        'פתיחת אריחים שלמים ללא ריפוד או הקטנה לרשת המודל. המסכות תמיד נשמרות בקואורדינטות המקוריות.'),
     'Compare before and after filtering': ('Сравнить до и после фильтров', 'השוואה לפני ואחרי סינון'),
     'Show the other pixel variant and its saved masks alongside the editable tile.': (
         'Показать рядом с рабочим тайлом второй вариант и его сохранённые маски.',

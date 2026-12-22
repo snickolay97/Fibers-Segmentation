@@ -4,7 +4,8 @@ import re
 import unicodedata
 
 from .help_ai_text import label
-from .help_routes import validate_steps
+from .help_workflows import steps_for
+from .help_fiber_review import check_fiber
 
 
 def _text(value):
@@ -96,7 +97,8 @@ def review_answer(question, answer, steps, language, targets):
                            (_REMOVE, _ASSET), (_CLEAR_LABEL, _LABEL)):
         if _advises(a, verbs, objects) and not _advises(q, verbs, objects):
             return label('protect_data', language), ()
-    notes = _prerequisites(a, language)
+    answer = check_fiber(question, answer, language)
+    notes = _prerequisites(_text(answer), language)
     if notes:
         answer = '\n\n'.join([answer, *notes])
-    return answer, validate_steps(question, steps, targets)
+    return answer, steps_for(question, steps, targets)

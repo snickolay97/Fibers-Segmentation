@@ -41,6 +41,7 @@ manual.sqlite3*
 !/docs/SOLODATA_RELEASE_2026-11-11_RU.md
 !/docs/DATABASE_RESEARCH_2026-11-11_RU.md
 !/docs/SoLoData_ImageJ_Plan_RU.md
+!/docs/SYNTHETIC_DATA_PLAN_RU.md
 /test/Fiber Detection.py
 
 # Allow only the reviewed agent configuration files.

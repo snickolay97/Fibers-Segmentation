@@ -47,6 +47,11 @@ def load_snapshot_manifest(directory):
             or not isinstance(doc.get('groups'),list) or not isinstance(doc.get('test_lockbox'),dict)
             or doc.get('dataset_sha256') != _digest({k:v for k,v in doc.items() if k != 'dataset_sha256'})):
         raise ValueError('Snapshot manifest verification failed.')
+    from .synthetic_training import validate_frozen
+    try:
+        validate_frozen(doc)
+    except (KeyError, TypeError, AttributeError) as error:
+        raise ValueError('Snapshot manifest verification failed.') from error
     return doc
 
 
@@ -58,10 +63,15 @@ def load_snapshot(directory):
         if record['id'] in ids or _file_hash(_sample_path(directory, record)) != record['sha256']:
             raise ValueError('Duplicate or changed snapshot sample.')
         ids.add(record['id'])
+        shared = record.get('shared')
+        if shared and shared['id'] not in ids:
+            if _file_hash(_sample_path(directory, shared)) != shared['sha256']:
+                raise ValueError('Duplicate or changed snapshot sample.')
+            ids.add(shared['id'])
     return doc
 
 
-def load_sample(directory, record):
+def _load_arrays(directory, record):
     path = _sample_path(directory, record)
     # Read and authenticate the same bytes that are decoded, including on resumed runs.
     from io import BytesIO
@@ -69,7 +79,18 @@ def load_sample(directory, record):
     if sha256(blob).hexdigest() != record['sha256']:
         raise ValueError('Snapshot sample checksum mismatch.')
     with np.load(BytesIO(blob), allow_pickle=False) as data:
-        arrays = {key:data[key] for key in data.files}
+        return {key:data[key] for key in data.files}
+
+
+def load_sample(directory, record):
+    arrays = _load_arrays(directory, record)
+    if 'shared' in record:
+        if record.get('synthetic') is not True or record['split'] != 'train' or set(arrays) != {'target'}:
+            raise ValueError('Invalid native segmentation supervision.')
+        common = _load_arrays(directory, record['shared'])
+        if set(common) != {'image','known','valid','ignore'}:
+            raise ValueError('Invalid native segmentation supervision.')
+        arrays.update(common)
     if not {'image','target','known','valid','ignore'}.issubset(arrays):
         raise ValueError('Snapshot sample is missing native image, target, known, validity or ignore arrays. Rebuild the snapshot.')
     image = arrays['image']
@@ -315,7 +336,7 @@ def _split(project, samples, regions, seed, demo):
     return mode, sorted(groups,key=lambda g:g['id'])
 
 
-def _compile(project, staged, seed, demo, progress, cancelled):
+def _compile(project, staged, seed, demo, progress, cancelled, synthetic_generation=None, synthetic_percent=None):
     from .service import _check_cancel
     from .training_annotations import reopen_active
     from .training_dataset_export import _catalog, _latest
@@ -472,6 +493,12 @@ def _compile(project, staged, seed, demo, progress, cancelled):
                     counts=dict(counts), disposition_counts=dict(Counter(s.get('disposition','unknown') for s in samples)),
                     exclusion_counts=dict(Counter(x['reason'] for x in exclusions)),
                     exclusions=exclusions, regions=regions, groups=groups, samples=samples,test_lockbox=lock)
+    if synthetic_generation is not None or synthetic_percent is not None:
+        from .synthetic_training import append_generation
+        try:
+            append_generation(project,manifest,synthetic_generation,synthetic_percent,staged,cancelled)
+        except (KeyError, TypeError, IndexError, AttributeError) as error:
+            raise ValueError('The synthetic generation or its source and pixel records failed verification.') from error
     _check_cancel(cancelled)
     if staged is not None:
         for r in regions:
@@ -487,13 +514,13 @@ def _compile(project, staged, seed, demo, progress, cancelled):
 
 
 def inspect_readiness(project, *, seed=SEGMENTATION_TRAINING_DEFAULTS['seed'], allow_within_source_demo=False,
-                      progress=None, cancelled=None):
+                      progress=None, cancelled=None, synthetic_generation=None, synthetic_percent=None):
     """Inspect current review coverage and split feasibility without publishing files."""
-    return _compile(project,None,seed,allow_within_source_demo,progress,cancelled)
+    return _compile(project,None,seed,allow_within_source_demo,progress,cancelled,synthetic_generation,synthetic_percent)
 
 
 def build_snapshot(project, destination, *, seed=SEGMENTATION_TRAINING_DEFAULTS['seed'], allow_within_source_demo=False,
-                   progress=None, cancelled=None):
+                   progress=None, cancelled=None, synthetic_generation=None, synthetic_percent=None):
     """Atomically publish a new immutable dataset below an unused destination."""
     from .service import _check_cancel
     from .segmentation_groups import read_groups
@@ -505,7 +532,8 @@ def build_snapshot(project, destination, *, seed=SEGMENTATION_TRAINING_DEFAULTS[
     with tempfile.TemporaryDirectory(prefix='.snapshot_',dir=dest.parent) as temp:
         staged = Path(temp)/'new'
         (staged/'samples').mkdir(parents=True)
-        doc = _compile(project,staged,seed,allow_within_source_demo,progress,cancelled)
+        doc = _compile(project,staged,seed,allow_within_source_demo,progress,cancelled,
+                       synthetic_generation,synthetic_percent)
         doc['dataset_sha256']=_digest(doc)
         (staged/'manifest.json').write_text(json.dumps(doc,ensure_ascii=False,indent=2,allow_nan=False),encoding='utf8')
         group_lock = filesystem_path(project.workspace) / 'models' / 'segmentation' / 'Groups' / '.write.lock'

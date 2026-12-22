@@ -27,6 +27,9 @@ _METHODS = dict(
     coordinates='Local crop pixel centres, XY, y down. CSV source_x,source_y add crop_origin_xy.',
     length='Open 2D polyline arc length. Physical coordinates scale X and Y separately.',
     widths='Pixel-cell intersections along the physical normal if calibrated. Linear quartiles of accepted widths.',
+    manual_width='Fully hand-drawn annotations and contours are measured. Local manual additions exclude sections.',
+    mean_width='Total mask area / projected axis length. Physical pixel area is X scale times Y scale.',
+    fiber_ar='Projected axis length / mean width, dimensionless. Separate from the ellipse axis ratio.',
     edt='Twice bilinearly sampled distance to background pixel centres; separate from widths.',
     strip='Original intensity, bilinear; column k = section k, row radius = centre, NaN outside crop.',
     graph='8-connected skeleton, clustered junctions. Branch distances are not a single fiber length.',
@@ -171,6 +174,36 @@ def _verified(project, data, ref, cancelled):
         if file.resolve() != file or file.stat().st_size > _LIMIT or file_sha256(file) != digest:
             raise ValueError('invalid_version')
     return folder, doc
+
+
+def object_dimensions(project, dataset_id, key):
+    """Prefer a verified confirmed axis for this exact input over a proposed path."""
+    from src.fiber_sections import analyze_axis, area_metrics
+    from .fiber_measurements import prepare_fiber
+    data = prepare_fiber(project, dataset_id, key)
+    points = data.candidate
+    step, radius = D['step'], D['radius']
+    state = 'Axis estimate'
+    for ref in reversed(versions(project, data)):
+        if ref.get('axis_confirmed'):
+            _, doc = _verified(project, data, ref, None)
+            report = doc['report']
+            summary = report['summary']
+            state = 'Confirmed axis'
+            if ('mean_width_px' in summary or summary['accepted'] or data.manual is None
+                    or data.section_exclusions is not None):
+                summary.update(area_metrics(data.mask, summary, data.scales))
+                return state, summary, False
+            # Earlier versions rejected every section of a hand-drawn mask.
+            # Preview using the verified saved path without rewriting its report.
+            points, step, radius = report['points'], report['step'], report['radius']
+            break
+    if not points:
+        return None
+    summary, _, _ = analyze_axis(data.mask, points, image=data.image, pixel_size_xy_um=data.scales,
+                                  manual_added=data.section_exclusions, clipped=data.clipped,
+                                  step=step, radius=radius, geometry_only=True)
+    return state, summary, True
 
 
 def load(project, data, ref, cancelled=None):

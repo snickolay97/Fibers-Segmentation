@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from src.desktop.storage_names import filesystem_path
 from src.partition_geometry import dataset_path, png_shape
 
 
@@ -14,7 +15,7 @@ EDIT_ARTIFACTS = dict(filename='model.png', native_filename='native.png',
 
 def file_sha256(path):
     digest = hashlib.sha256()
-    with Path(path).open('rb') as source:
+    with filesystem_path(path).open('rb') as source:
         for block in iter(lambda: source.read(1024 * 1024), b''):
             digest.update(block)
     return digest.hexdigest()
@@ -41,7 +42,7 @@ def effective_tile_record(base, record, edits=None):
     if active is not None:
         version = active['version']
         folder = dataset_path(base, version)
-        metadata = json.loads((folder / 'edit.json').read_text(encoding='utf-8'))
+        metadata = json.loads(filesystem_path(folder / 'edit.json').read_text(encoding='utf-8'))
         if (metadata.get('schema_version') != 2 or metadata.get('tile_id') != record['id']
                 or metadata.get('tile_filename') != record['filename']):
             raise ValueError('Active edit belongs to another tile')

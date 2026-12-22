@@ -27,6 +27,61 @@ class FiberDialogTests(FiberFixture):
         self.dialog = ui.FiberDialog(None, self.project, self.data)
         self.addCleanup(self.dialog.deleteLater)
 
+    def test_manual_sections_do_not_hide_length(self):
+        d = self.dialog
+        d.data.manual = d.data.mask.copy()
+        d.calculate.click()
+        self.assertEqual(d.result['summary']['accepted'], 0)
+        self.assertIn('Длина рассчитана по оси', d.rejected.text())
+        self.assertIn('µm', d.length.text())
+        d.step.setValue(3)
+        self.assertNotIn('µm', d.length.text())
+
+    def test_object_dimensions_and_fiber_steps(self):
+        from src.desktop import help_tour
+        d = self.dialog
+        d.show()
+        self.app.processEvents()
+        d.steps.click()
+        tour = d.findChild(help_tour._Tour)
+        self.assertIsNotNone(tour)
+        for i in range(len(tour.keys)):
+            tour.step(i)
+            self.assertTrue(tour.highlight.isVisible())
+        tour.reject()
+        self.assertIsNone(d.result)
+        panel = FeaturePanel()
+        self.addCleanup(panel.deleteLater)
+        def refresh():
+            panel.request_dimensions(self.project, 'ds', self.key)
+            panel.delay.stop()
+            panel.start_dimensions()
+            self.assertTrue(QtCore.QThreadPool.globalInstance().waitForDone(10000))
+            self.app.processEvents()
+            return panel.length.text()
+        self.assertIn('µm', refresh())
+        self.assertIn('3.5 µm', panel.width_label.text())
+        self.assertIn('7 px', panel.width_label.text())
+        self.assertIn('AR волокна', panel.width_label.text())
+        self.assertIn('Средняя ширина', panel.width_label.text())
+        d.calculate.click()
+        self.assertIn('µm', d.length.text())
+        self.assertIn('px', d.length.text())
+        with patch.object(ui, '_ask', return_value=True):
+            d.save_button.click()
+        d.graph_button.click()
+        self.assertIn('Подтверждённая ось', refresh())
+        self.assertIn('3.5 µm', panel.width_label.text())
+        panel.request_dimensions(self.project, 'ds', self.key)
+        panel.delay.stop()
+        panel.start_dimensions()
+        panel.set_row(None)
+        self.assertTrue(QtCore.QThreadPool.globalInstance().waitForDone(10000))
+        self.app.processEvents()
+        self.assertFalse(panel.length.text())
+        self.assertFalse(panel.width_label.text())
+        d.hide()
+
     def test_preview_decision_reference_and_export(self):
         d = self.dialog
         self.assertFalse(d.save_button.isEnabled() or d.export_button.isEnabled())
@@ -34,6 +89,7 @@ class FiberDialogTests(FiberFixture):
         d.calculate.click()
         self.error.assert_not_called()
         self.assertIn('26 / 26', d.summary.text())
+        self.assertIn('AR волокна', d.summary.text())
         self.assertEqual(d.angles.table.rowCount(), 36)
         self.assertTrue(any(x['gradient_plane'] for x in d.result['orientation']))
         self.assertEqual(d.graph.table.rowCount(), 1)
@@ -164,6 +220,7 @@ class FiberDialogTests(FiberFixture):
             d = ui.FiberDialog(None, self.project, self.data)
             self.addCleanup(d.deleteLater)
             d.resize(1100, 700)
+            self.assertTrue(all(d.tabs.tabToolTip(i) for i in range(4)))
             d.show()
             self.app.processEvents()
             self.assertLessEqual(d.minimumSizeHint().width(), 1080)

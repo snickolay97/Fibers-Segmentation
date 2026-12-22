@@ -80,17 +80,28 @@ APPEARANCE_DEFAULTS_VERSION = 1
 APPEARANCE_DEFAULTS = MappingProxyType({
     'button_colors': True,
 })
-ANNOTATION_DEFAULTS_VERSION = 4
+ANNOTATION_DEFAULTS_VERSION = 6
 TILE_PAIR_DEFAULTS_VERSION = 1
 TILE_PAIR_DEFAULTS = MappingProxyType({
     'compare_tile_pixels': False,
     'confirm_on_both_tiles': False,
+})
+SYNTHETIC_DEFAULTS_VERSION = 1
+SYNTHETIC_DEFAULTS = MappingProxyType({
+    'auto_add': False, 'width': 1500, 'height': 1500, 'min_side': 32, 'max_side': 4096,
+    'count': 1, 'max_count': 10000, 'seed': 42, 'max_seed': 2147483647,
+    'mode': 'add', 'max_layers': 64, 'max_layer_pixels': 128_000_000, 'alpha': .5, 'axis_fraction': .5,
+    'crossing_angle': 60, 'crossing_probability': 1.0, 'angle_range': (-180, 180),
+    'gain': 1.0, 'min_gain': 0.1, 'max_gain': 3.0, 'gain_jitter': 0.0,
+    'random_count': (2, 5), 'placement_attempts': 64, 'angle_tolerance_deg': 5.,
 })
 SEGMENTATION_TRAINING_DEFAULTS_VERSION = 1
 SEGMENTATION_TRAINING_DEFAULTS = MappingProxyType({
     'device': 'cpu', 'epochs': 10, 'patience': 3, 'learning_rate': 0.0001, 'seed': RANDOM_SEED,
 })
 ANNOTATION_DEFAULTS = MappingProxyType({
+    'annotate_native_tiles': False,
+    'export_native_dataset': False,
     'region_size': 2048,
     'max_region_side': 4096,
     'max_sam_pixels': 4_194_304,

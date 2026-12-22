@@ -9,6 +9,7 @@ from .table_style import configure_table
 
 
 _TEXT = {
+    'Synthetic tiles…': ('Синтетические тайлы…', 'אריחים סינתטיים…'),
     'Model task': ('Задача модели', 'משימת המודל'),
     'Classifiers': ('Классификаторы', 'מסווגים'),
     'Select a classifier.': ('Выберите классификатор.', 'בחרו מסווג.'),
@@ -340,6 +341,12 @@ class ModelWorkspace(QtWidgets.QWidget):
         actions.addStretch()
         layout.addLayout(actions)
         layout.addWidget(_label(tr('Use the mask editor to prepare or correct annotations before creating a training snapshot.'), 'muted'))
+        synthetic = QtWidgets.QHBoxLayout()
+        self.synthetic_tiles = _action('Synthetic tiles…', lambda: self.host.open_synthetic_tiles(), 'synthetic_data')
+        synthetic.addWidget(self.synthetic_tiles)
+        synthetic.addWidget(help_label('synthetic_data'))
+        synthetic.addStretch()
+        layout.addLayout(synthetic)
         layout.addStretch()
         return self.sam_panel
 

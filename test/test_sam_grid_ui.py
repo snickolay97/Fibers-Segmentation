@@ -56,15 +56,17 @@ class SamGridUiTests(unittest.TestCase):
         while e.session is None and time.monotonic() < deadline:
             QTest.qWait(10)
         self.assertIsNotNone(e.session, e.status.text())
+        self.assertEqual(e.annotation_mode, 'manual')
+        self.assertEqual(e.sam_grid.currentData(), 'model')
+        self.assertEqual(e.viewer._base_image.size(), QtCore.QSize(64, 64))
         self.assertTrue(e.set_annotation_mode('deep'))
-        self.assertEqual(e.sam_grid.currentData(), 'native')
+        self.assertEqual(e.sam_grid.currentData(), 'model')
         self.weights = root / 'controlled.pt'
         self.weights.write_bytes(b'controlled')
         e.sam_checkpoint.setText(str(self.weights))
         e.auto_preview.setChecked(False)
         self.view = e.viewer.view
         self.viewport = self.view.viewport()
-        self.switch('model')
         self.assertEqual(e.session.image.shape, (48, 96))
         self.assertEqual(e._grid.image.shape, (64, 64))
 
@@ -105,7 +107,7 @@ class SamGridUiTests(unittest.TestCase):
     def test_scaled_brush_box_and_mask_share_one_native_draft(self):
         e = self.editor
         session = e.session
-        self.assertFalse(e.pair.compare.isEnabled())
+        self.assertTrue(e.pair.compare.isEnabled())
         self.assertEqual(e.viewer.ruler.scale, (1.5, 1.5, None))
         e._set_tool('paint')
         QTest.mouseClick(self.viewport, QtCore.Qt.MouseButton.LeftButton, pos=self.pos(16.3, 8.3))
@@ -119,7 +121,7 @@ class SamGridUiTests(unittest.TestCase):
         self.assertEqual(e.box, [24, 12, 30, 18])
         self.assertEqual(e._sam_request().box, [16, 8, 20, 12])
         self.assertTrue(e.set_annotation_mode('manual'))
-        self.assertIsNone(e._grid)
+        self.assertAlmostEqual(e.annotation_scale, 2/3)
         self.assertTrue(e.pair.compare.isEnabled())
         self.assertTrue(e.set_annotation_mode('deep'))
         self.assertEqual(e.sam_grid.currentData(), 'model')
@@ -129,14 +131,37 @@ class SamGridUiTests(unittest.TestCase):
         np.testing.assert_array_equal(session.objects[session.selected_id]['mask'], before)
         self.assertTrue(session.can_undo)
 
+    def test_manual_grid_switch_keeps_the_reference_and_native_brush_aligned(self):
+        e = self.editor
+        self.assertTrue(e.set_annotation_mode('manual'))
+        e.region_toggle.click()
+        e.show_reference.click()
+        self.app.processEvents()
+        self.assertTrue(e.sam_grid.isVisible())
+        self.assertEqual(e.viewer._base_image, e.reference_viewer._base_image)
+        self.assertEqual(e.reference_viewer.ruler.scale, (1.5, 1.5, None))
+        e._set_tool('paint')
+        QTest.mousePress(self.viewport, QtCore.Qt.MouseButton.LeftButton, pos=self.pos(56.3, 12.3))
+        self.assertEqual(len(e.gestures.patches), 1)
+        self.assertFalse(e.gestures.patches[0].pixmap().isNull())
+        QTest.mouseRelease(self.viewport, QtCore.Qt.MouseButton.LeftButton, pos=self.pos(56.3, 12.3))
+        mask = e.session.objects[e.session.selected_id]['mask'].copy()
+        self.assertTrue(mask[18, 84])
+        self.switch('native')
+        self.assertEqual(e.viewer._base_image, e.reference_viewer._base_image)
+        self.assertEqual(e.reference_viewer.ruler.scale, (1, 1, None))
+        np.testing.assert_array_equal(e.session.objects[e.session.selected_id]['mask'], mask)
+
     def test_marker_separation_uses_native_pixels_on_model_grid_and_in_manual_mode(self):
         e = self.editor
         mask = np.zeros_like(e.session.valid)
         mask[6:24, 12:62] = True
         e.session.create_object(mask=mask)
         e._changed()
-        for mode, scale in [('deep', 2/3), ('manual', 1.0)]:
+        for mode, scale in [('deep', 2/3), ('manual', 2/3), ('manual', 1.0)]:
             self.assertTrue(e.set_annotation_mode(mode))
+            if scale == 1.0:
+                self.switch('native')
             e._tool_actions['split_markers'].trigger()
             self.app.processEvents()
             self.assertTrue(e.apply_split.isVisible())

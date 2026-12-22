@@ -116,7 +116,7 @@ class SegmentationIntegrityTests(unittest.TestCase):
         session.set_complete(True)
         saved = session.save(self.project)
         target = self.folder / 'portable'
-        export_training_dataset(self.project, target)
+        export_training_dataset(self.project, target, native=True)
         region = read(target / 'manifest.json')['regions'][0]
         coco = read(target / 'coco/instances.json')
         with self.subTest('semantic'):

@@ -630,8 +630,12 @@ class Assistant(QtWidgets.QDialog):
                 self.center.show()
                 self.open()
 
-        launch = help_tour.start if live else help_screens.show_guide
-        self.guide = launch(self.main, ids, self.language, finished)
+        if live:
+            self.guide = help_tour.start(self.main, ids, self.language, finished)
+        else:
+            from_answer = self.paths.count() > len(_GUIDES) and self.paths.currentIndex() == 0
+            question = self.turns[self.selected]['question'] if from_answer and self.selected >= 0 else ''
+            self.guide = help_screens.show_guide(self.main, ids, self.language, finished, question=question)
 
     def attach_window(self):
         previous = self.image

@@ -66,6 +66,18 @@ register_translations({key: values[0] for key, values in _MICROSCOPY_TEXT.items(
 
 # Caption, icon, Help article and the action-specific hover / What's This text.
 _ACTIONS = [
+    (('Save fiber to library', 'Добавить волокно в библиотеку', 'שמירת הסיב בספרייה'), 'save', 'synthetic_data',
+     ('Copy the selected confirmed, isolated fiber and its native pixels.',
+      'Скопировать выбранное проверенное одиночное волокно с исходными пикселями.',
+      'העתקת סיב בודד ומאושר עם פיקסלי המקור.')),
+    (('Save multiple fibers…', 'Добавить несколько волокон…', 'שמירת כמה סיבים…'), 'save', 'synthetic_data',
+     ('Choose reviewed fibers from the current region for the library.',
+      'Выберите проверенные волокна из текущей области для библиотеки.',
+      'בחרו סיבים מאושרים באזור הנוכחי עבור הספרייה.')),
+    (('Synthetic tiles…', 'Синтетические тайлы…', 'אריחים סינתטיים…'), 'new', 'synthetic_data',
+     ('Browse the mask library or build a synthetic copy of the current region.',
+      'Открыть библиотеку масок или создать синтетическую копию текущей области.',
+      'עיון בספריית המסכות או יצירת עותק סינתטי של האזור הנוכחי.')),
     (('Save selected mask on both tiles', 'Сохранить выбранную маску на обоих тайлах', 'שמירת המסכה שנבחרה בשני האריחים'),
      'save', 'training_annotations',
      ('Copy the selected object with its class and review status. Drafts stay drafts.',
@@ -146,6 +158,11 @@ _ACTIONS = [
 ]
 
 _UI = [
+    ('Save fibers on confirmation', 'В библиотеку при подтверждении', 'שמירת סיבים בעת אישור'),
+    ('Mask library', 'Библиотека масок', 'ספריית מסכות'),
+    ('Fibers available in the library from this selection: {count}',
+     'В библиотеке доступно волокон из выбранных — {count}', 'סיבים זמינים בספרייה מתוך הבחירה — {count}'),
+    ('Choose confirmed isolated fibers.', 'Выберите подтверждённые одиночные волокна.', 'בחרו סיבים בודדים שאושרו.'),
     ('Brush diameter in original image pixels. Use a smaller value near narrow edges.',
      'Диаметр кисти в пикселях исходного снимка. Уменьшите его для тонких деталей.',
      'קוטר המברשת בפיקסלים של תמונת המקור. הקטינו אותו לפרטים עדינים.'),
@@ -232,6 +249,11 @@ _UI = [
     ('Accept or reject the edited proposal before generating another mask.', 'Примите или отклоните исправленную маску перед новым расчётом.', 'יש לקבל או לדחות את ההצעה שנערכה לפני יצירת מסכה נוספת.'),
     ('The model returned an empty mask. Try a tighter box or another point inside the object.', 'Модель вернула пустую маску. Обведите объект теснее или поставьте точку в другой части объекта.', 'המודל החזיר מסכה ריקה. נסו מלבן צמוד יותר או נקודה אחרת בתוך העצם.'),
     ('Exporting training dataset…', 'Экспорт обучающего датасета…', 'מערך נתוני האימון מיוצא…'),
+    ('Dataset size: {side} × {side} px.', 'Размер в датасете: {side} × {side} пкс.', 'גודל במערך הנתונים: {side} × {side} פיקסלים.'),
+    ('Native region sizes.', 'Исходные размеры областей.', 'גדלים מקוריים של האזורים.'),
+    ('Check manifest.json. Objects missing on the export grid: {lost}. Regions without known pixels: {empty}.',
+     'Проверьте manifest.json. Объектов без маски на сетке экспорта: {lost}. Областей без проверенных пикселей: {empty}.',
+     'בדקו את manifest.json. עצמים ללא מסכה ברשת הייצוא: {lost}. אזורים ללא פיקסלים שנבדקו: {empty}.'),
     ('Dataset saved to {path}. Regions: {regions}, objects: {objects}, COCO images: {coco_images}.',
      'Датасет сохранён в {path}. Областей: {regions}, объектов: {objects}, изображений COCO: {coco_images}.',
      'מערך הנתונים נשמר ב־{path}. אזורים: {regions}, עצמים: {objects}, תמונות COCO: {coco_images}.'),

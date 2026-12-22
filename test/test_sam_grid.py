@@ -79,6 +79,16 @@ class SamGridTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             grid.request(session, [(31, 31, 1)], None, 'interactive', {})
 
+    def test_manual_canvas_can_exceed_sam_budget_without_allowing_a_request(self):
+        session = tile(8, 3, 2049, dtype=np.uint8)
+        grid = SamGrid(session, for_display=True)
+        self.assertEqual(grid.image.shape, (2049, 2049))
+        self.assertEqual(grid.valid.sum(), 24)
+        with self.assertRaises(ValueError):
+            grid.request(session, [(1, 1, 1)], None, 'interactive', {})
+        with self.assertRaises(ValueError):
+            model_side(tile(side=4097), for_display=True)
+
     def test_large_native_crop_uses_only_the_bounded_square_for_sam(self):
         session = tile(2049, 2048, 256, dtype=np.uint8)
         self.assertGreater(session.image.size, ANNOTATION_DEFAULTS['max_sam_pixels'])

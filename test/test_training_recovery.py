@@ -14,6 +14,7 @@ import tifffile
 from PyQt6.QtTest import QTest
 
 from tools.test_workspace import TemporaryWorkspace
+from src.default_settings import FACTORY_DEFAULTS
 from src.desktop.project import Project
 from src.desktop.qt import QtCore, QtWidgets
 from src.desktop.service import add_sources
@@ -96,8 +97,13 @@ class DraftRecoveryTests(unittest.TestCase):
             with (directory / 'objects.csv').open(encoding='utf8') as stream:
                 [row] = csv.DictReader(stream)
             self.assertEqual(int(row['class_id']), 0)
+            expected = self.mask
+            if path == 'Training_dataset_001':
+                side = FACTORY_DEFAULTS['target_size']
+                h, w = self.mask.shape
+                expected = np.pad(self.mask, ((0, side-h), (0, side-w)))
             np.testing.assert_array_equal(tifffile.imread(directory / row.get('instance_mask', 'instances.tif')) == 1,
-                                          self.mask)
+                                          expected)
 
     def inject(self, name, occurrence=1):
         editor = self.editor

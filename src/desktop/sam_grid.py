@@ -1,4 +1,4 @@
-"""Run SAM on a prepared full tile and return proposals in native coordinates."""
+"""Display a prepared tile, run SAM and return proposals in native coordinates."""
 from copy import deepcopy
 
 import numpy as np
@@ -12,23 +12,26 @@ from .sam_backend import SamRequest, SamResult, array_hash
 _GRID = 'model_tile_YX'
 _FULL_TILE = 'Open a full v3 tile with its original scale metadata to use the model grid.'
 _SIZE = 'The SAM model grid is limited to 4 MP and the native tile to 4096 pixels per side.'
+_DISPLAY_SIZE = 'The annotation canvas and native tile are limited to 4096 pixels per side.'
 _PROMPT = 'Place SAM prompts inside the tile and positive points on valid, unignored pixels.'
 _RESULT = 'The SAM response does not match the model grid.'
 
 register_translations({
     _FULL_TILE: 'Для сетки модели откройте тайл v3 целиком с исходными данными о масштабе.',
     _SIZE: 'Сетка модели SAM ограничена 4 Мп, а сторона исходного тайла — 4096 пикселями.',
+    _DISPLAY_SIZE: 'Сторона холста разметки и исходного тайла ограничена 4096 пикселями.',
     _PROMPT: 'Ставьте подсказки SAM внутри тайла, а положительные точки на действительных пикселях вне игнорируемых областей.',
     _RESULT: 'Ответ SAM не соответствует сетке модели.',
 }, hebrew={
     _FULL_TILE: 'כדי להשתמש ברשת המודל, יש לפתוח אריח v3 שלם עם נתוני קנה המידה המקוריים.',
     _SIZE: 'רשת המודל של SAM מוגבלת ל־4 מגה פיקסל ואורך כל צלע באריח המקורי מוגבל ל־4096 פיקסלים.',
+    _DISPLAY_SIZE: 'אורך כל צלע במשטח הסימון ובאריח המקורי מוגבל ל־4096 פיקסלים.',
     _PROMPT: 'יש למקם את הנחיות SAM בתוך האריח ואת הנקודות החיוביות על פיקסלים תקינים מחוץ לאזורי ההתעלמות.',
     _RESULT: 'התשובה של SAM אינה מתאימה לרשת המודל.',
 })
 
 
-def model_side(session) -> int:
+def model_side(session, *, for_display=False) -> int:
     """Validate the saved v3 transform without allocating a canvas or reading a PNG."""
     context = getattr(session, 'context', None)
     image = getattr(session, 'image', None)
@@ -43,8 +46,9 @@ def model_side(session) -> int:
             or len(output) != 2 or type(output[0]) is not int or output[0] <= 0):
         raise ValueError(tr(_FULL_TILE))
     side = output[0]
-    if (max(h, w) > ANNOTATION_DEFAULTS['max_region_side']
-            or side * side > ANNOTATION_DEFAULTS['max_sam_pixels']):
+    if max(h, w, side) > ANNOTATION_DEFAULTS['max_region_side']:
+        raise ValueError(tr(_DISPLAY_SIZE))
+    if not for_display and side * side > ANNOTATION_DEFAULTS['max_sam_pixels']:
         raise ValueError(tr(_SIZE))
     # JSON permits 5.0 where OpenCV requires an integer, despite 5.0 == 5.
     dimensions = ('native_crop_shape', 'padded_native_shape', 'output_shape', 'padding_native_ltrb')
@@ -57,6 +61,9 @@ def model_side(session) -> int:
 def _canvas(image, domain, transform):
     pixels = image.copy()
     pixels[~domain] = 0
+    if transform['downsampling_is_lossless']:
+        # Padding alone preserves the exact domain without a float coverage image.
+        return fixed_canvas(pixels, transform), fixed_canvas(domain.astype(np.uint8), transform).view(bool)
     # Keep even very small islands: uint8 coverage can round a fraction to zero.
     coverage = fixed_canvas(domain.astype(np.float32), transform, mask=True) > 0
     return fixed_canvas(pixels, transform), coverage
@@ -65,8 +72,8 @@ def _canvas(image, domain, transform):
 class SamGrid:
     """One full tile, shared by preview and SAM. All draft arrays stay native."""
 
-    def __init__(self, session):
-        side = model_side(session)
+    def __init__(self, session, *, for_display=False):
+        side = model_side(session, for_display=for_display)
         self._context = deepcopy(session.context)
         self._fingerprint = session.image_fingerprint
         self._transform = self._context['transform']
@@ -86,6 +93,8 @@ class SamGrid:
     def request(self, session, points, box, mode, parameters) -> SamRequest:
         """Map native pixel indices and half-open box edges into the SAM input."""
         self._check_session(session)
+        if self.image.size > ANNOTATION_DEFAULTS['max_sam_pixels']:
+            raise ValueError(tr(_SIZE))
         h, w = session.image.shape
         domain = session.valid & ~session.ignore
         model_points = []

@@ -13,6 +13,29 @@ from src.desktop import help_retrieval as retrieval
 class RankingTests(unittest.TestCase):
     current = ('topic', 'getting_started')
 
+    def test_manual_fiber_width(self):
+        for lang, query in [('en', 'Fiber width and AR'), ('ru', 'Ширина волокна'), ('he', 'רוחב סיב')]:
+            body, _ = retrieval.prepare(query, lang, self.current)
+            self.assertIn('L²/A', json.loads(body)['input'])
+
+    def test_fiber_without_ruler(self):
+        with patch.object(retrieval.help_hybrid, 'rerank', return_value=[]):
+            body, sources = retrieval.prepare('How to measure lenght of the fiber without ruler?',
+                                              'en', self.current, embed=True)
+        self.assertNotIn('image_ruler', [s[1] for s in sources])
+        for text in ('Show steps', 'Skeleton', 'Step', 'Radius', 'Confirm and save', 'Features'):
+            self.assertIn(text, json.loads(body)['input'])
+
+    def test_fiber_length_routes(self):
+        for lang, question, phrase in (
+                ('en', 'How to measure lenght of the fiber?', 'Publish reviewed objects'),
+                ('ru', 'Как измерить длину волокна?', 'Передать проверенные объекты'),
+                ('he', 'איך למדוד את אורך הסיב?', 'עצמים מאושרים')):
+            with self.subTest(lang=lang), patch.object(retrieval.help_hybrid, 'rerank', return_value=[]):
+                body, sources = retrieval.prepare(question, lang, self.current, embed=True)
+                self.assertEqual([s[1] for s in sources[1:3]], ['image_ruler', 'fiber_analysis'])
+                self.assertIn(phrase, json.loads(body)['input'])
+
     def test_adjacent_inflected_words_beat_scattered_matches(self):
         records = [
             ('topic', 'other', 'Preview', 'Гистограмма яркости. Выбор оригинала.'),

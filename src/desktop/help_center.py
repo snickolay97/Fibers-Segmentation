@@ -622,6 +622,9 @@ TOPICS['tiles']['paragraphs'] += TOPICS['black_tiles']['paragraphs']
 _RELATED['black_tiles'] = ('tiles','tile_editor','results')
 _RELATED['tiles'] += ('black_tiles',)
 TOPICS['image_ruler'] = dict(title=_t('Image ruler', 'Линейка изображения', 'סרגל תמונה'), paragraphs=(
+    _t('To measure fiber length by hand, open a tile in Objects → Masks → Manual. No mask is required. Use the Ruler below the image and drag between the ends for a straight distance. For a curved fiber choose Polyline ruler from the arrow beside it, click along the fiber and press Enter or double-click to finish. Read pixels or, with calibration, µm. This does not create a measured object.',
+       'Чтобы измерить длину волокна вручную, откройте тайл в разделе «Объекты → Маски → Ручной». Маска не нужна. Включите линейку под изображением и протяните отрезок между концами. Для изогнутого волокна выберите «Ломаная линейка» по стрелке рядом с линейкой, щёлкайте вдоль волокна и завершите двойным щелчком или Enter. Длина видна в пикселях, при калибровке также в мкм. Измеренный объект при этом не создаётся.',
+       'למדידת אורך סיב ידנית פתחו אריח בעצמים ← מסכות ← ידני. אין צורך במסכה. בחרו בסרגל מתחת לתמונה וגררו בין הקצוות למרחק ישר. לסיב מעוקל בחרו בקו שבור בחץ שליד הסרגל, לחצו לאורך הסיב וסיימו בלחיצה כפולה או Enter. האורך מוצג בפיקסלים ועם כיול גם במיקרומטרים. הפעולה אינה יוצרת עצם מדוד.'),
     _t('Ruler is available in image panels and separate SoLoData viewers, including 1:1. Object crops use the calibration recorded with the measurement that produced them. For a large source TIFF, use View whole image and select a native region. The Windows image viewer has its own controls.',
        '«Линейка» доступна в панелях и отдельных окнах SoLoData, включая 1:1. Фрагменты объектов используют калибровку сохранённой версии измерений. Для большого исходного TIFF откройте «Просмотр всего снимка…» и выберите участок в исходных пикселях. У системного просмотрщика Windows свои инструменты.',
        'הסרגל זמין בלוחות ובחלונות הנפרדים של SoLoData, כולל 1:1. חיתוכי עצמים משתמשים בכיול שנשמר עם המדידה שיצרה אותם. עבור TIFF מקור גדול פתחו תצוגת התמונה המלאה ובחרו אזור בפיקסלי המקור. למציג Windows כלים משלו.'),
@@ -922,8 +925,8 @@ from .roi_help import install as _install_roi_help
 _install_roi_help(TOPICS, _GUIDED, _RELATED, _t)
 from .fiber_help import install as _install_fiber_help
 _install_fiber_help(TOPICS, _GUIDED, _RELATED, _t)
-from . import classic_help, recipe_help, stack_help, soloimage_help
-for _guide in (classic_help, recipe_help, stack_help, soloimage_help):
+from . import classic_help, recipe_help, stack_help, soloimage_help, synthetic_help
+for _guide in (classic_help, recipe_help, stack_help, soloimage_help, synthetic_help):
     _guide.install(TOPICS, _GUIDED, _RELATED, _t)
 
 # Keep recovery instructions on the pages reached from the corresponding controls.
@@ -1000,7 +1003,7 @@ _HELP_FOLDERS = (
     (_t('05 · Results', '05 · Результаты', '05 · תוצאות'), ('results', 'mask_measurements', 'roi_manager', 'fiber_analysis', 'export')),
     (_t('06 · Models', '06 · Модели', '06 · מודלים'),
      ('models_workspace', 'model_evaluation', 'model_fit', 'training_charts', 'tree_impurity', 'confusion_matrix',
-      'permutation_importance', 'evaluation_gallery', 'segmentation_feedback_training', 'pixel_segmentation')),
+      'permutation_importance', 'evaluation_gallery', 'segmentation_feedback_training', 'synthetic_data', 'pixel_segmentation')),
     (_t('07 · SoLoImage tools', '07 · Инструменты SoLoImage', '07 · כלי SoLoImage'),
      ('soloimage', 'classic_layers', 'recipes', 'stack_viewer')),
 )
@@ -1393,7 +1396,8 @@ class HelpCenter(QtWidgets.QDialog):
             body += related_html
         sections = _GUIDED.get(key, ())
         for index, (heading, paragraph) in enumerate(sections):
-            body += '<h2>' + escape(self._text(heading)) + '</h2><p>' + self._inline(self._text(paragraph)) + '</p>'
+            content = self._inline(self._text(paragraph)).replace('\n', '<br>')
+            body += '<h2>' + escape(self._text(heading)) + '</h2><p>' + content + '</p>'
             if index == 0 and 'example_table' in topic:
                 headers, rows = topic['example_table']
                 body += '<table dir="ltr" border="1" cellspacing="0" cellpadding="6"><tr>'
